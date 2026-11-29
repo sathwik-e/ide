@@ -31,6 +31,7 @@ struct Row {
 pub enum ExplorerEvent {
     Open(PathBuf),
     OpenTerminalAt(PathBuf),
+    OpenLive(PathBuf),
     FilesChanged(Vec<PathBuf>),
     Deleted(PathBuf),
     Renamed(PathBuf, PathBuf),
@@ -435,6 +436,18 @@ impl Render for Explorer {
                                 },
                             ));
                             if let Some(path) = target {
+                                let is_html = path
+                                    .extension()
+                                    .and_then(|e| e.to_str())
+                                    .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "html" | "htm"));
+                                if is_html || path.is_dir() {
+                                    menu = menu.separator();
+                                    let p = path.clone();
+                                    let v = view.clone();
+                                    menu = menu.item(PopupMenuItem::new("Open with Live Server").on_click(
+                                        move |_, _, cx| v.update(cx, |_, cx| cx.emit(ExplorerEvent::OpenLive(p.clone()))),
+                                    ));
+                                }
                                 menu = menu.separator();
                                 let p = path.clone();
                                 let v = view.clone();

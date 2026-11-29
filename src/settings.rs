@@ -34,6 +34,8 @@ pub struct Settings {
     pub rainbow_indent: bool,
     /// Port Live Server listens on (falls back to the next free port).
     pub live_server_port: u16,
+    /// Where Live Server opens pages: "built-in" (Orion's browser) or "external".
+    pub live_server_browser: String,
     /// Clear the terminal before each Code Runner run.
     pub runner_clear_before_run: bool,
     /// Save the file before Code Runner runs it.
@@ -82,6 +84,7 @@ impl Default for Settings {
             insert_final_newline: true,
             rainbow_indent: true,
             live_server_port: 5500,
+            live_server_browser: "built-in".into(),
             runner_clear_before_run: true,
             runner_save_before_run: true,
             runner_executor_map: BTreeMap::new(),

@@ -94,6 +94,7 @@ actions!(
         ShowSourceControl,
         ShowProblems,
         RestartLanguageServers,
+        LiveOpenExternal,
     ]
 );
 
@@ -101,6 +102,8 @@ const EDITOR_CTX: &str = "Input && mode == editor";
 
 /// Identity for formatter notifications, so a new one replaces the last.
 struct FormatterNotice;
+/// Identity for Live Server notifications.
+struct LiveNotice;
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -249,6 +252,9 @@ pub fn set_menus(cx: &mut App) {
             items: vec![
                 MenuItem::action("Run File", RunFile),
                 MenuItem::action("Run Task…", RunTask),
+                MenuItem::separator(),
+                MenuItem::action("Go Live / Stop Live Server", ToggleLiveServer),
+                MenuItem::action("Open Live Page in Default Browser", LiveOpenExternal),
                 MenuItem::action("Live Server", ToggleLiveServer),
                 MenuItem::action("New Terminal", NewTerminal),
             ],
@@ -360,6 +366,7 @@ pub struct Workspace {
     sync_pending: bool,
     auto_save_gen: u64,
     format_error: Option<String>,
+    _live_task: Option<Task<()>>,
     session: Session,
     _index_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -447,6 +454,7 @@ impl Workspace {
                 ExplorerEvent::OpenTerminalAt(dir) => {
                     this.new_terminal(Some(dir.clone()), window, cx);
                 }
+                ExplorerEvent::OpenLive(path) => this.start_live(Some(path.clone()), window, cx),
                 ExplorerEvent::FilesChanged(paths) => {
                     this.branch = this.root(cx).as_deref().and_then(read_branch);
                     this.reindex(cx);
@@ -545,6 +553,7 @@ impl Workspace {
             sync_pending: false,
             auto_save_gen: 0,
             format_error: None,
+            _live_task: None,
             session,
             _index_task: None,
             _subscriptions: subs,
@@ -561,6 +570,7 @@ impl Workspace {
             if let Some(incoming) = cx.try_global::<crate::opener::Incoming>().cloned() {
                 requested.extend(incoming.take());
             }
+            let go_live = std::env::args().any(|a| a == "--live");
             let opens_folder = requested.iter().any(|p| p.is_dir());
             if !opens_folder {
                 if let Some(last) = this.session.last_folder.clone().filter(|p| p.is_dir()) {
@@ -568,7 +578,12 @@ impl Workspace {
                     this.restore_tabs(window, cx);
                 }
             }
+            let live_target = requested.iter().find(|p| !p.is_dir()).or(requested.first()).cloned();
             this.open_paths(requested, window, cx);
+            if go_live {
+                // `orion --live [file.html | folder]`
+                this.start_live(live_target, window, cx);
+            }
             // A terminal is always docked and ready, without taking focus.
             this.spawn_terminal(None, false, window, cx);
         });
@@ -1632,42 +1647,115 @@ impl Workspace {
         }
     }
 
+    /// Start Live Server (or reuse it) and open `file`, the active HTML file,
+    /// or the folder's index in the browser the user chose.
     fn start_live(&mut self, file: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.live.is_none() {
-            let root = self
-                .root(cx)
-                .or_else(|| file.as_ref().and_then(|f| f.parent().map(Path::to_path_buf)));
-            let Some(root) = root else {
-                window.push_notification("Open a folder to start Live Server", cx);
-                return;
-            };
-            match LiveServer::start(root, Settings::get(cx).live_server_port) {
-                Ok(server) => self.live = Some(server),
+        let external = Settings::get(cx).live_server_browser == "external";
+        self.start_live_in(file, external, window, cx);
+    }
+
+    fn start_live_in(&mut self, file: Option<PathBuf>, external: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let is_html = |p: &Path| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "html" | "htm"))
+        };
+        // What to show: an explicit file/folder, else the open HTML file.
+        let target = file.or_else(|| self.active_path().filter(|p| is_html(p)));
+        let project = self.root(cx);
+        // Serve the project when the target is inside it; otherwise the
+        // target's own folder, so pages and their assets resolve.
+        let serve_root = match (&target, &project) {
+            (Some(t), Some(r)) if t.starts_with(r) => Some(r.clone()),
+            (Some(t), _) if t.is_dir() => Some(t.clone()),
+            (Some(t), _) => t.parent().map(Path::to_path_buf),
+            (None, Some(r)) => Some(r.clone()),
+            (None, None) => None,
+        };
+        let Some(serve_root) = serve_root else {
+            window.push_notification(
+                Notification::info("Open a folder or an HTML file to go live.").title("Live Server"),
+                cx,
+            );
+            return;
+        };
+        if self.live.as_ref().is_some_and(|l| l.root != serve_root) {
+            self.live = None; // restart on the right folder
+        }
+        let fresh = self.live.is_none();
+        if fresh {
+            match LiveServer::start(serve_root, Settings::get(cx).live_server_port) {
+                Ok(server) => {
+                    let changes = server.changes();
+                    let origin = server.url();
+                    // Push each change into the built-in browser at once; the
+                    // burst of events from one save is coalesced into one push.
+                    self._live_task = Some(cx.spawn(async move |this, cx| {
+                        while let Ok(mut latest) = changes.recv().await {
+                            smol::Timer::after(std::time::Duration::from_millis(80)).await;
+                            while let Ok(more) = changes.try_recv() {
+                                latest = more;
+                            }
+                            let ok = this.update(cx, |this, cx| {
+                                if let Some(b) = &this.browser {
+                                    b.update(cx, |b, cx| b.live_push(latest.0, latest.1, &origin, cx));
+                                }
+                            });
+                            if ok.is_err() {
+                                break;
+                            }
+                        }
+                    }));
+                    self.live = Some(server);
+                }
                 Err(err) => {
-                    window.push_notification(Notification::error(format!("Live Server: {err}")), cx);
+                    window.push_notification(Notification::error(format!("{err}")).title("Live Server"), cx);
                     return;
                 }
             }
         }
         let Some(live) = &self.live else { return };
-        let target = file
-            .or_else(|| self.active_path().filter(|p| {
-                p.extension().is_some_and(|e| e == "html" || e == "htm")
-            }))
-            .map(|f| live.url_for(&f))
-            .unwrap_or_else(|| live.url());
-        if self.tool != Some(Tool::Browser) {
-            self.show_tool(Tool::Browser, window, cx);
+        let url = match &target {
+            Some(t) if !t.is_dir() => live.url_for(t),
+            Some(t) if *t != live.root => format!("{}/", live.url_for(t).trim_end_matches('/')),
+            _ => live.url(),
+        };
+        log::info!("live: serving {} at {url}", live.root.display());
+        if fresh {
+            window.push_notification(
+                Notification::success(format!("{url} · reloads when you save")).title("Live Server").id::<LiveNotice>(),
+                cx,
+            );
         }
-        if let Some(b) = &self.browser {
-            b.update(cx, |b, cx| b.navigate(&target, window, cx));
+        if external {
+            let _ = open::that(&url);
+        } else {
+            if self.tool != Some(Tool::Browser) {
+                self.show_tool(Tool::Browser, window, cx);
+            }
+            if let Some(b) = &self.browser {
+                b.update(cx, |b, cx| b.navigate(&url, window, cx));
+            }
         }
         cx.notify();
     }
 
+    fn live_open_external(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.live.is_none() {
+            self.start_live_in(None, true, window, cx);
+        } else if let Some(live) = &self.live {
+            let url = self
+                .active_path()
+                .filter(|p| p.starts_with(&live.root))
+                .map(|p| live.url_for(&p))
+                .unwrap_or_else(|| live.url());
+            let _ = open::that(url);
+        }
+    }
+
     fn toggle_live(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.live.take().is_some() {
-            window.push_notification("Live Server stopped", cx);
+            window.push_notification(Notification::info("Stopped").title("Live Server").id::<LiveNotice>(), cx);
             cx.notify();
         } else {
             self.start_live(None, window, cx);
@@ -1681,7 +1769,8 @@ impl Workspace {
         let mut c = vec![
             ("Run File", Some("cmd-r"), Box::new(RunFile) as Box<dyn Action>),
             ("Format Document", Some("shift-alt-f"), Box::new(FormatDocument)),
-            ("Live Server: Start / Stop", Some("alt-l"), Box::new(ToggleLiveServer)),
+            ("Live Server: Go Live / Stop", Some("alt-l"), Box::new(ToggleLiveServer)),
+            ("Live Server: Open in Default Browser", None, Box::new(LiveOpenExternal)),
             ("Browser", Some("cmd-shift-b"), Box::new(ToggleBrowser)),
             ("HTTP Client", Some("cmd-alt-h"), Box::new(ToggleHttp)),
             ("Terminal: Toggle", Some("cmd-j"), Box::new(ToggleTerminal)),
@@ -1846,6 +1935,10 @@ impl Workspace {
             runner::can_run(&p, &settings.runner_executor_map)
         });
         let ai_on = settings.ai.enabled;
+        let can_go_live = self.root(cx).is_some()
+            || self.active_path().is_some_and(|p| {
+                p.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e, "html" | "htm"))
+            });
         let settings_open = self
             .active
             .and_then(|ix| self.buffers.get(ix))
@@ -1921,7 +2014,7 @@ impl Workspace {
                 h_flex()
                     .gap_2()
                     .pr_3()
-                    .when(runnable || self.live.is_some(), |d| {
+                    .when(runnable || can_go_live || self.live.is_some(), |d| {
                         d.child(
                             capsule()
                                 .when(runnable, |d| {
@@ -1935,8 +2028,13 @@ impl Workspace {
                                     )
                                 })
                                 .child(
-                                    tool("tb-live", Lucide::RadioTower, self.live.is_some(), "Live Server  ⌥L")
-                                        .on_click(cx.listener(|this, _, window, cx| this.toggle_live(window, cx))),
+                                    tool(
+                                        "tb-live",
+                                        Lucide::RadioTower,
+                                        self.live.is_some(),
+                                        if self.live.is_some() { "Stop Live Server  ⌥L" } else { "Go Live  ⌥L" },
+                                    )
+                                    .on_click(cx.listener(|this, _, window, cx| this.toggle_live(window, cx))),
                                 ),
                         )
                     })
@@ -2729,6 +2827,33 @@ impl Workspace {
             }
         }
 
+        let can_go_live = self.root(cx).is_some()
+            || self.active_path().is_some_and(|p| {
+                p.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e, "html" | "htm"))
+            });
+        if let Some(live) = &self.live {
+            let tip: SharedString = format!("Serving {} at {} · click to stop", live.root.display(), live.url()).into();
+            right.push(
+                item("sb-live")
+                    .text_color(theme.success)
+                    .child(div().size(px(6.)).rounded_full().bg(theme.success))
+                    .child(format!("Port {}", live.port))
+                    .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_live(window, cx)))
+                    .into_any_element(),
+            );
+        } else if can_go_live {
+            right.push(
+                item("sb-go-live")
+                    .child(gpui_kit::component::Icon::new(Lucide::RadioTower).size(px(12.)))
+                    .child("Go Live")
+                    .tooltip(|window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new("Start Live Server  ⌥L").build(window, cx)
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_live(window, cx)))
+                    .into_any_element(),
+            );
+        }
         let empty = right.is_empty() && self.branch.is_none() && self.live.is_none();
         h_flex()
             .h(px(26.))
@@ -2768,18 +2893,6 @@ impl Workspace {
                                 .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowProblems), cx)),
                         )
                     })
-                    .when_some(self.live.as_ref(), |d, live| {
-                        d.child(
-                            item("sb-live")
-                                .text_color(theme.success)
-                                .child(div().size(px(6.)).rounded_full().bg(theme.success))
-                                .child(format!("Live :{}", live.port))
-                                .tooltip(|window, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new("Stop Live Server").build(window, cx)
-                                })
-                                .on_click(cx.listener(|this, _, window, cx| this.toggle_live(window, cx))),
-                        )
-                    }),
             )
             .child(h_flex().gap_0p5().children(right))
     }
@@ -2979,6 +3092,7 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleLiveServer, window, cx| this.toggle_live(window, cx)))
+            .on_action(cx.listener(|this, _: &LiveOpenExternal, window, cx| this.live_open_external(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettingsJson, window, cx| {
                 let path = Settings::path();

@@ -16,13 +16,17 @@ use std::{
 use notify::{RecursiveMode, Watcher};
 use tiny_http::{Header, Response, Server, StatusCode};
 
-const RELOAD_SCRIPT: &str = r#"<script>(function(){var v=null;function poll(){fetch('/__ide_live?v='+(v===null?'':v)).then(function(r){return r.text()}).then(function(t){if(v!==null&&t!==String(v)){location.reload();return}v=t;poll()}).catch(function(){setTimeout(poll,1000)})}poll()})();</script>"#;
+/// Injected into every HTML page. Long-polls for changes; if only CSS
+/// changed since the page loaded it swaps stylesheets in place (keeping
+/// scroll position and state), otherwise it reloads.
+const RELOAD_SCRIPT: &str = r#"<script>(function(){var v=null;function css(){var ls=document.querySelectorAll('link[rel~="stylesheet"]');for(var i=0;i<ls.length;i++){try{var u=new URL(ls[i].href);u.searchParams.set('_live',Date.now());ls[i].href=u.toString()}catch(e){}}}function apply(n,full){if(v===null){v=n;return false}if(n<=v)return false;if(full>v){location.reload();return true}css();v=n;return false}window.__orionLive=apply;function poll(){fetch('/__ide_live?v='+(v===null?'':v),{cache:'no-store'}).then(function(r){return r.text()}).then(function(t){var p=t.split(':'),n=parseInt(p[0],10),full=parseInt(p[1]||p[0],10);if(apply(n,full))return;poll()}).catch(function(){setTimeout(poll,1000)})}poll()})();</script>"#;
 
 pub struct LiveServer {
     pub port: u16,
     pub root: PathBuf,
     stop: Arc<AtomicBool>,
     server: Arc<Server>,
+    changes: smol::channel::Receiver<(u64, u64)>,
     _watcher: notify::RecommendedWatcher,
 }
 
@@ -34,7 +38,8 @@ impl Drop for LiveServer {
 }
 
 struct Version {
-    value: Mutex<u64>,
+    /// (current version, version of the last change that wasn't CSS-only)
+    value: Mutex<(u64, u64)>,
     changed: Condvar,
 }
 
@@ -57,11 +62,12 @@ impl LiveServer {
         let server = Arc::new(server);
         let stop = Arc::new(AtomicBool::new(false));
         let version = Arc::new(Version {
-            value: Mutex::new(0),
+            value: Mutex::new((0, 0)),
             changed: Condvar::new(),
         });
 
         let watch_version = version.clone();
+        let (change_tx, changes) = smol::channel::unbounded::<(u64, u64)>();
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if let Ok(event) = res {
                 let relevant = event.paths.iter().any(|p| {
@@ -70,8 +76,20 @@ impl LiveServer {
                     })
                 });
                 if relevant && (event.kind.is_modify() || event.kind.is_create() || event.kind.is_remove()) {
+                    let css_only = event.paths.iter().all(|p| {
+                        p.extension().is_some_and(|e| e.eq_ignore_ascii_case("css"))
+                    });
                     let mut v = watch_version.value.lock().unwrap();
-                    *v += 1;
+                    v.0 += 1;
+                    if !css_only {
+                        v.1 = v.0;
+                    }
+                    log::info!(
+                        "live: change v{} ({})",
+                        v.0,
+                        if css_only { "css" } else { "reload" }
+                    );
+                    let _ = change_tx.try_send(*v);
                     watch_version.changed.notify_all();
                 }
             }
@@ -100,8 +118,15 @@ impl LiveServer {
             root,
             stop,
             server,
+            changes,
             _watcher: watcher,
         })
+    }
+
+    /// (version, last full-reload version) after each change, for pushing
+    /// updates straight into Orion's own browser.
+    pub fn changes(&self) -> smol::channel::Receiver<(u64, u64)> {
+        self.changes.clone()
     }
 
     pub fn url(&self) -> String {
@@ -198,10 +223,11 @@ fn handle(request: tiny_http::Request, root: &Path, version: &Version, stop: &At
         let known = query
             .strip_prefix("v=")
             .and_then(|v| v.parse::<u64>().ok());
+        log::debug!("live: poll v={known:?}");
         let mut v = version.value.lock().unwrap();
         if let Some(known) = known {
             let deadline = std::time::Instant::now() + Duration::from_secs(25);
-            while *v == known && !stop.load(Ordering::SeqCst) {
+            while v.0 == known && !stop.load(Ordering::SeqCst) {
                 let now = std::time::Instant::now();
                 if now >= deadline {
                     break;
@@ -210,7 +236,7 @@ fn handle(request: tiny_http::Request, root: &Path, version: &Version, stop: &At
                 v = guard;
             }
         }
-        let body = v.to_string();
+        let body = format!("{}:{}", v.0, v.1);
         drop(v);
         let _ = request.respond(
             Response::from_string(body).with_header(header("Cache-Control", "no-store")),
@@ -218,6 +244,7 @@ fn handle(request: tiny_http::Request, root: &Path, version: &Version, stop: &At
         return;
     }
 
+    log::info!("live: {} {}", request.method(), url);
     let rel = percent_decode(path_part.trim_start_matches('/'));
     if rel.split('/').any(|seg| seg == "..") {
         let _ = request.respond(Response::from_string("Forbidden").with_status_code(403));
@@ -358,12 +385,32 @@ mod tests {
         assert!(get(port, "/missing.html").contains("404"));
         assert_eq!(server.url_for(&dir.join("sub dir/app.css")), format!("http://127.0.0.1:{port}/sub%20dir/app.css"));
 
-        let v0 = get(port, "/__ide_live?v=").rsplit("\r\n").next().unwrap().to_string();
+        let body0 = get(port, "/__ide_live?v=").rsplit("\r\n").next().unwrap().to_string();
+        let v0 = body0.split(':').next().unwrap().to_string();
         let waiter = thread::spawn(move || get(port, &format!("/__ide_live?v={v0}")));
         thread::sleep(Duration::from_millis(400));
         std::fs::write(dir.join("index.html"), "<html><body>changed</body></html>").unwrap();
         let woke = waiter.join().unwrap();
         assert!(woke.contains("200 OK"));
+        // An HTML change is a full reload: version == last full-reload version.
+        // (macOS may report one save as several events; let them settle.)
+        thread::sleep(Duration::from_millis(500));
+        let settled = get(port, "/__ide_live?v=");
+        let body1 = settled.rsplit("\r\n").next().unwrap().to_string();
+        let (n1, f1) = body1.split_once(':').unwrap();
+        assert_eq!(n1, f1, "html change must request a reload: {body1}");
+
+        // A CSS-only change bumps the version but not the reload marker.
+        let waiter = thread::spawn({
+            let n1 = n1.to_string();
+            move || get(port, &format!("/__ide_live?v={n1}"))
+        });
+        thread::sleep(Duration::from_millis(400));
+        std::fs::write(dir.join("sub dir/app.css"), "body{color:red}").unwrap();
+        let body2 = waiter.join().unwrap().rsplit("\r\n").next().unwrap().to_string();
+        let (n2, f2) = body2.split_once(':').unwrap();
+        assert!(n2.parse::<u64>().unwrap() > n1.parse::<u64>().unwrap(), "{body2}");
+        assert_eq!(f2, f1, "css-only change must not force a reload: {body2}");
         drop(server);
         let _ = std::fs::remove_dir_all(dir);
     }

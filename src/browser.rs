@@ -213,6 +213,18 @@ impl BrowserPanel {
         format!("https://duckduckgo.com/?q={q}")
     }
 
+    /// Live Server push: apply a change in the page right away (the page's
+    /// own long-poll is the fallback; versions make it apply only once).
+    pub fn live_push(&mut self, version: u64, full: u64, origin: &str, cx: &mut Context<Self>) {
+        if !self.url.starts_with(origin) {
+            return;
+        }
+        let script = format!("window.__orionLive&&window.__orionLive({version},{full})");
+        if let Err(err) = self.webview.read(cx).raw().evaluate_script(&script) {
+            log::warn!("live push failed: {err}");
+        }
+    }
+
     pub fn navigate(&mut self, raw: &str, window: &mut Window, cx: &mut Context<Self>) {
         let url = Self::normalize(raw);
         self.url = url.clone();

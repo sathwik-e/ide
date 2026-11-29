@@ -440,6 +440,19 @@ impl Render for SettingsView {
                             .child(row("Insert final newline", "On save", toggle("set-final-nl", s.insert_final_newline, |s, v| s.insert_final_newline = v), cx)),
                     )
                     .child(
+                        section("Live Server", cx).child(row(
+                            "Open pages in",
+                            "Orion's built-in browser (with device previews) or your default browser",
+                            segmented(
+                                "live-browser",
+                                &[("built-in", "Built-in"), ("external", "Default browser")],
+                                if s.live_server_browser == "external" { "external" } else { "built-in" },
+                                |s, v| s.live_server_browser = v.to_string(),
+                            ),
+                            cx,
+                        )),
+                    )
+                    .child(
                         section("Code Runner", cx)
                             .child(row("Save before running", "Saves the file when you press ⌘R", toggle("set-run-save", s.runner_save_before_run, |s, v| s.runner_save_before_run = v), cx))
                             .child(row("Clear terminal before running", "Start each run with a clean screen", toggle("set-run-clear", s.runner_clear_before_run, |s, v| s.runner_clear_before_run = v), cx)),
