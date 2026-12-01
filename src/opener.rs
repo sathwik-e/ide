@@ -11,69 +11,239 @@ use gpui_kit::{AnyWindowHandle, App, Global, WeakEntity};
 
 use crate::workspace::Workspace;
 
-/// Paths macOS asked us to open that haven't been handled yet.
+/// One thing macOS (or the `qstar` command) asked us to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    /// `qstar://new-window`: what follows opens in a new window.
+    NewWindow,
+    /// `qstar://goto/<line>/<col>`: the next path opens at this position.
+    Goto(u32, u32),
+    Path(PathBuf),
+}
+
+/// Items received but not handled yet.
 #[derive(Clone, Default)]
-pub struct Incoming(pub Arc<Mutex<Vec<PathBuf>>>);
+pub struct Incoming(pub Arc<Mutex<Vec<Item>>>);
 impl Global for Incoming {}
 
 impl Incoming {
-    pub fn take(&self) -> Vec<PathBuf> {
+    pub fn take(&self) -> Vec<Item> {
         self.0.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
+    }
+
+    /// Take the items before the first new-window request, leaving the rest
+    /// queued (the first window claims only what was meant for it).
+    pub fn take_leading(&self) -> Vec<Item> {
+        let Ok(mut v) = self.0.lock() else { return Vec::new() };
+        let cut = v.iter().position(|i| *i == Item::NewWindow).unwrap_or(v.len());
+        v.drain(..cut).collect()
     }
 }
 
-/// The window/workspace that receives opened files.
-pub struct OpenTarget {
-    pub window: AnyWindowHandle,
-    pub workspace: WeakEntity<Workspace>,
+/// A file or folder to open, optionally at a line and column (1-based).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
+    pub path: PathBuf,
+    pub line: Option<u32>,
+    pub col: Option<u32>,
 }
-impl Global for OpenTarget {}
 
-/// `file://` URLs (from Apple Events) or plain paths, to paths.
-pub fn paths_from_urls(urls: &[String]) -> Vec<PathBuf> {
-    urls.iter()
-        .filter_map(|u| {
-            if u.starts_with("file://") {
-                crate::lsp::uri_to_path(u)
-            } else if u.contains("://") {
-                None
-            } else {
-                Some(PathBuf::from(u))
+impl Request {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path, line: None, col: None }
+    }
+
+    /// `src/main.rs:12:5` → main.rs at 12:5, unless a file with that exact
+    /// name exists.
+    pub fn parse(arg: &str) -> Self {
+        let plain = PathBuf::from(arg);
+        if plain.exists() {
+            return Self::new(plain);
+        }
+        let mut parts = arg.rsplitn(3, ':');
+        let last = parts.next().and_then(|n| n.parse::<u32>().ok());
+        let mid = parts.next();
+        match (last, mid.and_then(|m| m.parse::<u32>().ok()), parts.next()) {
+            (Some(col), Some(line), Some(path)) if !path.is_empty() => {
+                Self { path: PathBuf::from(path), line: Some(line), col: Some(col) }
             }
+            (Some(line), _, _) if mid.is_some_and(|m| !m.is_empty()) => {
+                let path = arg.rsplit_once(':').map(|(p, _)| p).unwrap_or(arg);
+                Self { path: PathBuf::from(path), line: Some(line), col: None }
+            }
+            _ => Self::new(plain),
+        }
+    }
+}
+
+/// Every open window and its workspace, least recently used first. The
+/// order is QStar's own (created or focused), so it's right even while macOS
+/// is still activating the app.
+#[derive(Default)]
+pub struct Windows(pub Vec<(AnyWindowHandle, WeakEntity<Workspace>)>);
+impl Global for Windows {}
+
+impl Windows {
+    pub fn register(cx: &mut App, window: AnyWindowHandle, workspace: WeakEntity<Workspace>) {
+        let windows = cx.default_global::<Windows>();
+        windows.0.retain(|(w, _)| *w != window);
+        windows.0.push((window, workspace));
+    }
+
+    /// Mark a window as the most recently used.
+    pub fn touch(cx: &mut App, window: AnyWindowHandle) {
+        let windows = cx.default_global::<Windows>();
+        if let Some(pos) = windows.0.iter().position(|(w, _)| *w == window) {
+            let entry = windows.0.remove(pos);
+            windows.0.push(entry);
+        }
+    }
+
+    /// The most recently used workspace window, if any.
+    pub fn front(cx: &mut App) -> Option<(AnyWindowHandle, WeakEntity<Workspace>)> {
+        let windows = cx.default_global::<Windows>();
+        windows.0.retain(|(_, ws)| ws.upgrade().is_some());
+        windows.0.last().cloned()
+    }
+
+    pub fn count(cx: &mut App) -> usize {
+        let windows = cx.default_global::<Windows>();
+        windows.0.retain(|(_, ws)| ws.upgrade().is_some());
+        windows.0.len()
+    }
+}
+
+/// `file://` URLs (from Apple Events), `qstar://` commands or plain paths.
+pub fn items_from_urls(urls: &[String]) -> Vec<Item> {
+    urls.iter()
+        .flat_map(|u| -> Vec<Item> {
+            if let Some(query) = u.strip_prefix("qstar://open?") {
+                return parse_open(query);
+            }
+            item_from_url(u).into_iter().collect()
         })
-        .map(|p| {
-            let s = p.to_string_lossy();
-            // Finder sends directories with a trailing slash.
-            if s.len() > 1 && s.ends_with('/') {
-                PathBuf::from(s.trim_end_matches('/'))
+        .collect()
+}
+
+fn item_from_url(u: &str) -> Option<Item> {
+            if let Some(cmd) = u.strip_prefix("qstar://") {
+                let cmd = cmd.trim_end_matches('/');
+                if cmd == "new-window" {
+                    return Some(Item::NewWindow);
+                }
+                // A file that doesn't exist yet (`open` refuses those).
+                if let Some(path) = cmd.strip_prefix("new-file/") {
+                    return crate::lsp::uri_to_path(&format!("file:///{path}")).map(Item::Path);
+                }
+                if let Some(pos) = cmd.strip_prefix("goto/") {
+                    let mut it = pos.split('/').map(|n| n.parse::<u32>().ok());
+                    let line = it.next().flatten()?;
+                    let col = it.next().flatten().unwrap_or(1);
+                    return Some(Item::Goto(line.max(1), col.max(1)));
+                }
+                return None;
+            }
+            let path = if u.starts_with("file://") {
+                crate::lsp::uri_to_path(u)?
+            } else if u.contains("://") {
+                return None;
             } else {
-                p
+                PathBuf::from(u)
+            };
+            let s = path.to_string_lossy();
+            // Finder sends directories with a trailing slash.
+            Some(Item::Path(if s.len() > 1 && s.ends_with('/') { PathBuf::from(s.trim_end_matches('/')) } else { path }))
+}
+
+/// `n=1&g=12:5&p=/a%20b` → the items, in order (sent by the `qstar` command).
+fn parse_open(query: &str) -> Vec<Item> {
+    query
+        .split('&')
+        .filter_map(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            match key {
+                "n" => Some(Item::NewWindow),
+                "g" => {
+                    let (l, c) = value.split_once(':').unwrap_or((value, "1"));
+                    Some(Item::Goto(l.parse::<u32>().ok()?.max(1), c.parse::<u32>().unwrap_or(1).max(1)))
+                }
+                "p" if value.starts_with('/') => crate::lsp::uri_to_path(&format!("file://{value}")).map(Item::Path),
+                _ => None,
             }
         })
         .collect()
 }
 
-/// Hand any pending paths to the workspace, if it exists yet. If it
-/// doesn't, the workspace picks them up when it starts.
+/// A run of requests and whether they asked for a new window.
+#[derive(Debug, PartialEq)]
+pub struct Batch {
+    pub new_window: bool,
+    pub requests: Vec<Request>,
+}
+
+pub fn batches(items: Vec<Item>) -> Vec<Batch> {
+    let mut out: Vec<Batch> = Vec::new();
+    let mut goto: Option<(u32, u32)> = None;
+    for item in items {
+        match item {
+            Item::NewWindow => out.push(Batch { new_window: true, requests: Vec::new() }),
+            Item::Goto(l, c) => goto = Some((l, c)),
+            Item::Path(path) => {
+                if out.is_empty() {
+                    out.push(Batch { new_window: false, requests: Vec::new() });
+                }
+                let (line, col) = match goto.take() {
+                    Some((l, c)) => (Some(l), Some(c)),
+                    None => (None, None),
+                };
+                out.last_mut().expect("pushed above").requests.push(Request { path, line, col });
+            }
+        }
+    }
+    out
+}
+
+/// Handle everything queued. Files open in the front window; a folder opens
+/// in the front window only if it is empty, otherwise in a new window (like
+/// `code .`). `qstar -n` always opens a new window.
 pub fn deliver(cx: &mut App) {
     let Some(incoming) = cx.try_global::<Incoming>().cloned() else { return };
-    let Some((window, workspace)) = cx
-        .try_global::<OpenTarget>()
-        .map(|t| (t.window, t.workspace.clone()))
-    else {
-        return;
-    };
-    let paths = incoming.take();
-    if paths.is_empty() {
+    // Before the first window exists, it picks the queue up itself.
+    if Windows::count(cx) == 0 {
         return;
     }
+    let items = incoming.take();
+    if items.is_empty() {
+        return;
+    }
+
     cx.activate(true);
-    let _ = window.update(cx, |_, window, cx| {
-        window.activate_window();
-        if let Some(ws) = workspace.upgrade() {
-            ws.update(cx, |ws, cx| ws.open_paths(paths, window, cx));
+    for batch in batches(items) {
+        let target = if batch.new_window { None } else { Windows::front(cx) };
+        let Some((window, workspace)) = target else {
+            crate::open_workspace_window(crate::workspace::Start::Paths(batch.requests), cx);
+            continue;
+        };
+        let empty = workspace.upgrade().is_some_and(|ws| ws.read(cx).is_empty(cx));
+
+        let (folders, files): (Vec<Request>, Vec<Request>) = batch.requests.into_iter().partition(|r| r.path.is_dir());
+        let mut folders = folders.into_iter();
+        let mut here = files;
+        if empty && let Some(first) = folders.next() {
+            here.insert(0, first);
         }
-    });
+        for folder in folders {
+            crate::open_workspace_window(crate::workspace::Start::Paths(vec![folder]), cx);
+        }
+        if !here.is_empty() {
+            let _ = window.update(cx, |_, window, cx| {
+                window.activate_window();
+                if let Some(ws) = workspace.upgrade() {
+                    ws.update(cx, |ws, cx| ws.open_requests(here, window, cx));
+                }
+            });
+        }
+    }
 }
 
 /// Decode file bytes as text, or `None` if they're binary.
@@ -155,21 +325,53 @@ mod tests {
     }
 
     #[test]
-    fn converts_urls_to_paths() {
-        let paths = paths_from_urls(&[
+    fn converts_urls_to_items() {
+        let items = items_from_urls(&[
             "file:///Users/me/My%20Code/main.py".into(),
             "file:///Users/me/project/".into(),
             "/tmp/plain.txt".into(),
             "https://example.com".into(),
+            "qstar://new-window".into(),
+            "qstar://goto/12/5".into(),
+            "qstar://new-file/Users/me/new%20notes.md".into(),
+            "qstar://open?n=1&g=3:4&p=/tmp/a%26b%3D.txt&p=relative&x=1".into(),
+            "qstar://bogus".into(),
         ]);
         assert_eq!(
-            paths,
+            items,
             vec![
-                PathBuf::from("/Users/me/My Code/main.py"),
-                PathBuf::from("/Users/me/project"),
-                PathBuf::from("/tmp/plain.txt"),
+                Item::Path(PathBuf::from("/Users/me/My Code/main.py")),
+                Item::Path(PathBuf::from("/Users/me/project")),
+                Item::Path(PathBuf::from("/tmp/plain.txt")),
+                Item::NewWindow,
+                Item::Goto(12, 5),
+                Item::Path(PathBuf::from("/Users/me/new notes.md")),
+                Item::NewWindow,
+                Item::Goto(3, 4),
+                Item::Path(PathBuf::from("/tmp/a&b=.txt")),
             ]
         );
+    }
+
+    #[test]
+    fn groups_items_into_batches() {
+        let p = |s: &str| Item::Path(PathBuf::from(s));
+        let b = batches(vec![p("/a"), Item::NewWindow, Item::Goto(3, 1), p("/b"), p("/c")]);
+        assert_eq!(b.len(), 2);
+        assert!(!b[0].new_window && b[0].requests == vec![Request::new("/a".into())]);
+        assert!(b[1].new_window);
+        assert_eq!(b[1].requests[0], Request { path: "/b".into(), line: Some(3), col: Some(1) });
+        assert_eq!(b[1].requests[1], Request::new("/c".into()));
+        // A bare new-window request is an empty window.
+        assert_eq!(batches(vec![Item::NewWindow]), vec![Batch { new_window: true, requests: vec![] }]);
+    }
+
+    #[test]
+    fn parses_line_and_column_suffixes() {
+        assert_eq!(Request::parse("/nope/main.rs:12:5"), Request { path: "/nope/main.rs".into(), line: Some(12), col: Some(5) });
+        assert_eq!(Request::parse("/nope/main.rs:12"), Request { path: "/nope/main.rs".into(), line: Some(12), col: None });
+        assert_eq!(Request::parse("/nope/main.rs"), Request::new("/nope/main.rs".into()));
+        assert_eq!(Request::parse("/nope/a:b"), Request::new("/nope/a:b".into()));
     }
 
     #[test]

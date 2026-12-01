@@ -265,6 +265,21 @@ impl AiSettings {
     }
 }
 
+/// The one session shared by every window, so windows don't overwrite each
+/// other's recent folders, tabs and bookmarks.
+#[derive(Clone)]
+pub struct SharedSession(pub std::rc::Rc<std::cell::RefCell<Session>>);
+impl Global for SharedSession {}
+
+impl SharedSession {
+    pub fn get(cx: &mut App) -> std::rc::Rc<std::cell::RefCell<Session>> {
+        if !cx.has_global::<SharedSession>() {
+            cx.set_global(SharedSession(std::rc::Rc::new(std::cell::RefCell::new(Session::load()))));
+        }
+        cx.global::<SharedSession>().0.clone()
+    }
+}
+
 /// Small persisted state that is not a preference: recent folders, layout.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]

@@ -142,7 +142,8 @@ impl Workspace {
                 }
             }
             // Restore bookmarks saved for this file.
-            if let Some(lines) = self.session.bookmarks.get(path).cloned() {
+            let saved = self.session.borrow().bookmarks.get(path).cloned();
+            if let Some(lines) = saved {
                 self.ext_set_bookmark_lines(id, &lines, cx);
             }
         }
@@ -540,13 +541,14 @@ impl Workspace {
             return;
         }
         let lines = self.ext_bookmark_lines(id, cx);
+        let mut session = self.session.borrow_mut();
         let changed = if lines.is_empty() {
-            self.session.bookmarks.remove(&path).is_some()
+            session.bookmarks.remove(&path).is_some()
         } else {
-            self.session.bookmarks.insert(path, lines.clone()) != Some(lines)
+            session.bookmarks.insert(path, lines.clone()) != Some(lines)
         };
         if changed {
-            self.session.save();
+            session.save();
         }
     }
 
@@ -1048,12 +1050,12 @@ impl Workspace {
                 this.toggle_bookmark(cx);
             });
             let (lines, saved) = this
-                .update(cx, |this, cx| (this.ext_bookmark_lines(rs_id, cx), this.session.bookmarks.get(&rs).cloned()))
+                .update(cx, |this, cx| (this.ext_bookmark_lines(rs_id, cx), this.session.borrow().bookmarks.get(&rs).cloned()))
                 .unwrap();
             report.push((lines == [1] && saved == Some(vec![1]), format!("bookmark toggled on line 1 and saved: {lines:?} {saved:?}")));
             let _ = this.update(cx, |this, cx| this.toggle_bookmark(cx));
             let (lines, saved) = this
-                .update(cx, |this, cx| (this.ext_bookmark_lines(rs_id, cx), this.session.bookmarks.get(&rs).cloned()))
+                .update(cx, |this, cx| (this.ext_bookmark_lines(rs_id, cx), this.session.borrow().bookmarks.get(&rs).cloned()))
                 .unwrap();
             report.push((lines.is_empty() && saved.is_none(), format!("bookmark toggled off: {lines:?} {saved:?}")));
 
