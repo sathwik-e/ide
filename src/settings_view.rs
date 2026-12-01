@@ -478,6 +478,19 @@ impl Render for SettingsView {
                         )),
                     )
                     .child(
+                        section("Extensions", cx)
+                            .child(row("Error Lens", "Show errors and warnings at the end of their line", toggle("set-x-lens", s.extensions.error_lens, |s, v| s.extensions.error_lens = v), cx))
+                            .child(row("Git blame", "Who changed the current line, and when", toggle("set-x-blame", s.extensions.git_blame, |s, v| s.extensions.git_blame = v), cx))
+                            .child(row("Git gutter", "Mark added, changed and deleted lines", toggle("set-x-gutter", s.extensions.git_gutter, |s, v| s.extensions.git_gutter = v), cx))
+                            .child(row("TODO highlight", "Highlight TODO, FIXME, BUG, HACK and NOTE; list them in the TODOs panel", toggle("set-x-todo", s.extensions.todo_highlight, |s, v| s.extensions.todo_highlight = v), cx))
+                            .child(row("Color highlight", "Paint #hex, rgb() and hsl() colors in their own color", toggle("set-x-color", s.extensions.color_highlight, |s, v| s.extensions.color_highlight = v), cx))
+                            .child(row("Bracket pair colors", "Color brackets by nesting depth; flag unmatched ones", toggle("set-x-brackets", s.extensions.bracket_colors, |s, v| s.extensions.bracket_colors = v), cx))
+                            .child(row("Auto rename tag", "Rename the matching HTML/XML/JSX tag as you type", toggle("set-x-rename", s.extensions.auto_rename_tag, |s, v| s.extensions.auto_rename_tag = v), cx))
+                            .child(row("Auto close tag", "Insert the closing tag when you type >", toggle("set-x-close", s.extensions.auto_close_tag, |s, v| s.extensions.auto_close_tag = v), cx))
+                            .child(row("Path IntelliSense", "Complete file paths inside strings", toggle("set-x-paths", s.extensions.path_intellisense, |s, v| s.extensions.path_intellisense = v), cx))
+                            .child(row("EditorConfig", "Follow .editorconfig indentation and whitespace rules", toggle("set-x-ec", s.extensions.editorconfig, |s, v| s.extensions.editorconfig = v), cx)),
+                    )
+                    .child(
                         section("Code Runner", cx)
                             .child(row("Save before running", "Saves the file when you press ⌘R", toggle("set-run-save", s.runner_save_before_run, |s, v| s.runner_save_before_run = v), cx))
                             .child(row("Clear terminal before running", "Start each run with a clean screen", toggle("set-run-clear", s.runner_clear_before_run, |s, v| s.runner_clear_before_run = v), cx)),

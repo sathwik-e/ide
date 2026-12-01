@@ -48,8 +48,52 @@ pub struct Settings {
     pub runner_save_before_run: bool,
     /// Per-extension override for Code Runner, e.g. {"py": "python3.12 -u $file"}.
     pub runner_executor_map: BTreeMap<String, String>,
+    /// Built-in extensions, each on by default.
+    pub extensions: Extensions,
     /// Optional AI assistant. Off unless you enable it.
     pub ai: AiSettings,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Extensions {
+    /// Error Lens: show diagnostics at the end of their line.
+    pub error_lens: bool,
+    /// GitLens-style blame for the line the cursor is on.
+    pub git_blame: bool,
+    /// Added / modified / deleted markers in the gutter.
+    pub git_gutter: bool,
+    /// Highlight TODO, FIXME, HACK, NOTE… and list them in the TODOs panel.
+    pub todo_highlight: bool,
+    /// Paint color literals (#hex, rgb(), hsl()) in their own color.
+    pub color_highlight: bool,
+    /// Color matching brackets by depth.
+    pub bracket_colors: bool,
+    /// Rename the paired HTML/XML/JSX tag as you type.
+    pub auto_rename_tag: bool,
+    /// Insert the closing tag when you type `>`.
+    pub auto_close_tag: bool,
+    /// Complete file paths in strings.
+    pub path_intellisense: bool,
+    /// Follow .editorconfig files.
+    pub editorconfig: bool,
+}
+
+impl Default for Extensions {
+    fn default() -> Self {
+        Self {
+            error_lens: true,
+            git_blame: true,
+            git_gutter: true,
+            todo_highlight: true,
+            color_highlight: true,
+            bracket_colors: true,
+            auto_rename_tag: true,
+            auto_close_tag: true,
+            path_intellisense: true,
+            editorconfig: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -97,6 +141,7 @@ impl Default for Settings {
             runner_clear_before_run: true,
             runner_save_before_run: true,
             runner_executor_map: BTreeMap::new(),
+            extensions: Extensions::default(),
             ai: AiSettings::default(),
         }
     }
@@ -229,6 +274,9 @@ pub struct Session {
     /// Open tabs per folder, restored when the folder is opened again.
     pub tabs: std::collections::BTreeMap<String, Vec<PathBuf>>,
     pub active_tab: std::collections::BTreeMap<String, PathBuf>,
+    /// Bookmarked lines (1-based) per file.
+    #[serde(default)]
+    pub bookmarks: std::collections::BTreeMap<PathBuf, Vec<u32>>,
 }
 
 impl Session {

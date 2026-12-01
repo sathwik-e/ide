@@ -1,0 +1,1144 @@
+//! Workspace glue for the built-in extensions (see `crate::ext`): wiring each
+//! text editor up, reacting to edits, the blame timer, bookmarks, the TODOs
+//! panel and the text tools.
+
+use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+
+use gpui_kit::component::{
+    ActiveTheme as _, h_flex,
+    input::{EditorState, GutterDecoration, LineAnnotation, RopeExt as _},
+    v_flex,
+};
+use gpui_kit::*;
+
+use super::{BottomTab, Workspace};
+use crate::{
+    ext::{self, BufferExt, editorconfig, git_lines, tags, text_tools, todos},
+    lsp,
+    settings::Settings,
+};
+
+actions!(
+    ext,
+    [
+        ToggleBookmark,
+        NextBookmark,
+        PrevBookmark,
+        ClearBookmarks,
+        ShowTodos,
+        SortLinesAscending,
+        SortLinesDescending,
+        ReverseLines,
+        UniqueLines,
+        UpperCase,
+        LowerCase,
+        TitleCase,
+        CamelCase,
+        PascalCase,
+        SnakeCase,
+        KebabCase,
+        ConstantCase,
+    ]
+);
+
+pub fn key_bindings() -> Vec<KeyBinding> {
+    vec![
+        KeyBinding::new("cmd-alt-k", ToggleBookmark, None),
+        KeyBinding::new("cmd-alt-l", NextBookmark, None),
+        KeyBinding::new("cmd-alt-j", PrevBookmark, None),
+    ]
+}
+
+pub fn commands() -> Vec<(&'static str, Option<&'static str>, Box<dyn Action>)> {
+    vec![
+        ("Bookmarks: Toggle", Some("cmd-alt-k"), Box::new(ToggleBookmark)),
+        ("Bookmarks: Next", Some("cmd-alt-l"), Box::new(NextBookmark)),
+        ("Bookmarks: Previous", Some("cmd-alt-j"), Box::new(PrevBookmark)),
+        ("Bookmarks: Clear in File", None, Box::new(ClearBookmarks)),
+        ("TODOs: Show All", None, Box::new(ShowTodos)),
+        ("Sort Lines Ascending", None, Box::new(SortLinesAscending)),
+        ("Sort Lines Descending", None, Box::new(SortLinesDescending)),
+        ("Reverse Lines", None, Box::new(ReverseLines)),
+        ("Remove Duplicate Lines", None, Box::new(UniqueLines)),
+        ("Transform to UPPERCASE", None, Box::new(UpperCase)),
+        ("Transform to lowercase", None, Box::new(LowerCase)),
+        ("Transform to Title Case", None, Box::new(TitleCase)),
+        ("Transform to camelCase", None, Box::new(CamelCase)),
+        ("Transform to PascalCase", None, Box::new(PascalCase)),
+        ("Transform to snake_case", None, Box::new(SnakeCase)),
+        ("Transform to kebab-case", None, Box::new(KebabCase)),
+        ("Transform to CONSTANT_CASE", None, Box::new(ConstantCase)),
+    ]
+}
+
+/// The project-wide TODO list shown in the bottom panel.
+#[derive(Default)]
+pub struct TodoList {
+    pub items: Vec<todos::ProjectTodo>,
+    pub scanning: bool,
+    pub generation: u64,
+}
+
+/// The commit HEAD points at, read straight from `.git` (no process).
+fn head_id(root: &std::path::Path) -> Option<String> {
+    let git = root.join(".git");
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    let head = head.trim();
+    let Some(reference) = head.strip_prefix("ref: ") else { return Some(head.to_string()) };
+    if let Ok(id) = std::fs::read_to_string(git.join(reference)) {
+        return Some(id.trim().to_string());
+    }
+    let packed = std::fs::read_to_string(git.join("packed-refs")).ok()?;
+    packed
+        .lines()
+        .find(|l| l.ends_with(reference))
+        .and_then(|l| l.split_whitespace().next())
+        .map(str::to_string)
+}
+
+fn dark(cx: &App) -> bool {
+    cx.theme().is_dark()
+}
+
+impl Workspace {
+    /// Called whenever a text editor is created for buffer `id`.
+    pub(super) fn ext_attach(&mut self, id: u64, editor: &Entity<EditorState>, window: &mut Window, cx: &mut Context<Self>) {
+        let state = BufferExt::new(editor, cx);
+        self.ext.insert(id, state);
+        // The buffer may not be in the list yet; finish once it is.
+        cx.spawn_in(window, async move |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| this.ext_setup(id, window, cx));
+        })
+        .detach();
+    }
+
+    pub(super) fn ext_setup(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.buffers.iter().position(|b| b.id == id) else { return };
+        let Some(editor) = self.buffers[ix].editor().cloned() else { return };
+        let settings = Settings::get(cx).extensions.clone();
+        let path = self.buffers[ix].path.clone();
+        self.ext_set_completions(id, cx);
+        if let Some(path) = &path {
+            let lang = self.buffers[ix].language.clone();
+            let ext_name = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+            if tags::is_markup(&lang, &ext_name)
+                && let Some(state) = self.ext.get_mut(&id)
+            {
+                state.last_text = Some(editor.read(cx).value().to_string());
+            }
+            if settings.editorconfig {
+                let props = editorconfig::resolve(path);
+                if props.hard_tabs.is_some() || props.indent_size.is_some() {
+                    let b = &mut self.buffers[ix];
+                    let tab = gpui_kit::component::input::TabSize {
+                        tab_size: props.indent_size.unwrap_or(b.tab.tab_size),
+                        hard_tabs: props.hard_tabs.unwrap_or(b.tab.hard_tabs),
+                    };
+                    b.tab = tab.clone();
+                    editor.update(cx, |e, cx| e.set_tab_size(tab, cx));
+                }
+                if let Some(state) = self.ext.get_mut(&id) {
+                    state.editorconfig = props;
+                }
+            }
+            // Restore bookmarks saved for this file.
+            if let Some(lines) = self.session.bookmarks.get(path).cloned() {
+                self.ext_set_bookmark_lines(id, &lines, cx);
+            }
+        }
+        self.ext_refresh(id, window, cx);
+    }
+
+    /// (Re)attach the completion provider: Path Intellisense plus the
+    /// buffer's language server when it has one.
+    pub(super) fn ext_set_completions(&mut self, id: u64, cx: &mut Context<Self>) {
+        let root = self.root(cx);
+        let paths = Settings::get(cx).extensions.path_intellisense;
+        let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
+        let (Some(editor), Some(path)) = (b.editor().cloned(), b.path.clone()) else { return };
+        let provider = ext::Completions {
+            lsp: b.doc.clone().map(|d| Rc::new(lsp::Provider(d))),
+            file: path,
+            root,
+            paths,
+        };
+        ext::set_completions(&editor, provider, cx);
+    }
+
+    pub(super) fn ext_detach(&mut self, id: u64) {
+        self.ext.remove(&id);
+    }
+
+    /// React to an edit. Runs Auto Rename Tag / Auto Close Tag, then
+    /// schedules the decoration refresh.
+    pub(super) fn ext_on_change(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.ext_tags(id, window, cx);
+        self.ext_schedule_refresh(id, window, cx);
+    }
+
+    fn ext_tags(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = Settings::get(cx).extensions.clone();
+        let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
+        let Some(editor) = b.editor().cloned() else { return };
+        let lang = b.language.clone();
+        let ext_name = b
+            .path
+            .as_ref()
+            .and_then(|p| p.extension())
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let Some(state) = self.ext.get_mut(&id) else { return };
+        let Some(old) = state.last_text.take() else { return };
+        let (new, cursor, selection_empty) = {
+            let e = editor.read(cx);
+            (e.value().to_string(), e.cursor(), e.selected_range().is_empty())
+        };
+        if new == old || !selection_empty {
+            state.last_text = Some(new);
+            return;
+        }
+        let mut edit: Option<(std::ops::Range<usize>, String, bool)> = None;
+        if settings.auto_rename_tag
+            && let Some((range, name)) = tags::mirror(&old, &new, cursor, &mut state.pair)
+        {
+            edit = Some((range, name, false));
+        }
+        if edit.is_none() && settings.auto_close_tag {
+            let (start, old_end, new_end) = tags::diff(&old, &new, cursor);
+            if start == old_end && new_end == cursor {
+                let jsx = matches!(ext_name.as_str(), "jsx" | "tsx");
+                match &new[start..new_end] {
+                    ">" => {
+                        if let Some(close) = tags::close_after_gt(&new, cursor, jsx) {
+                            edit = Some((cursor..cursor, close, false));
+                        }
+                    }
+                    "/" if tags::completes_closing_slash(&lang, &ext_name) => {
+                        if let Some(rest) = tags::close_after_slash(&new, cursor) {
+                            edit = Some((cursor..cursor, rest, true));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let Some((range, text, cursor_after)) = edit else {
+            state.last_text = Some(new);
+            return;
+        };
+        editor.update(cx, |e, cx| {
+            e.apply_linked_edits(&[(range.clone(), text.clone())], window, cx);
+            if cursor_after {
+                let c = range.start + text.len();
+                e.set_selected_range(c..c, cx);
+            }
+        });
+        // The Change event for our own edit arrives later; with the snapshot
+        // already matching, it is a no-op.
+        if let Some(state) = self.ext.get_mut(&id) {
+            state.last_text = Some(editor.read(cx).value().to_string());
+        }
+    }
+
+    pub(super) fn ext_schedule_refresh(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = self.ext.get_mut(&id) else { return };
+        state.refresh_gen += 1;
+        let generation = state.refresh_gen;
+        cx.spawn_in(window, async move |this, cx| {
+            smol::Timer::after(Duration::from_millis(180)).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.ext.get(&id).is_some_and(|s| s.refresh_gen == generation) {
+                    this.ext_refresh(id, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Recompute brackets, TODOs, colors and git markers off the main thread.
+    pub(super) fn ext_refresh(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = Settings::get(cx).extensions.clone();
+        let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
+        let Some(editor) = b.editor().cloned() else { return };
+        let path = b.path.clone();
+        let lang = b.language.clone();
+        let Some(state) = self.ext.get_mut(&id) else { return };
+        state.refresh_gen += 1;
+        let generation = state.refresh_gen;
+        let text = editor.read(cx).value().to_string();
+        let repo = state.repo.clone();
+        let head = state.head.clone();
+        let git_gutter = settings.git_gutter;
+        let task = cx.background_spawn(async move {
+            let repo = match repo {
+                Some(r) => r,
+                None => path.as_deref().and_then(git_lines::repo_root),
+            };
+            let head = match head {
+                Some(h) => h,
+                None if settings.git_gutter => match (&repo, &path) {
+                    (Some(root), Some(path)) => git_lines::head_contents(root, path).map(Arc::new),
+                    _ => None,
+                },
+                None => None,
+            };
+            let scan = ext::scan(&text, &lang, &settings, head.as_deref().map(|s| s.as_str()));
+            (repo, head, scan)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (repo, head, scan) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let dark = dark(cx);
+                let accent = cx.theme().primary;
+                let Some(state) = this.ext.get_mut(&id) else { return };
+                state.repo = Some(repo);
+                if git_gutter {
+                    state.head = Some(head);
+                }
+                // A newer refresh started meanwhile: its result wins.
+                if state.refresh_gen != generation {
+                    return;
+                }
+                let started = std::time::Instant::now();
+                ext::apply(state, &scan, dark, accent, cx);
+                state.last_apply = started.elapsed();
+                if state.last_apply > Duration::from_millis(8) {
+                    log::warn!("extensions: slow decoration update {:.1}ms", state.last_apply.as_secs_f64() * 1000.0);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Replace a buffer's whole text (formatting, reload from disk) while
+    /// keeping the cursor, bookmarks and Error Lens notes on their lines.
+    /// A whole-document replacement would otherwise collapse them to the top.
+    pub(super) fn ext_replace_text(&mut self, id: u64, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
+        let Some(editor) = b.editor().cloned() else { return };
+        let path = b.path.clone();
+        let bookmarks = self.ext_bookmark_lines(id, cx);
+        let pos = editor.read(cx).cursor_position();
+        editor.update(cx, |e, cx| {
+            e.set_value(text, window, cx);
+            e.set_cursor_position(pos, window, cx);
+        });
+        if !bookmarks.is_empty() {
+            self.ext_set_bookmark_lines(id, &bookmarks, cx);
+        }
+        if let Some(state) = self.ext.get_mut(&id) {
+            state.pair = None;
+            state.blame = None;
+            if state.last_text.is_some() {
+                state.last_text = Some(editor.read(cx).value().to_string());
+            }
+        }
+        let diagnostics = path.and_then(|p| self.diagnostics.get(&p).cloned()).unwrap_or_default();
+        self.ext_diagnostics(id, &diagnostics, cx);
+        self.ext_schedule_refresh(id, window, cx);
+    }
+
+    /// Git status changed; if HEAD moved (commit, checkout, pull), the
+    /// committed contents behind the gutter markers changed too.
+    pub(super) fn ext_head_check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.root(cx) else { return };
+        let head = head_id(&root);
+        if head != self.last_head {
+            let first = self.last_head.is_none();
+            self.last_head = head;
+            if !first {
+                self.ext_git_changed(window, cx);
+            }
+        }
+    }
+
+    /// After a commit, checkout or pull, committed contents change.
+    pub(super) fn ext_git_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<u64> = self.ext.keys().copied().collect();
+        for id in ids {
+            if let Some(state) = self.ext.get_mut(&id) {
+                state.head = None;
+            }
+            self.ext_schedule_refresh(id, window, cx);
+        }
+    }
+
+    pub(super) fn ext_settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<u64> = self.ext.keys().copied().collect();
+        let settings = Settings::get(cx).extensions.clone();
+        for id in ids {
+            self.ext_set_completions(id, cx);
+            if let Some(state) = self.ext.get_mut(&id) {
+                if !settings.error_lens {
+                    state.errors.clear();
+                }
+                if !settings.git_blame {
+                    state.blame = None;
+                }
+                if !settings.git_gutter {
+                    state.head = None;
+                }
+            }
+            self.ext_annotate(id, cx);
+            self.ext_refresh(id, window, cx);
+        }
+        if settings.todo_highlight {
+            self.ext_scan_todos(cx);
+        } else {
+            self.todo_list.items.clear();
+        }
+    }
+
+    /// Error Lens: called with the buffer's current diagnostics.
+    pub(super) fn ext_diagnostics(&mut self, id: u64, diagnostics: &[lsp_types::Diagnostic], cx: &mut Context<Self>) {
+        let enabled = Settings::get(cx).extensions.error_lens;
+        let Some(editor) = self.buffers.iter().find(|b| b.id == id).and_then(|b| b.editor().cloned()) else { return };
+        let dark = dark(cx);
+        let errors = if enabled { ext::error_lens(editor.read(cx).text(), diagnostics, dark) } else { Vec::new() };
+        if let Some(state) = self.ext.get_mut(&id) {
+            state.errors = errors;
+        }
+        self.ext_annotate(id, cx);
+    }
+
+    /// Push the combined end-of-line notes (Error Lens + blame) to the editor.
+    fn ext_annotate(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(editor) = self.buffers.iter().find(|b| b.id == id).and_then(|b| b.editor().cloned()) else { return };
+        let Some(state) = self.ext.get(&id) else { return };
+        let mut notes: Vec<LineAnnotation> = state.errors.clone();
+        if let Some((line, label)) = &state.blame {
+            let text = editor.read(cx).text().clone();
+            let row = *line as usize;
+            if row < text.lines_len() {
+                let has_error = notes.iter().any(|n| text.offset_to_point(n.offset()).row == row);
+                if !has_error {
+                    let color = cx.theme().muted_foreground.opacity(0.75);
+                    notes.push(LineAnnotation::new(text.line_start_offset(row), label.clone(), color));
+                }
+            }
+        }
+        editor.update(cx, |e, cx| e.set_line_annotations(notes, cx));
+    }
+
+    /// Start the blame timer. It looks at the active editor's cursor every
+    /// 300 ms and blames the line once the cursor has rested on it.
+    pub(super) fn ext_start(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let mut last: Option<(u64, u32)> = None;
+            loop {
+                smol::Timer::after(Duration::from_millis(300)).await;
+                let ok = this.update(cx, |this, cx| {
+                    let now = this.ext_cursor_line(cx);
+                    if now != last {
+                        // The cursor moved: drop the old note right away.
+                        if let Some((id, _)) = last
+                            && let Some(state) = this.ext.get_mut(&id)
+                            && state.blame.take().is_some()
+                        {
+                            this.ext_annotate(id, cx);
+                        }
+                        last = now;
+                    } else if let Some((id, line)) = now {
+                        let needs = this.ext.get(&id).is_some_and(|s| s.blame.as_ref().map(|b| b.0) != Some(line));
+                        if needs {
+                            this.ext_blame(id, line, cx);
+                        }
+                    }
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn ext_cursor_line(&self, cx: &App) -> Option<(u64, u32)> {
+        if !Settings::get(cx).extensions.git_blame {
+            return None;
+        }
+        let b = self.active.and_then(|ix| self.buffers.get(ix))?;
+        let editor = b.editor()?;
+        b.path.as_ref()?;
+        Some((b.id, editor.read(cx).cursor_position().line))
+    }
+
+    fn ext_blame(&mut self, id: u64, line: u32, cx: &mut Context<Self>) {
+        let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
+        let (Some(editor), Some(path)) = (b.editor().cloned(), b.path.clone()) else { return };
+        let Some(state) = self.ext.get_mut(&id) else { return };
+        let Some(Some(root)) = state.repo.clone() else { return };
+        // Only one blame in flight per buffer; mark the line as handled.
+        state.blame_gen += 1;
+        let generation = state.blame_gen;
+        state.blame = Some((line, String::new()));
+        let text = editor.read(cx).value().to_string();
+        let task = cx.background_spawn(async move { git_lines::blame_line(&root, &path, line + 1, &text) });
+        cx.spawn(async move |this, cx| {
+            let blame = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(state) = this.ext.get_mut(&id) else { return };
+                if state.blame_gen != generation || state.blame.as_ref().map(|b| b.0) != Some(line) {
+                    return;
+                }
+                state.blame = blame.map(|b| (line, b.label()));
+                if state.blame.is_none() {
+                    // Not tracked or not blameable: remember so we don't retry.
+                    state.blame = Some((line, String::new()));
+                }
+                this.ext_annotate(id, cx);
+            });
+        })
+        .detach();
+    }
+
+    // ------------------------------------------------------------ bookmarks
+
+    pub(super) fn ext_bookmark_lines(&self, id: u64, cx: &App) -> Vec<u32> {
+        let (Some(state), Some(editor)) = (
+            self.ext.get(&id),
+            self.buffers.iter().find(|b| b.id == id).and_then(|b| b.editor()),
+        ) else {
+            return Vec::new();
+        };
+        let text = editor.read(cx).text();
+        let mut lines: Vec<u32> = state
+            .bookmarks
+            .get_ranges(cx)
+            .into_iter()
+            .map(|r| text.offset_to_point(r.start.min(text.len())).row as u32 + 1)
+            .collect();
+        lines.sort_unstable();
+        lines.dedup();
+        lines
+    }
+
+    fn ext_set_bookmark_lines(&mut self, id: u64, lines: &[u32], cx: &mut Context<Self>) {
+        let Some(editor) = self.buffers.iter().find(|b| b.id == id).and_then(|b| b.editor().cloned()) else { return };
+        let accent = cx.theme().primary;
+        let text = editor.read(cx).text().clone();
+        let marks: Vec<GutterDecoration> = lines
+            .iter()
+            .filter(|l| **l >= 1 && (**l as usize) <= text.lines_len())
+            .map(|l| {
+                let start = text.line_start_offset(*l as usize - 1);
+                let end = (start + 1).min(text.len());
+                GutterDecoration::new(start..end).with_color(accent).with_folded_color(accent)
+            })
+            .collect();
+        let Some(state) = self.ext.get_mut(&id) else { return };
+        state.bookmarks.set(marks, cx);
+        ext::rebuild_ruler(state, accent, cx);
+        cx.notify();
+    }
+
+    /// Save bookmarks for buffer `id` into the session (by line number).
+    pub(super) fn ext_persist_bookmarks(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(path) = self.buffers.iter().find(|b| b.id == id).and_then(|b| b.path.clone()) else { return };
+        if !self.ext.contains_key(&id) {
+            return;
+        }
+        let lines = self.ext_bookmark_lines(id, cx);
+        let changed = if lines.is_empty() {
+            self.session.bookmarks.remove(&path).is_some()
+        } else {
+            self.session.bookmarks.insert(path, lines.clone()) != Some(lines)
+        };
+        if changed {
+            self.session.save();
+        }
+    }
+
+    fn active_text(&self) -> Option<(u64, Entity<EditorState>)> {
+        let b = self.active.and_then(|ix| self.buffers.get(ix))?;
+        Some((b.id, b.editor()?.clone()))
+    }
+
+    fn toggle_bookmark(&mut self, cx: &mut Context<Self>) {
+        let Some((id, editor)) = self.active_text() else { return };
+        let line = editor.read(cx).cursor_position().line + 1;
+        let mut lines = self.ext_bookmark_lines(id, cx);
+        match lines.binary_search(&line) {
+            Ok(pos) => {
+                lines.remove(pos);
+            }
+            Err(pos) => lines.insert(pos, line),
+        }
+        self.ext_set_bookmark_lines(id, &lines, cx);
+        self.ext_persist_bookmarks(id, cx);
+    }
+
+    fn jump_bookmark(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, editor)) = self.active_text() else { return };
+        let line = editor.read(cx).cursor_position().line + 1;
+        let lines = self.ext_bookmark_lines(id, cx);
+        let target = if forward {
+            lines.iter().find(|l| **l > line).or(lines.first())
+        } else {
+            lines.iter().rev().find(|l| **l < line).or(lines.last())
+        };
+        if let Some(target) = target.copied() {
+            self.go_to(target, 1, window, cx);
+        }
+    }
+
+    pub(super) fn render_bookmarks_section(&self, id: u64, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme().clone();
+        let lines = self.ext_bookmark_lines(id, cx);
+        if lines.is_empty() {
+            return None;
+        }
+        let editor = self.buffers.iter().find(|b| b.id == id)?.editor()?.clone();
+        let text = editor.read(cx).text().clone();
+        Some(
+            v_flex()
+                .child(
+                    div()
+                        .px_3()
+                        .pt_4()
+                        .pb_1p5()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.muted_foreground)
+                        .child("Bookmarks"),
+                )
+                .children(lines.into_iter().map(|line| {
+                    let preview: String = text.slice_line(line as usize - 1).to_string().trim().chars().take(80).collect();
+                    h_flex()
+                        .id(("insp-bm", line as usize))
+                        .mx_1p5()
+                        .px_1p5()
+                        .h(px(24.))
+                        .gap_2()
+                        .rounded(px(6.))
+                        .text_xs()
+                        .cursor_pointer()
+                        .hover(|d| d.bg(theme.list_hover))
+                        .child(div().w(px(3.)).h(px(12.)).rounded(px(1.)).bg(theme.primary))
+                        .child(div().flex_1().truncate().child(if preview.is_empty() { "(empty line)".to_string() } else { preview }))
+                        .child(div().text_color(theme.muted_foreground).child(line.to_string()))
+                        .on_click(cx.listener(move |this, _, window, cx| this.go_to(line, 1, window, cx)))
+                }))
+                .into_any_element(),
+        )
+    }
+
+    // ---------------------------------------------------------------- TODOs
+
+    pub(super) fn ext_scan_todos(&mut self, cx: &mut Context<Self>) {
+        if !Settings::get(cx).extensions.todo_highlight {
+            return;
+        }
+        let Some(root) = self.root(cx) else {
+            self.todo_list.items.clear();
+            return;
+        };
+        self.todo_list.generation += 1;
+        let generation = self.todo_list.generation;
+        self.todo_list.scanning = true;
+        let task = cx.background_spawn(async move { todos::scan_project(&root) });
+        cx.spawn(async move |this, cx| {
+            let items = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.todo_list.generation == generation {
+                    this.todo_list.items = items;
+                    this.todo_list.scanning = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Debounced rescan after files change on disk.
+    pub(super) fn ext_schedule_todo_scan(&mut self, cx: &mut Context<Self>) {
+        self.todo_list.generation += 1;
+        let generation = self.todo_list.generation;
+        cx.spawn(async move |this, cx| {
+            smol::Timer::after(Duration::from_millis(800)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.todo_list.generation == generation {
+                    this.ext_scan_todos(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn render_todos(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let root = self.root(cx);
+        let dark = theme.is_dark();
+        if self.todo_list.items.is_empty() {
+            let msg = if !Settings::get(cx).extensions.todo_highlight {
+                "TODO Highlight is off (Settings → Extensions)."
+            } else if self.todo_list.scanning {
+                "Scanning…"
+            } else if root.is_none() {
+                "Open a folder to list its TODOs."
+            } else {
+                "No TODO, FIXME, BUG, HACK or NOTE comments in this project."
+            };
+            return div().p_3().text_sm().text_color(theme.muted_foreground).child(msg).into_any_element();
+        }
+        let mut groups: Vec<(PathBuf, Vec<&todos::ProjectTodo>)> = Vec::new();
+        for t in &self.todo_list.items {
+            match groups.last_mut() {
+                Some((p, v)) if *p == t.path => v.push(t),
+                _ => groups.push((t.path.clone(), vec![t])),
+            }
+        }
+        div()
+            .id("todos")
+            .size_full()
+            .overflow_y_scroll()
+            .py_1()
+            .children(groups.into_iter().enumerate().map(|(gi, (path, items))| {
+                let rel = root
+                    .as_ref()
+                    .and_then(|r| path.strip_prefix(r).ok())
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|| path.to_string_lossy().to_string());
+                v_flex()
+                    .child(
+                        h_flex()
+                            .h(px(24.))
+                            .px_3()
+                            .gap_1p5()
+                            .text_sm()
+                            .child(crate::ui::file_badge(&path, 14., cx))
+                            .child(rel)
+                            .child(
+                                div()
+                                    .px_1p5()
+                                    .rounded_full()
+                                    .bg(theme.secondary)
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(items.len().to_string()),
+                            ),
+                    )
+                    .children(items.into_iter().enumerate().map(|(i, t)| {
+                        let path = t.path.clone();
+                        let (line, col) = (t.line, t.column);
+                        let color = ext::todo_color(t.tag, dark);
+                        h_flex()
+                            .id(("todo", gi * 10_000 + i))
+                            .h(px(24.))
+                            .pl(px(30.))
+                            .pr_3()
+                            .gap_2()
+                            .text_sm()
+                            .cursor_pointer()
+                            .hover(|d| d.bg(theme.list_hover))
+                            .child(
+                                div()
+                                    .w(px(46.))
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(color)
+                                    .child(t.tag.label()),
+                            )
+                            .child(div().flex_1().truncate().child(if t.text.is_empty() { "—".to_string() } else { t.text.clone() }))
+                            .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{line}:{col}")))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_path(path.clone(), window, cx);
+                                this.go_to(line, col, window, cx);
+                            }))
+                    }))
+            }))
+            .into_any_element()
+    }
+
+    // ----------------------------------------------------------- text tools
+
+    fn transform_lines(&mut self, op: text_tools::LineOp, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, editor)) = self.active_text() else { return };
+        editor.update(cx, |e, cx| {
+            let text = e.text().clone();
+            let sel = e.selected_range();
+            // Whole lines covered by the selection, or the whole document.
+            let (start, end) = if sel.is_empty() {
+                (0, text.len())
+            } else {
+                let first = text.offset_to_point(sel.start).row;
+                let mut last = text.offset_to_point(sel.end).row;
+                // A selection ending at column 0 doesn't include that line.
+                if last > first && text.line_start_offset(last) == sel.end {
+                    last -= 1;
+                }
+                (text.line_start_offset(first), text.line_end_offset(last))
+            };
+            let old = text.slice(start..end).to_string();
+            let new = text_tools::lines(&old, op);
+            if new != old {
+                e.replace_text_in_ranges(&[(start..end, new.clone())], window, cx);
+                e.set_selected_range(start..start + new.len(), cx);
+            }
+        });
+    }
+
+    fn transform_case(&mut self, case: text_tools::Case, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, editor)) = self.active_text() else { return };
+        editor.update(cx, |e, cx| {
+            let text = e.text().clone();
+            let mut range = e.selected_range();
+            if range.is_empty() {
+                match text.word_range(range.start) {
+                    Some(word) => range = word,
+                    None => return,
+                }
+            }
+            let old = text.slice(range.clone()).to_string();
+            let new = text_tools::convert(&old, case);
+            if new != old {
+                e.replace_text_in_ranges(&[(range.clone(), new.clone())], window, cx);
+                e.set_selected_range(range.start..range.start + new.len(), cx);
+            }
+        });
+    }
+
+    /// Register the extension actions on the workspace root.
+    pub(super) fn ext_actions(&self, root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        use text_tools::{Case, LineOp};
+        root.on_action(cx.listener(|this, _: &ToggleBookmark, _, cx| this.toggle_bookmark(cx)))
+            .on_action(cx.listener(|this, _: &NextBookmark, window, cx| this.jump_bookmark(true, window, cx)))
+            .on_action(cx.listener(|this, _: &PrevBookmark, window, cx| this.jump_bookmark(false, window, cx)))
+            .on_action(cx.listener(|this, _: &ClearBookmarks, _, cx| {
+                if let Some((id, _)) = this.active_text() {
+                    this.ext_set_bookmark_lines(id, &[], cx);
+                    this.ext_persist_bookmarks(id, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ShowTodos, _, cx| {
+                this.terminal_visible = true;
+                this.bottom_tab = BottomTab::Todos;
+                this.ext_scan_todos(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &SortLinesAscending, w, cx| this.transform_lines(LineOp::SortAsc, w, cx)))
+            .on_action(cx.listener(|this, _: &SortLinesDescending, w, cx| this.transform_lines(LineOp::SortDesc, w, cx)))
+            .on_action(cx.listener(|this, _: &ReverseLines, w, cx| this.transform_lines(LineOp::Reverse, w, cx)))
+            .on_action(cx.listener(|this, _: &UniqueLines, w, cx| this.transform_lines(LineOp::Unique, w, cx)))
+            .on_action(cx.listener(|this, _: &UpperCase, w, cx| this.transform_case(Case::Upper, w, cx)))
+            .on_action(cx.listener(|this, _: &LowerCase, w, cx| this.transform_case(Case::Lower, w, cx)))
+            .on_action(cx.listener(|this, _: &TitleCase, w, cx| this.transform_case(Case::Title, w, cx)))
+            .on_action(cx.listener(|this, _: &CamelCase, w, cx| this.transform_case(Case::Camel, w, cx)))
+            .on_action(cx.listener(|this, _: &PascalCase, w, cx| this.transform_case(Case::Pascal, w, cx)))
+            .on_action(cx.listener(|this, _: &SnakeCase, w, cx| this.transform_case(Case::Snake, w, cx)))
+            .on_action(cx.listener(|this, _: &KebabCase, w, cx| this.transform_case(Case::Kebab, w, cx)))
+            .on_action(cx.listener(|this, _: &ConstantCase, w, cx| this.transform_case(Case::Constant, w, cx)))
+    }
+
+    /// EditorConfig overrides for trimming and final newline on save.
+    pub(super) fn ext_save_options(&self, id: u64, trim: bool, final_nl: bool, cx: &App) -> (bool, bool) {
+        if !Settings::get(cx).extensions.editorconfig {
+            return (trim, final_nl);
+        }
+        match self.ext.get(&id) {
+            Some(state) => (
+                state.editorconfig.trim_trailing_whitespace.unwrap_or(trim),
+                state.editorconfig.insert_final_newline.unwrap_or(final_nl),
+            ),
+            None => (trim, final_nl),
+        }
+    }
+
+}
+
+// ------------------------------------------------------------------ self-test
+
+/// `qstar --selftest-ext`: drive every extension through real editors in the
+/// running app, write PASS/FAIL lines to the log, then quit.
+impl Workspace {
+    fn buffer_for(&self, path: &std::path::Path) -> Option<(u64, Entity<EditorState>)> {
+        let b = self.buffers.iter().find(|b| b.path.as_deref() == Some(path))?;
+        Some((b.id, b.editor()?.clone()))
+    }
+
+    pub(super) fn ext_selftest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::EntityInputHandler as _;
+        let base = std::env::temp_dir().join(format!("qstar-selftest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("assets")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        w("index.html", "<div class=\"a\">\n  <p>hi</p>\n</div>\n");
+        w("style.css", "a { color: #ff0000; background: rgb(0, 0, 255); }\n");
+        w("main.rs", "fn main() { let v = vec![(1, 2)]; } // TODO: x\n");
+        w("list.txt", "pear\napple\nfig10\nfig2\n");
+        w(".editorconfig", "root = true\n[*.rs]\nindent_style = tab\n");
+        w("assets/logo.png", "");
+        let git = |args: &[&str]| {
+            std::process::Command::new("git").args(args).current_dir(&dir).output().map(|o| o.status.success()).unwrap_or(false)
+        };
+        let _ = git(&["init", "-q"]) && git(&["add", "."]) && git(&["-c", "user.name=QStar Test", "-c", "user.email=qstar@test", "commit", "-qm", "first commit"]);
+
+        self.set_root(Some(dir.clone()), window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let mut report: Vec<(bool, String)> = Vec::new();
+            let wait = |ms: u64| smol::Timer::after(Duration::from_millis(ms));
+            let html = dir.join("index.html");
+            let original = "<div class=\"a\">\n  <p>hi</p>\n</div>\n".to_string();
+
+            // Type one character per update so each edit gets its own Change.
+            async fn type_chars(
+                this: &WeakEntity<Workspace>,
+                cx: &mut AsyncWindowContext,
+                editor: &Entity<EditorState>,
+                text: &str,
+            ) {
+                for ch in text.chars() {
+                    let _ = this.update_in(cx, |_, window, cx| {
+                        editor.update(cx, |e, cx| e.replace_text_in_range(None, &ch.to_string(), window, cx));
+                    });
+                    smol::Timer::after(Duration::from_millis(15)).await;
+                }
+            }
+
+            let _ = this.update_in(cx, |this, window, cx| this.open_path(html.clone(), window, cx));
+            wait(500).await;
+            let Ok(Some((_, editor))) = this.update(cx, |this, _| this.buffer_for(&html)) else {
+                log::error!("selftest: index.html did not open");
+                return;
+            };
+
+            // Auto Rename Tag.
+            let _ = this.update(cx, |_, cx| editor.update(cx, |e, cx| e.set_selected_range(4..4, cx)));
+            type_chars(&this, cx, &editor, "v").await;
+            wait(50).await;
+            let (value, cursor) = this.update(cx, |_, cx| (editor.read(cx).value().to_string(), editor.read(cx).cursor())).unwrap();
+            report.push((
+                value == "<divv class=\"a\">\n  <p>hi</p>\n</divv>\n" && cursor == 5,
+                format!("auto rename tag (open→close): {value:?} cursor {cursor}"),
+            ));
+
+            // One undo reverts the keystroke and the mirrored rename together.
+            let _ = this.update_in(cx, |_, window, cx| editor.update(cx, |e, cx| e.perform_undo(window, cx)));
+            wait(50).await;
+            let value = this.update(cx, |_, cx| editor.read(cx).value().to_string()).unwrap();
+            report.push((value == original, format!("undo reverts rename in one step: {value:?}")));
+
+            // Rename from the closing tag.
+            let close_at = original.rfind("div").unwrap() + 3;
+            let _ = this.update(cx, |_, cx| editor.update(cx, |e, cx| e.set_selected_range(close_at..close_at, cx)));
+            type_chars(&this, cx, &editor, "x").await;
+            wait(50).await;
+            let value = this.update(cx, |_, cx| editor.read(cx).value().to_string()).unwrap();
+            report.push((value.starts_with("<divx class") && value.contains("</divx>"), format!("auto rename tag (close→open): {value:?}")));
+
+            // Auto Close Tag on `>`, then `</` completion.
+            let end = value.len();
+            let _ = this.update(cx, |_, cx| editor.update(cx, |e, cx| e.set_selected_range(end..end, cx)));
+            type_chars(&this, cx, &editor, "<section>").await;
+            wait(50).await;
+            let (value, cursor) = this.update(cx, |_, cx| (editor.read(cx).value().to_string(), editor.read(cx).cursor())).unwrap();
+            report.push((
+                value.ends_with("<section></section>") && cursor == value.len() - "</section>".len(),
+                format!("auto close tag: …{:?} cursor at {}", &value[value.len().saturating_sub(20)..], value.len() - cursor),
+            ));
+            let end = value.len();
+            let _ = this.update(cx, |_, cx| editor.update(cx, |e, cx| e.set_selected_range(end..end, cx)));
+            // Pasted (one edit, so nothing auto-closes), then `</` typed.
+            let _ = this.update_in(cx, |_, window, cx| editor.update(cx, |e, cx| e.replace_text_in_range(None, "<ul><li>a", window, cx)));
+            wait(30).await;
+            type_chars(&this, cx, &editor, "</").await;
+            wait(50).await;
+            let value = this.update(cx, |_, cx| editor.read(cx).value().to_string()).unwrap();
+            report.push((value.ends_with("<ul><li>a</li>"), format!("closing tag on </: …{:?}", &value[value.len().saturating_sub(22)..])));
+            // With the closer already there (auto-closed), `</` adds nothing.
+            let end = value.len();
+            let _ = this.update(cx, |_, cx| editor.update(cx, |e, cx| e.set_selected_range(end..end, cx)));
+            type_chars(&this, cx, &editor, "<b>x</").await;
+            wait(50).await;
+            let value = this.update(cx, |_, cx| editor.read(cx).value().to_string()).unwrap();
+            report.push((value.ends_with("<b>x</</b>"), format!("no duplicate closer: …{:?}", &value[value.len().saturating_sub(12)..])));
+
+            // Path IntelliSense.
+            let end = value.len();
+            let _ = this.update(cx, |_, cx| editor.update(cx, |e, cx| e.set_selected_range(end..end, cx)));
+            type_chars(&this, cx, &editor, "<img src=\"./as").await;
+            let items = this
+                .update(cx, |this, cx| {
+                    let rope = editor.read(cx).text().clone();
+                    let offset = editor.read(cx).cursor();
+                    let provider = ext::Completions { lsp: None, file: html.clone(), root: this.root(cx), paths: true };
+                    provider.path_items(&rope, offset).unwrap_or_default()
+                })
+                .unwrap();
+            report.push((
+                items.first().map(|i| i.label.as_str()) == Some("assets/"),
+                format!("path intellisense: {:?}", items.iter().map(|i| i.label.clone()).collect::<Vec<_>>()),
+            ));
+
+            // Color Highlight.
+            let css = dir.join("style.css");
+            let _ = this.update_in(cx, |this, window, cx| this.open_path(css.clone(), window, cx));
+            wait(600).await;
+            let colors = this
+                .update(cx, |this, cx| {
+                    let (id, editor) = this.buffer_for(&css)?;
+                    let text = editor.read(cx).value().to_string();
+                    Some(this.ext.get(&id)?.colors.get_ranges(cx).into_iter().map(|r| text[r].to_string()).collect::<Vec<_>>())
+                })
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            report.push((colors == ["#ff0000", "rgb(0, 0, 255)"], format!("color highlight: {colors:?}")));
+
+            // Brackets, TODOs, EditorConfig, git gutter, blame, Error Lens.
+            let rs = dir.join("main.rs");
+            let _ = this.update_in(cx, |this, window, cx| this.open_path(rs.clone(), window, cx));
+            wait(700).await;
+            let info = this
+                .update(cx, |this, cx| {
+                    let (id, _) = this.buffer_for(&rs)?;
+                    let state = this.ext.get(&id)?;
+                    let tabs = this.buffers.iter().find(|b| b.id == id)?.tab.hard_tabs;
+                    Some((state.brackets.get_ranges(cx).len(), state.todos.get_ranges(cx).len(), tabs, state.repo.clone()))
+                })
+                .ok()
+                .flatten();
+            let (brackets, todo_ranges, hard_tabs, repo) = info.unwrap_or((0, 0, false, None));
+            report.push((brackets == 8, format!("bracket colors: {brackets} brackets")));
+            report.push((todo_ranges == 2, format!("todo highlight: {todo_ranges} ranges")));
+            report.push((hard_tabs, format!("editorconfig indent_style=tab: {hard_tabs}")));
+            report.push((matches!(repo, Some(Some(_))), format!("git repo detected: {repo:?}")));
+
+            let Ok(Some((rs_id, rs_editor))) = this.update(cx, |this, _| this.buffer_for(&rs)) else { return };
+            let _ = this.update(cx, |_, cx| rs_editor.update(cx, |e, cx| e.set_selected_range(0..0, cx)));
+            wait(1500).await;
+            let blame = this.update(cx, |this, _| this.ext.get(&rs_id).and_then(|s| s.blame.clone())).ok().flatten();
+            report.push((
+                blame.as_ref().is_some_and(|(l, label)| *l == 0 && label.contains("first commit")),
+                format!("git blame: {blame:?}"),
+            ));
+            let notes = this
+                .update(cx, |_, cx| rs_editor.read(cx).line_annotations().iter().map(|a| a.text().to_string()).collect::<Vec<_>>())
+                .unwrap_or_default();
+            report.push((notes.iter().any(|n| n.contains("first commit")), format!("blame drawn as line note: {notes:?}")));
+
+            let end = this.update(cx, |_, cx| rs_editor.read(cx).text().len()).unwrap_or(0);
+            let _ = this.update(cx, |_, cx| rs_editor.update(cx, |e, cx| e.set_selected_range(end..end, cx)));
+            type_chars(&this, cx, &rs_editor, "// added\n").await;
+            wait(600).await;
+            let gutter = this.update(cx, |this, cx| this.ext.get(&rs_id).map(|s| s.git.get_ranges(cx).len())).ok().flatten();
+            report.push((gutter.is_some_and(|n| n >= 1), format!("git gutter after edit: {gutter:?} marks")));
+
+            let _ = this.update(cx, |this, cx| {
+                let diag = lsp_types::Diagnostic {
+                    range: lsp_types::Range::new(lsp_types::Position::new(0, 3), lsp_types::Position::new(0, 7)),
+                    severity: Some(lsp_types::DiagnosticSeverity::ERROR),
+                    message: "unused variable: `v`\nhelp: prefix it".into(),
+                    ..Default::default()
+                };
+                this.ext_diagnostics(rs_id, &[diag], cx);
+            });
+            wait(50).await;
+            let notes = this
+                .update(cx, |_, cx| rs_editor.read(cx).line_annotations().iter().map(|a| a.text().to_string()).collect::<Vec<_>>())
+                .unwrap_or_default();
+            report.push((notes == ["unused variable: `v`"], format!("error lens (wins over blame on its line): {notes:?}")));
+
+            // Bookmarks.
+            let _ = this.update(cx, |this, cx| {
+                rs_editor.update(cx, |e, cx| e.set_selected_range(0..0, cx));
+                this.toggle_bookmark(cx);
+            });
+            let (lines, saved) = this
+                .update(cx, |this, cx| (this.ext_bookmark_lines(rs_id, cx), this.session.bookmarks.get(&rs).cloned()))
+                .unwrap();
+            report.push((lines == [1] && saved == Some(vec![1]), format!("bookmark toggled on line 1 and saved: {lines:?} {saved:?}")));
+            let _ = this.update(cx, |this, cx| this.toggle_bookmark(cx));
+            let (lines, saved) = this
+                .update(cx, |this, cx| (this.ext_bookmark_lines(rs_id, cx), this.session.bookmarks.get(&rs).cloned()))
+                .unwrap();
+            report.push((lines.is_empty() && saved.is_none(), format!("bookmark toggled off: {lines:?} {saved:?}")));
+
+            // Text tools.
+            let list = dir.join("list.txt");
+            let _ = this.update_in(cx, |this, window, cx| this.open_path(list.clone(), window, cx));
+            wait(300).await;
+            let _ = this.update_in(cx, |this, window, cx| this.transform_lines(text_tools::LineOp::SortAsc, window, cx));
+            let Ok(Some((_, list_editor))) = this.update(cx, |this, _| this.buffer_for(&list)) else { return };
+            let value = this.update(cx, |_, cx| list_editor.read(cx).value().to_string()).unwrap();
+            report.push((value == "apple\nfig2\nfig10\npear\n", format!("sort lines (natural): {value:?}")));
+            let _ = this.update_in(cx, |this, window, cx| {
+                list_editor.update(cx, |e, cx| e.set_selected_range(1..1, cx));
+                this.transform_case(text_tools::Case::Upper, window, cx);
+            });
+            let value = this.update(cx, |_, cx| list_editor.read(cx).value().to_string()).unwrap();
+            report.push((value.starts_with("APPLE\n"), format!("uppercase word at cursor: {value:?}")));
+
+            // Whole-text replacement (format on save, reload) keeps bookmarks.
+            let list_id = this.update(cx, |this, _| this.buffer_for(&list).map(|b| b.0)).ok().flatten().unwrap_or(0);
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.ext_set_bookmark_lines(list_id, &[2, 4], cx);
+                this.ext_replace_text(list_id, "a\nb\nc\nd\ne\n".into(), window, cx);
+            });
+            wait(50).await;
+            let marks = this.update(cx, |this, cx| this.ext_bookmark_lines(list_id, cx)).unwrap_or_default();
+            report.push((marks == [2, 4], format!("bookmarks survive a whole-text replace: {marks:?}")));
+            let _ = this.update(cx, |this, cx| this.ext_set_bookmark_lines(list_id, &[], cx));
+
+            // TODOs panel.
+            let _ = this.update(cx, |this, cx| this.ext_scan_todos(cx));
+            wait(800).await;
+            let todos = this
+                .update(cx, |this, _| this.todo_list.items.iter().map(|t| (t.line, t.text.clone())).collect::<Vec<_>>())
+                .unwrap_or_default();
+            report.push((todos.iter().any(|(l, t)| *l == 1 && t == "x"), format!("TODOs panel: {todos:?}")));
+
+            // Large file: typing latency and decoration cost stay low.
+            let big = dir.join("big.rs");
+            let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/vendor/gpui-base/src/input/base/state.rs")).unwrap_or_default();
+            let lines = source.lines().count();
+            std::fs::write(&big, &source).unwrap();
+            let _ = this.update_in(cx, |this, window, cx| this.open_path(big.clone(), window, cx));
+            wait(2500).await;
+            if let Ok(Some((big_id, big_editor))) = this.update(cx, |this, _| this.buffer_for(&big)) {
+                let mid = source.len() / 2;
+                let mid = (0..=mid).rev().find(|i| source.is_char_boundary(*i)).unwrap_or(0);
+                let _ = this.update(cx, |_, cx| big_editor.update(cx, |e, cx| e.set_selected_range(mid..mid, cx)));
+                let mut worst = Duration::ZERO;
+                for ch in "let typed = (1, [2]);".chars() {
+                    let started = std::time::Instant::now();
+                    let _ = this.update_in(cx, |_, window, cx| {
+                        big_editor.update(cx, |e, cx| e.replace_text_in_range(None, &ch.to_string(), window, cx));
+                    });
+                    worst = worst.max(started.elapsed());
+                    wait(20).await;
+                }
+                wait(1500).await;
+                let (apply, brackets) = this
+                    .update(cx, |this, cx| this.ext.get(&big_id).map(|s| (s.last_apply, s.brackets.get_ranges(cx).len())).unwrap_or_default())
+                    .unwrap_or_default();
+                report.push((
+                    worst < Duration::from_millis(16),
+                    format!("typing in a {lines}-line file: worst keystroke {:.2}ms", worst.as_secs_f64() * 1000.0),
+                ));
+                report.push((
+                    apply < Duration::from_millis(30) && brackets > 1000,
+                    format!("decoration refresh for {brackets} brackets: {:.2}ms on the main thread", apply.as_secs_f64() * 1000.0),
+                ));
+            }
+
+            let failed = report.iter().filter(|(ok, _)| !ok).count();
+            let mut out = String::new();
+            for (ok, line) in &report {
+                let line = format!("{} {line}", if *ok { "PASS" } else { "FAIL" });
+                log::info!("selftest: {line}");
+                out.push_str(&line);
+                out.push('\n');
+            }
+            out.push_str(&format!("{} passed, {failed} failed\n", report.len() - failed));
+            log::info!("selftest: {} passed, {failed} failed", report.len() - failed);
+            let _ = std::fs::write(std::env::temp_dir().join("qstar-selftest-report.txt"), out);
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = cx.update(|_, cx| cx.quit());
+        })
+        .detach();
+    }
+}

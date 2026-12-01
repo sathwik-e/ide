@@ -1770,6 +1770,40 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
     /// Returns (first_line, ghost_lines) where:
     /// - first_line: Shaped text for the first line (goes after cursor on same line)
     /// - ghost_lines: Shaped lines for subsequent lines (shift content down)
+    /// QStar patch: shape the notes for visible lines, one per line.
+    fn layout_line_annotations(
+        state: &InputBaseState<M>,
+        visible_range: &Range<usize>,
+        font_size: Pixels,
+        window: &mut Window,
+    ) -> Vec<(usize, ShapedLine, Option<Hsla>)> {
+        let annotations = state.extras.line_annotations();
+        if annotations.is_empty() || state.masked {
+            return Vec::new();
+        }
+        let font = window.text_style().font();
+        let mut out: Vec<(usize, ShapedLine, Option<Hsla>)> = Vec::new();
+        for annotation in annotations {
+            let offset = annotation.offset.min(state.text.len());
+            let row = state.text.offset_to_point(offset).row;
+            if row < visible_range.start || row >= visible_range.end || out.iter().any(|(r, _, _)| *r == row) {
+                continue;
+            }
+            let text = annotation.text.clone();
+            let run = TextRun {
+                len: text.len(),
+                font: font.clone(),
+                color: annotation.color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let shaped = window.text_system().shape_line(text, font_size, &[run], None);
+            out.push((row, shaped, annotation.background));
+        }
+        out
+    }
+
     fn layout_inline_completion(
         state: &InputBaseState<M>,
         visible_range: &Range<usize>,
@@ -3172,6 +3206,8 @@ pub(super) struct PrepaintState {
     /// First line of inline completion (painted after cursor on same line)
     ghost_first_line: Option<ShapedLine>,
     ghost_lines_height: Pixels,
+    /// QStar patch: (buffer row, shaped note, chip color) for visible rows.
+    line_annotations: Vec<(usize, ShapedLine, Option<Hsla>)>,
 }
 
 impl PrepaintState {
@@ -3715,6 +3751,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         );
         let ghost_line_count = ghost_lines.len();
         let ghost_lines_height = ghost_line_count as f32 * line_height;
+        let line_annotations =
+            Self::layout_line_annotations(state, &last_layout.visible_range, text_size, window);
 
         let total_wrapped_lines = state.display_map.wrap_row_count();
         let empty_bottom_height = empty_bottom_height(
@@ -4049,6 +4087,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             ghost_first_line,
             ghost_lines,
             ghost_lines_height,
+            line_annotations,
         }
     }
 
@@ -4272,6 +4311,33 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                     window,
                     cx,
                 );
+
+                // QStar patch: a note after the end of the line.
+                if let Some((_, note, chip)) =
+                    prepaint.line_annotations.iter().find(|(r, _, _)| *r == buffer_line)
+                    && let Some(last) = line.wrapped_lines.last()
+                {
+                    let rows = line.wrapped_lines.len().max(1);
+                    let indent = if rows > 1 { line.wrap_indent } else { px(0.) };
+                    let gap = line_height * 1.5;
+                    let x = p.x + indent + last.width + gap;
+                    let y = line_y + line_height * (rows - 1) as f32;
+                    if let Some(chip) = chip {
+                        let pad = px(6.);
+                        let inset = (line_height * 0.12).max(px(1.));
+                        window.paint_quad(
+                            fill(
+                                Bounds::new(
+                                    point(x - pad, y + inset),
+                                    size(note.width + pad * 2., line_height - inset * 2.),
+                                ),
+                                *chip,
+                            )
+                            .corner_radii(px(4.)),
+                        );
+                    }
+                    _ = note.paint(point(x, y), line_height, TextAlign::Left, None, window, cx);
+                }
                 row_offset += line.wrapped_lines.len() as isize;
 
                 if Some(row) == prepaint.current_row {

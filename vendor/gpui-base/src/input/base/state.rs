@@ -3567,6 +3567,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         recorded
     }
 
+    /// QStar patch: undo without dispatching an action (used by self-tests).
+    #[doc(hidden)]
+    pub fn perform_undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.undo(&Undo, window, cx);
+    }
+
     pub(super) fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
         self.replay_history(true, window, cx);
     }
@@ -4516,6 +4522,66 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.silent_replace_text = true;
         self.replace_text_in_range(range_utf16, new_text, window, cx);
         self.silent_replace_text = false;
+    }
+
+    /// QStar patch: apply edits that follow from the user's last edit, such as
+    /// renaming the matching closing tag. They join the previous undo entry
+    /// (one undo reverts both), and every cursor stays where it was, shifted
+    /// by edits before it.
+    pub fn apply_linked_edits(
+        &mut self,
+        edits: &[(Range<usize>, String)],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_editable() || edits.is_empty() {
+            return;
+        }
+        let before: Vec<CursorSelection> = self.selections.iter().copied().collect();
+        let mut ascending: Vec<(Range<usize>, usize)> =
+            edits.iter().map(|(r, t)| (r.clone(), t.len())).collect();
+        ascending.sort_by_key(|(r, _)| r.start);
+        let map = |offset: usize| -> usize {
+            let mut delta: isize = 0;
+            for (range, len) in &ascending {
+                // An insertion exactly at a cursor goes after it: the cursor
+                // stays put (e.g. a closing tag inserted at the caret).
+                if offset > range.end || (offset == range.end && !range.is_empty()) {
+                    delta += *len as isize - range.len() as isize;
+                } else if offset > range.start {
+                    return (range.start as isize + delta) as usize + len;
+                } else {
+                    break;
+                }
+            }
+            (offset as isize + delta) as usize
+        };
+        let after: Vec<CursorSelection> = before
+            .iter()
+            .map(|s| {
+                let mut s = *s;
+                s.start = map(s.start);
+                s.end = map(s.end);
+                s
+            })
+            .collect();
+        self.undo_manager.append_to_last = true;
+        self.replace_text_in_ranges(edits, window, cx);
+        self.undo_manager.append_to_last = false;
+        let len = self.text.len();
+        let after: Vec<CursorSelection> = after
+            .into_iter()
+            .map(|mut s| {
+                s.start = s.start.min(len);
+                s.end = s.end.min(len);
+                s
+            })
+            .collect();
+        self.selections.replace_all(after.clone());
+        self.selections.merge_overlapping();
+        self.undo_manager.set_last_selections_after(after);
+        self.update_preferred_column();
+        cx.notify();
     }
 
     /// Apply a batch of edits as one atomic history transaction.

@@ -140,6 +140,11 @@ pub trait InputExtras: Default + 'static {
         None
     }
 
+    /// QStar patch: notes drawn after line ends.
+    fn line_annotations(&self) -> &[crate::input::decorations::LineAnnotation] {
+        &[]
+    }
+
     /// What this mode can offer its context menu: go-to-definition, code actions.
     fn context_menu_capabilities(&self) -> (bool, bool) {
         (false, false)
@@ -409,6 +414,8 @@ pub struct EditorExtras {
     pub(crate) gutter_decorations: DecorationCollections<GutterDecoration>,
     pub(crate) gutter_decorations_width: gpui::Pixels,
     pub(crate) overview_ruler_decorations: DecorationCollections<OverviewRulerDecoration>,
+    /// QStar patch: muted text drawn after the end of a line.
+    pub(crate) line_annotations: Vec<crate::input::decorations::LineAnnotation>,
     pub(crate) inline_completion: InlineCompletion,
     pub(crate) context_menu_content: ContextMenuContent,
     pub(crate) hover_popover: Option<HoverPopoverState>,
@@ -425,6 +432,7 @@ impl Default for EditorExtras {
             gutter_decorations: DecorationCollections::default(),
             gutter_decorations_width: gpui::px(3.),
             overview_ruler_decorations: DecorationCollections::default(),
+            line_annotations: Vec::new(),
             inline_completion: InlineCompletion::default(),
             context_menu_content: ContextMenuContent::default(),
             hover_popover: None,
