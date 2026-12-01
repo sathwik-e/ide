@@ -148,9 +148,25 @@ fn find_on_path(bin: &str) -> Option<PathBuf> {
 
 /// The first installed server for `language`, with its resolved binary.
 pub fn resolve(language: &str) -> Option<(&'static ServerSpec, PathBuf)> {
-    candidates(language)
+    // Cached: the status line asks every frame, and finding a server means
+    // scanning PATH (and, for rust-analyzer, running it).
+    type Entry = (std::time::Instant, Option<(&'static ServerSpec, PathBuf)>);
+    static CACHE: std::sync::OnceLock<Mutex<HashMap<String, Entry>>> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Ok(map) = cache.lock() {
+        if let Some((at, found)) = map.get(language) {
+            if at.elapsed() < Duration::from_secs(30) {
+                return found.clone();
+            }
+        }
+    }
+    let found = candidates(language)
         .iter()
-        .find_map(|s| find_on_path(s.command).map(|p| (s, p)))
+        .find_map(|s| find_on_path(s.command).map(|p| (s, p)));
+    if let Ok(mut map) = cache.lock() {
+        map.insert(language.to_string(), (std::time::Instant::now(), found.clone()));
+    }
+    found
 }
 
 pub fn path_to_uri(path: &Path) -> String {

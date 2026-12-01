@@ -104,6 +104,8 @@ const EDITOR_CTX: &str = "Input && mode == editor";
 struct FormatterNotice;
 /// Identity for Live Server notifications.
 struct LiveNotice;
+/// Identity for Run notifications.
+struct RunNotice;
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -268,6 +270,11 @@ enum BufferKind {
     Settings(Entity<SettingsView>),
     Diff(Entity<DiffState>, String),
     Image,
+    /// A rendered document (PDF, media, notebook, table, Office…).
+    Doc(Entity<gpui_webview::WebView>, crate::viewer::DocKind),
+    /// A saved text tab whose editor was released to save memory; it wakes
+    /// (reloads from disk) at the same cursor when shown.
+    Sleeping(Position),
     /// First bytes of a non-text file (for the hex view) and its full size.
     Binary(Rc<Vec<u8>>, u64),
 }
@@ -281,6 +288,7 @@ struct Buffer {
     tab: TabSize,
     doc: Option<Rc<lsp::Document>>,
     mtime: Option<SystemTime>,
+    last_shown: std::time::Instant,
     _subscription: Option<Subscription>,
 }
 
@@ -367,6 +375,8 @@ pub struct Workspace {
     auto_save_gen: u64,
     format_error: Option<String>,
     _live_task: Option<Task<()>>,
+    /// Markdown preview source: (buffer id, text), refreshed on edits only.
+    preview: Option<(u64, SharedString)>,
     session: Session,
     _index_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -442,7 +452,13 @@ fn read_branch(root: &Path) -> Option<String> {
     })
 }
 
-const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg", "tiff", "avif"];
+const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"];
+
+fn hex(c: Hsla) -> String {
+    let c = c.to_rgb();
+    let b = |x: f32| (x * 255.).round().clamp(0., 255.) as u8;
+    format!("#{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b))
+}
 
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -554,6 +570,7 @@ impl Workspace {
             auto_save_gen: 0,
             format_error: None,
             _live_task: None,
+            preview: None,
             session,
             _index_task: None,
             _subscriptions: subs,
@@ -586,6 +603,26 @@ impl Workspace {
             }
             // A terminal is always docked and ready, without taking focus.
             this.spawn_terminal(None, false, window, cx);
+            // Benchmark mode: show every open tab once, as if browsing them.
+            if std::env::args().any(|a| a == "--bench-tabs") {
+                cx.spawn_in(window, async move |this, cx| {
+                    let count = this.update(cx, |this, _| this.buffers.len()).unwrap_or(0);
+                    for ix in 0..count {
+                        smol::Timer::after(std::time::Duration::from_millis(500)).await;
+                        let _ = this.update_in(cx, |this, window, cx| this.activate(ix, window, cx));
+                    }
+                    log::info!("bench: viewed {count} tabs");
+                })
+                .detach();
+            }
+            // Put idle tabs to sleep now and then.
+            cx.spawn(async move |this, cx| loop {
+                smol::Timer::after(std::time::Duration::from_secs(20)).await;
+                if this.update(cx, |this, cx| this.sleep_idle_tabs(cx)).is_err() {
+                    break;
+                }
+            })
+            .detach();
         });
         this
     }
@@ -701,7 +738,7 @@ impl Workspace {
                 }
                 this.schedule_lsp_sync(window, cx);
                 if this.tool == Some(Tool::Preview) {
-                    cx.notify();
+                    this.refresh_preview(cx);
                 }
             }
         })
@@ -899,7 +936,7 @@ impl Workspace {
         let tabs: Vec<PathBuf> = self
             .buffers
             .iter()
-            .filter(|b| matches!(b.kind, BufferKind::Text(_) | BufferKind::Image))
+            .filter(|b| matches!(b.kind, BufferKind::Text(_) | BufferKind::Image | BufferKind::Sleeping(_)))
             .filter_map(|b| b.path.clone())
             .filter(|p| p.starts_with(&root))
             .collect();
@@ -970,6 +1007,7 @@ impl Workspace {
                 tab: TabSize::default(),
                 doc: None,
                 mtime: None,
+                last_shown: std::time::Instant::now(),
                 _subscription: None,
             },
             window,
@@ -1057,6 +1095,7 @@ impl Workspace {
     }
 
     pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let started = std::time::Instant::now();
         let path = path.canonicalize().unwrap_or(path);
         if path.is_dir() {
             self.set_root(Some(path), window, cx);
@@ -1074,7 +1113,36 @@ impl Workspace {
         let id = self.next_id;
         self.next_id += 1;
         let language = icons::language_for(&path);
-        let buffer = if IMAGE_EXTS.contains(&ext.as_str()) {
+        let buffer = if let Some(kind) = crate::viewer::classify(&path) {
+            let theme = cx.theme().clone();
+            let palette = crate::viewer::Palette {
+                bg: hex(theme.background),
+                fg: hex(theme.foreground),
+                muted: hex(theme.muted_foreground),
+                accent: hex(theme.primary),
+                line: hex(theme.border.opacity(1.0).blend(theme.background.opacity(0.6))),
+                mono: theme.mono_font_family.to_string(),
+            };
+            let url = crate::viewer::view_url(&path);
+            let view = cx.new(|cx| {
+                let builder = wry::WebViewBuilder::new()
+                    .with_custom_protocol("qstar".into(), move |_, request| crate::viewer::handle(request, &palette))
+                    .with_url(url);
+                gpui_webview::WebView::build(builder, window, cx).expect("failed to create document view")
+            });
+            Buffer {
+                id,
+                path: Some(path),
+                kind: BufferKind::Doc(view, kind),
+                language,
+                dirty: false,
+                tab: TabSize::default(),
+                doc: None,
+                mtime: None,
+                last_shown: std::time::Instant::now(),
+                _subscription: None,
+            }
+        } else if IMAGE_EXTS.contains(&ext.as_str()) {
             Buffer {
                 id,
                 path: Some(path),
@@ -1084,6 +1152,7 @@ impl Workspace {
                 tab: TabSize::default(),
                 doc: None,
                 mtime: None,
+                last_shown: std::time::Instant::now(),
                 _subscription: None,
             }
         } else {
@@ -1111,6 +1180,7 @@ impl Workspace {
                     tab: TabSize::default(),
                     doc: None,
                     mtime: None,
+                    last_shown: std::time::Instant::now(),
                     _subscription: None,
                 }
             } else {
@@ -1121,6 +1191,7 @@ impl Workspace {
                 Buffer {
                     id,
                     mtime: std::fs::metadata(&path).and_then(|m| m.modified()).ok(),
+                    last_shown: std::time::Instant::now(),
                     path: Some(path),
                     kind: BufferKind::Text(editor),
                     language,
@@ -1132,14 +1203,16 @@ impl Workspace {
             }
         };
         log::info!(
-            "opened {} as {}",
+            "opened {} as {} in {:.1}ms",
             buffer.path.as_deref().map(|p| p.display().to_string()).unwrap_or_default(),
             match &buffer.kind {
                 BufferKind::Text(_) => "text",
                 BufferKind::Image => "image",
+                BufferKind::Doc(_, k) => k.label(),
                 BufferKind::Binary(..) => "binary",
                 _ => "other",
-            }
+            },
+            started.elapsed().as_secs_f64() * 1000.0
         );
         self.push_buffer(buffer, window, cx);
         self.attach_lsp(id, window, cx);
@@ -1161,6 +1234,7 @@ impl Workspace {
                 tab: detect_indent("", Settings::get(cx).tab_size),
                 doc: None,
                 mtime: None,
+                last_shown: std::time::Instant::now(),
                 _subscription: Some(sub),
             },
             window,
@@ -1172,6 +1246,13 @@ impl Workspace {
         if ix >= self.buffers.len() {
             return;
         }
+        if matches!(self.buffers[ix].kind, BufferKind::Sleeping(_)) {
+            self.wake(ix, window, cx);
+        }
+        if let Some(prev) = self.active.and_then(|a| self.buffers.get_mut(a)) {
+            prev.last_shown = std::time::Instant::now();
+        }
+        self.buffers[ix].last_shown = std::time::Instant::now();
         self.active = Some(ix);
         let path = self.buffers[ix].path.clone();
         self.explorer.update(cx, |e, cx| e.set_active_file(path, cx));
@@ -1181,6 +1262,9 @@ impl Workspace {
             });
         }
         self.save_tabs(cx);
+        if self.tool == Some(Tool::Preview) {
+            self.refresh_preview(cx);
+        }
         cx.notify();
     }
 
@@ -1375,17 +1459,90 @@ impl Workspace {
         }
     }
 
+    /// Release the editor of saved tabs that haven't been shown for a while.
+    fn sleep_idle_tabs(&mut self, cx: &mut Context<Self>) {
+        let settings = Settings::get(cx);
+        if !settings.sleep_inactive_tabs {
+            return;
+        }
+        let after = std::time::Duration::from_secs_f32((settings.sleep_after_minutes.max(0.1)) * 60.0);
+        let active = self.active;
+        let mut slept = 0;
+        let mut released: Vec<WeakEntity<EditorState>> = Vec::new();
+        for (ix, b) in self.buffers.iter_mut().enumerate() {
+            if Some(ix) == active || b.dirty || b.path.is_none() || b.last_shown.elapsed() < after {
+                continue;
+            }
+            let Some(editor) = b.editor() else { continue };
+            let cursor = editor.read(cx).cursor_position();
+            released.push(editor.downgrade());
+            if let Some(doc) = b.doc.take() {
+                doc.close();
+            }
+            b._subscription = None;
+            b.kind = BufferKind::Sleeping(cursor);
+            slept += 1;
+        }
+        if slept > 0 {
+            log::info!("slept {slept} idle tab(s)");
+            // Confirm the editors were actually freed, not just hidden.
+            cx.spawn(async move |_, _| {
+                smol::Timer::after(std::time::Duration::from_secs(2)).await;
+                let alive = released.iter().filter(|w| w.upgrade().is_some()).count();
+                if alive > 0 {
+                    log::warn!("sleep: {alive} editor(s) still referenced after sleeping");
+                } else {
+                    log::debug!("sleep: all {} editor(s) released", released.len());
+                }
+            })
+            .detach();
+            cx.notify();
+        }
+    }
+
+    /// Bring a sleeping tab back: reload from disk, restore the cursor.
+    fn wake(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let (BufferKind::Sleeping(cursor), Some(path)) = (&self.buffers[ix].kind, self.buffers[ix].path.clone()) else {
+            return;
+        };
+        let cursor = *cursor;
+        let text = std::fs::read(&path)
+            .ok()
+            .and_then(|b| crate::opener::decode_text(&b))
+            .unwrap_or_default();
+        let language = self.buffers[ix].language.clone();
+        let id = self.buffers[ix].id;
+        let editor = self.make_editor(text, &language, window, cx);
+        editor.update(cx, |e, cx| e.set_cursor_position(cursor, window, cx));
+        let sub = self.subscribe_editor(id, &editor, window, cx);
+        let b = &mut self.buffers[ix];
+        b.kind = BufferKind::Text(editor);
+        b._subscription = Some(sub);
+        b.mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        log::info!("woke {}", path.display());
+        self.attach_lsp(id, window, cx);
+        if let Some(diags) = self.diagnostics.get(&path).cloned() {
+            self.apply_diagnostics(&path, &diags, cx);
+        }
+    }
+
     /// Re-open a binary buffer as (lossy) text in the editor.
     fn open_as_text(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.buffers.get(ix).and_then(|b| b.path.clone()) else { return };
         let Ok(bytes) = std::fs::read(&path) else { return };
-        let text = String::from_utf8_lossy(&bytes).replace('\0', "\u{2400}");
+        let text = crate::opener::decode_text(&bytes)
+            .unwrap_or_else(|| String::from_utf8_lossy(&bytes).replace('\0', "\u{2400}"));
         let id = self.buffers[ix].id;
-        let editor = self.make_editor(text, "text", window, cx);
+        let language = if matches!(self.buffers[ix].kind, BufferKind::Binary(..)) {
+            "text".to_string()
+        } else {
+            icons::language_for(&path)
+        };
+        let editor = self.make_editor(text, &language, window, cx);
         let sub = self.subscribe_editor(id, &editor, window, cx);
         let b = &mut self.buffers[ix];
         b.kind = BufferKind::Text(editor);
-        b.language = "text".into();
+        b.language = language;
         b._subscription = Some(sub);
         self.activate(ix, window, cx);
     }
@@ -1412,6 +1569,7 @@ impl Workspace {
                 tab: TabSize::default(),
                 doc: None,
                 mtime: None,
+                last_shown: std::time::Instant::now(),
                 _subscription: None,
             },
             window,
@@ -1553,20 +1711,59 @@ impl Workspace {
         if self.buffers[ix].dirty && Settings::get(cx).runner_save_before_run {
             self.save_buffer(ix, false, window, cx);
         }
-        if ext == "html" || ext == "htm" {
-            self.start_live(Some(path), window, cx);
+        let settings = Settings::get(cx).clone();
+        let command = match runner::plan(&path, &settings.runner_executor_map) {
+            Some(runner::RunPlan::Live) => return self.start_live(Some(path), window, cx),
+            Some(runner::RunPlan::Preview) => {
+                if self.tool != Some(Tool::Preview) {
+                    self.show_tool(Tool::Preview, window, cx);
+                }
+                return;
+            }
+            Some(runner::RunPlan::OpenExternally) => {
+                let _ = open::that(&path);
+                return;
+            }
+            Some(runner::RunPlan::Command(c)) => c,
+            None => {
+                let what = if ext.is_empty() { "this file".to_string() } else { format!(".{ext} files") };
+                window.push_notification(
+                    Notification::info(format!(
+                        "QStar doesn't know how to run {what} yet. Add a command under \"runner_executor_map\" in settings.json, or give the file a #! line."
+                    ))
+                    .title("Run")
+                    .id::<RunNotice>(),
+                    cx,
+                );
+                return;
+            }
+        };
+        if let Some(missing) = runner::missing_tool(&path, &settings.runner_executor_map, crate::formatter::find_tool) {
+            let install = missing.install;
+            let ws = cx.weak_entity();
+            let mut note = Notification::warning(if install.is_empty() {
+                format!("{} isn't installed.", missing.tool)
+            } else {
+                format!("{} isn't installed. Install it with: {install}", missing.tool)
+            })
+            .title("Can't run yet")
+            .id::<RunNotice>();
+            if !install.is_empty() {
+                note = note.action(move |_, _, _| {
+                    let ws = ws.clone();
+                    Button::new("run-install").small().primary().label("Install").on_click(move |_, window, cx| {
+                        if let Some(ws) = ws.upgrade() {
+                            ws.update(cx, |this, cx| {
+                                let t = this.new_terminal(None, window, cx);
+                                t.update(cx, |t, _| t.run(install, false));
+                            });
+                        }
+                    })
+                });
+            }
+            window.push_notification(note, cx);
             return;
         }
-        let settings = Settings::get(cx).clone();
-        let Some(command) = runner::command_for(&path, &settings.runner_executor_map) else {
-            window.push_notification(
-                Notification::warning(format!(
-                    "No runner for .{ext} files. Add one under \"runner_executor_map\" in settings."
-                )),
-                cx,
-            );
-            return;
-        };
         let cwd = self
             .root(cx)
             .filter(|r| path.starts_with(r))
@@ -1609,7 +1806,7 @@ impl Workspace {
                         self.browser = Some(cx.new(|cx| BrowserPanel::new(window, cx)));
                     }
                 }
-                Tool::Preview => {}
+                Tool::Preview => self.refresh_preview(cx),
                 Tool::Http => {
                     if self.http.is_none() {
                         self.http = Some(cx.new(|cx| HttpPanel::new(window, cx)));
@@ -1638,6 +1835,23 @@ impl Workspace {
         }
         self.sync_browser(cx);
         cx.notify();
+    }
+
+    /// Native document views paint above everything, so only the active
+    /// tab's view is shown, and none while the palette is open.
+    fn sync_doc_views(&mut self, cx: &mut Context<Self>) {
+        let active = self.active;
+        let palette_open = self.palette.is_some();
+        for (ix, b) in self.buffers.iter().enumerate() {
+            if let BufferKind::Doc(view, _) = &b.kind {
+                let want = Some(ix) == active && !palette_open;
+                view.update(cx, |w, _| {
+                    if w.visible() != want {
+                        if want { w.show() } else { w.hide() }
+                    }
+                });
+            }
+        }
     }
 
     fn sync_browser(&mut self, cx: &mut Context<Self>) {
@@ -2237,7 +2451,11 @@ impl Workspace {
                         ),
                         _ => d.child(img(icon).size(px(15.))),
                     })
-                    .child(b.title())
+                    .child(
+                        div()
+                            .when(matches!(b.kind, BufferKind::Sleeping(_)), |d| d.opacity(0.6))
+                            .child(b.title()),
+                    )
                     .child(
                         div()
                             .id(("tab-close", b.id))
@@ -2361,6 +2579,66 @@ impl Workspace {
                 .text_size(px(font_size))
                 .into_any_element(),
             BufferKind::Settings(view) => view.clone().into_any_element(),
+            BufferKind::Sleeping(_) => div().into_any_element(),
+            BufferKind::Doc(view, kind) => {
+                let kind = *kind;
+                let path = buffer.path.clone();
+                let size = path
+                    .as_ref()
+                    .and_then(|p| std::fs::metadata(p).ok())
+                    .map(|m| crate::util::human_size(m.len() as usize))
+                    .unwrap_or_default();
+                v_flex()
+                    .size_full()
+                    .child(
+                        h_flex()
+                            .h(px(36.))
+                            .px_3()
+                            .gap_2()
+                            .text_xs()
+                            .border_b_1()
+                            .border_color(theme.border.opacity(0.6))
+                            .child(
+                                div()
+                                    .px_1p5()
+                                    .rounded(px(4.))
+                                    .bg(theme.primary.opacity(0.15))
+                                    .text_color(theme.primary)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(kind.label()),
+                            )
+                            .child(div().text_color(theme.muted_foreground).child(size))
+                            .child(div().flex_1())
+                            .when(kind.editable_as_text(), |d| {
+                                d.child(
+                                    Button::new("doc-as-text")
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(Lucide::FileCode)
+                                        .label("Edit as Text")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            if let Some(ix) = this.active {
+                                                this.open_as_text(ix, window, cx);
+                                            }
+                                        })),
+                                )
+                            })
+                            .child(
+                                Button::new("doc-default-app")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(Lucide::ExternalLink)
+                                    .label("Open with Default App")
+                                    .on_click(move |_, _, _| {
+                                        if let Some(p) = &path {
+                                            let _ = open::that(p);
+                                        }
+                                    }),
+                            ),
+                    )
+                    .child(div().flex_1().min_h_0().child(view.clone()))
+                    .into_any_element()
+            }
             BufferKind::Diff(state, _) => Diff::new(state)
                 .line_number(true)
                 .syntax_highlight(true)
@@ -2579,13 +2857,29 @@ impl Workspace {
             )
     }
 
+    /// Copy the active Markdown buffer's text for the preview. Called on
+    /// edits and tab switches, never per frame.
+    fn refresh_preview(&mut self, cx: &mut Context<Self>) {
+        self.preview = self
+            .active
+            .and_then(|ix| self.buffers.get(ix))
+            .filter(|b| b.language == "markdown")
+            .and_then(|b| b.editor().map(|e| (b.id, SharedString::from(e.read(cx).value().to_string()))));
+        cx.notify();
+    }
+
     fn render_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let source = self
             .active
             .and_then(|ix| self.buffers.get(ix))
             .filter(|b| b.language == "markdown")
-            .and_then(|b| b.editor().map(|e| (b.title(), e.read(cx).value().to_string())));
+            .and_then(|b| {
+                self.preview
+                    .as_ref()
+                    .filter(|(id, _)| *id == b.id)
+                    .map(|(_, text)| (b.title(), text.clone()))
+            });
         v_flex()
             .size_full()
             .child(
@@ -2915,6 +3209,8 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame_started = std::time::Instant::now();
+        self.sync_doc_views(cx);
         let theme = cx.theme().clone();
         let (_, chrome_line) = chrome(&theme);
         let glass = Settings::get(cx).glass;
@@ -2981,6 +3277,12 @@ impl Render for Workspace {
             )
             .with_priority(10)
         });
+        let built = frame_started.elapsed();
+        if built.as_micros() > 4000 {
+            log::warn!("slow frame build: {:.1}ms", built.as_secs_f64() * 1000.0);
+        } else {
+            log::debug!("frame build: {:.2}ms", built.as_secs_f64() * 1000.0);
+        }
         window.set_background_appearance(if glass {
             WindowBackgroundAppearance::Blurred
         } else {
