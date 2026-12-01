@@ -9,6 +9,7 @@ use gpui_kit::{AssetSource, Result, SharedString};
 #[folder = "assets"]
 #[include = "icons/**/*.svg"]
 #[include = "fonts/*.ttf"]
+#[include = "brand/*.svg"]
 pub struct AppAssets;
 
 pub struct Assets;

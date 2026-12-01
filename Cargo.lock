@@ -5721,34 +5721,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "orion-ide"
-version = "0.3.0"
-dependencies = [
- "alacritty_terminal",
- "anyhow",
- "dirs 6.0.0",
- "env_logger",
- "gpui-kit",
- "gpui-webview",
- "http",
- "ignore",
- "lb-wry",
- "log",
- "lsp-types",
- "notify",
- "nucleo-matcher",
- "open",
- "regex",
- "rust-embed",
- "serde",
- "serde_json",
- "smol",
- "tiny_http",
- "trash",
- "ureq",
-]
-
-[[package]]
 name = "pango"
 version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6268,6 +6240,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "qstar"
+version = "0.4.0"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "dirs 6.0.0",
+ "env_logger",
+ "gpui-kit",
+ "gpui-webview",
+ "http",
+ "ignore",
+ "lb-wry",
+ "log",
+ "lsp-types",
+ "notify",
+ "nucleo-matcher",
+ "open",
+ "regex",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "smol",
+ "tiny_http",
+ "trash",
+ "ureq",
 ]
 
 [[package]]

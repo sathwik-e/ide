@@ -1,5 +1,5 @@
-//! Getting files into Orion from anywhere: Finder double-click, "Open With",
-//! dropping on the Dock icon, `open -a Orion file`, the command line, or the
+//! Getting files into QStar from anywhere: Finder double-click, "Open With",
+//! dropping on the Dock icon, `open -a QStar file`, the command line, or the
 //! Open dialog. Also decides how any file's bytes become something viewable.
 
 use std::{

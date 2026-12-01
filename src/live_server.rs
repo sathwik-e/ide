@@ -19,7 +19,7 @@ use tiny_http::{Header, Response, Server, StatusCode};
 /// Injected into every HTML page. Long-polls for changes; if only CSS
 /// changed since the page loaded it swaps stylesheets in place (keeping
 /// scroll position and state), otherwise it reloads.
-const RELOAD_SCRIPT: &str = r#"<script>(function(){var v=null;function css(){var ls=document.querySelectorAll('link[rel~="stylesheet"]');for(var i=0;i<ls.length;i++){try{var u=new URL(ls[i].href);u.searchParams.set('_live',Date.now());ls[i].href=u.toString()}catch(e){}}}function apply(n,full){if(v===null){v=n;return false}if(n<=v)return false;if(full>v){location.reload();return true}css();v=n;return false}window.__orionLive=apply;function poll(){fetch('/__ide_live?v='+(v===null?'':v),{cache:'no-store'}).then(function(r){return r.text()}).then(function(t){var p=t.split(':'),n=parseInt(p[0],10),full=parseInt(p[1]||p[0],10);if(apply(n,full))return;poll()}).catch(function(){setTimeout(poll,1000)})}poll()})();</script>"#;
+const RELOAD_SCRIPT: &str = r#"<script>(function(){var v=null;function css(){var ls=document.querySelectorAll('link[rel~="stylesheet"]');for(var i=0;i<ls.length;i++){try{var u=new URL(ls[i].href);u.searchParams.set('_live',Date.now());ls[i].href=u.toString()}catch(e){}}}function apply(n,full){if(v===null){v=n;return false}if(n<=v)return false;if(full>v){location.reload();return true}css();v=n;return false}window.__qstarLive=apply;function poll(){fetch('/__ide_live?v='+(v===null?'':v),{cache:'no-store'}).then(function(r){return r.text()}).then(function(t){var p=t.split(':'),n=parseInt(p[0],10),full=parseInt(p[1]||p[0],10);if(apply(n,full))return;poll()}).catch(function(){setTimeout(poll,1000)})}poll()})();</script>"#;
 
 pub struct LiveServer {
     pub port: u16,
@@ -124,7 +124,7 @@ impl LiveServer {
     }
 
     /// (version, last full-reload version) after each change, for pushing
-    /// updates straight into Orion's own browser.
+    /// updates straight into QStar's own browser.
     pub fn changes(&self) -> smol::channel::Receiver<(u64, u64)> {
         self.changes.clone()
     }

@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn detects_npm_cargo_and_make() {
-        let dir = std::env::temp_dir().join(format!("orion-tasks-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("qstar-tasks-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("package.json"), r#"{"scripts":{"dev":"vite","test":"vitest"}}"#).unwrap();
         std::fs::write(dir.join("yarn.lock"), "").unwrap();
