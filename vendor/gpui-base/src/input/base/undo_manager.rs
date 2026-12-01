@@ -71,6 +71,10 @@ pub(crate) struct UndoManager {
     pending: Option<PendingTransaction>,
     pending_intent: Option<EditIntent>,
     coalescing_boundary: bool,
+    /// QStar patch: while set, the next batch joins the previous transaction
+    /// (a linked edit such as a mirrored tag rename undoes with the keystroke
+    /// that caused it).
+    pub(super) append_to_last: bool,
 }
 
 impl UndoManager {
@@ -83,6 +87,15 @@ impl UndoManager {
             pending: None,
             pending_intent: None,
             coalescing_boundary: false,
+            append_to_last: false,
+        }
+    }
+
+    /// QStar patch: replace the cursors that redo restores for the most recent
+    /// transaction.
+    pub(super) fn set_last_selections_after(&mut self, after: Vec<CursorSelection>) {
+        if let Some(transaction) = self.undo_transactions.last_mut() {
+            transaction.selections_after = Some(after);
         }
     }
 
@@ -186,6 +199,15 @@ impl UndoManager {
         }
 
         self.redo_transactions.clear();
+        if self.append_to_last
+            && let Some(previous) = self.undo_transactions.last_mut()
+        {
+            previous.last_batch_len = changes.len();
+            previous.recorded_changes += changes.len();
+            previous.changes.extend(changes);
+            self.coalescing_boundary = true;
+            return;
+        }
         let can_coalesce = !self.coalescing_boundary
             && intent != EditIntent::Atomic
             && self.undo_transactions.last().is_some_and(|previous| {

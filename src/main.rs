@@ -6,6 +6,7 @@ mod assets;
 mod browser;
 mod editing;
 mod explorer;
+mod ext;
 mod formatter;
 mod git;
 mod http_client;

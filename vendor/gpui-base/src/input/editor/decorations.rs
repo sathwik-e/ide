@@ -64,6 +64,46 @@ impl RangeDecoration {
     }
 }
 
+/// QStar patch: a short note drawn after the end of the line that contains
+/// `offset`, such as an inline diagnostic or a blame summary. It never affects
+/// layout, hit testing or the document. The offset follows edits.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LineAnnotation {
+    pub(crate) offset: usize,
+    pub(crate) text: gpui::SharedString,
+    pub(crate) color: Hsla,
+    pub(crate) background: Option<Hsla>,
+}
+
+impl LineAnnotation {
+    pub fn new(offset: usize, text: impl Into<gpui::SharedString>, color: Hsla) -> Self {
+        Self {
+            offset,
+            text: text.into(),
+            color,
+            background: None,
+        }
+    }
+
+    /// Paint a rounded chip behind the note.
+    pub fn with_background(mut self, color: Hsla) -> Self {
+        self.background = Some(color);
+        self
+    }
+
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+
+    pub fn text(&self) -> &gpui::SharedString {
+        &self.text
+    }
+}
+
+pub(crate) fn adjust_point(offset: usize, edited_range: &Range<usize>, inserted_len: usize) -> usize {
+    adjust_point_for_edit(offset, edited_range, inserted_len)
+}
+
 /// A mark that the editor draws in a strip of the gutter, before the line numbers.
 ///
 /// A non-empty range marks every line it touches. This matches Monaco's
@@ -1017,6 +1057,37 @@ impl InputBaseState<EditorMode> {
             state: cx.entity().downgrade(),
             id,
         }
+    }
+
+    /// QStar patch: replace the notes drawn after line ends. At most one note
+    /// per line is drawn: the first one given for that line.
+    pub fn set_line_annotations(&mut self, annotations: Vec<LineAnnotation>, cx: &mut Context<Self>) {
+        let len = self.text.len();
+        let annotations: Vec<LineAnnotation> = annotations
+            .into_iter()
+            .filter(|a| a.offset <= len && !a.text.is_empty())
+            .map(|mut a| {
+                // Notes are one line; control characters would break shaping.
+                if a.text.contains(|c: char| c.is_control()) {
+                    let clean: String = a
+                        .text
+                        .chars()
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .collect();
+                    a.text = clean.into();
+                }
+                a
+            })
+            .collect();
+        if self.extras.line_annotations != annotations {
+            self.extras.line_annotations = annotations;
+            cx.notify();
+        }
+    }
+
+    /// The notes drawn after line ends, with offsets moved by edits since.
+    pub fn line_annotations(&self) -> &[LineAnnotation] {
+        &self.extras.line_annotations
     }
 
     /// Set the width of the strip that [gutter decorations](Self::create_gutter_decorations_collection)

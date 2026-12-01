@@ -135,6 +135,7 @@ impl InputModeKind for EditorMode {
         state.extras.range_decorations.clear();
         state.extras.gutter_decorations.clear();
         state.extras.overview_ruler_decorations.clear();
+        state.extras.line_annotations.clear();
     }
 
     fn editing_syntax_context(state: &InputBaseState<Self>, offset: usize) -> super::SyntaxContext {
@@ -159,6 +160,9 @@ impl InputModeKind for EditorMode {
             .extras
             .overview_ruler_decorations
             .adjust_for_edit(range, new_len);
+        for annotation in &mut state.extras.line_annotations {
+            annotation.offset = super::decorations::adjust_point(annotation.offset, range, new_len);
+        }
     }
 
     fn refresh_language_features(
@@ -419,6 +423,10 @@ impl crate::input::InputExtras for super::EditorExtras {
 
     fn inline_completion_item(&self) -> Option<&lsp_types::InlineCompletionItem> {
         self.inline_completion.item.as_ref()
+    }
+
+    fn line_annotations(&self) -> &[super::decorations::LineAnnotation] {
+        &self.line_annotations
     }
 
     fn context_menu_capabilities(&self) -> (bool, bool) {

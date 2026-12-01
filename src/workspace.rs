@@ -20,6 +20,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use std::{collections::{BTreeMap, HashMap}, rc::Rc, sync::Arc, time::SystemTime};
+
+#[path = "workspace_ext.rs"]
+mod ext_glue;
 use gpui_kit::base::Selectable as _;
 
 use crate::{
@@ -110,6 +113,7 @@ struct LiveNotice;
 struct RunNotice;
 
 pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(ext_glue::key_bindings());
     cx.bind_keys([
         KeyBinding::new("cmd-o", OpenFolder, None),
         KeyBinding::new("cmd-shift-o", GoToSymbol, None),
@@ -220,6 +224,14 @@ pub fn set_menus(cx: &mut App) {
                 MenuItem::action("Duplicate Line", DuplicateLineDown),
                 MenuItem::action("Delete Line", DeleteLine),
                 MenuItem::action("Select Next Occurrence", SelectNextOccurrence),
+                MenuItem::separator(),
+                MenuItem::action("Toggle Bookmark", ext_glue::ToggleBookmark),
+                MenuItem::action("Next Bookmark", ext_glue::NextBookmark),
+                MenuItem::action("Previous Bookmark", ext_glue::PrevBookmark),
+                MenuItem::separator(),
+                MenuItem::action("Sort Lines Ascending", ext_glue::SortLinesAscending),
+                MenuItem::action("Transform to UPPERCASE", ext_glue::UpperCase),
+                MenuItem::action("Transform to lowercase", ext_glue::LowerCase),
             ],
             disabled: false,
         },
@@ -240,6 +252,7 @@ pub fn set_menus(cx: &mut App) {
                 MenuItem::action("Source Control", ShowSourceControl),
                 MenuItem::action("Problems", ShowProblems),
                 MenuItem::action("Inspector", ToggleInspector),
+                MenuItem::action("TODOs", ext_glue::ShowTodos),
                 MenuItem::action("Markdown Preview", ToggleMarkdownPreview),
                 MenuItem::separator(),
                 MenuItem::action("Zoom In", ZoomIn),
@@ -330,6 +343,7 @@ enum SidebarMode {
 enum BottomTab {
     Terminal,
     Problems,
+    Todos,
 }
 
 enum LspEntry {
@@ -385,6 +399,13 @@ pub struct Workspace {
     /// Inspector data for the active file: (buffer id, line count, symbols).
     inspector: Option<(u64, usize, Vec<symbols::Symbol>)>,
     session: Session,
+    /// Built-in extension state per text buffer id.
+    ext: HashMap<u64, crate::ext::BufferExt>,
+    ext_settings: crate::settings::Extensions,
+    ext_theme_key: String,
+    todo_list: ext_glue::TodoList,
+    /// HEAD commit last seen, to refresh git gutters after commits.
+    last_head: Option<String>,
     _index_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -483,6 +504,7 @@ impl Workspace {
                     this.reindex(cx);
                     this.reload_changed(paths.clone(), window, cx);
                     this.git.update(cx, |g, cx| g.refresh(cx));
+                    this.ext_schedule_todo_scan(cx);
                 }
                 ExplorerEvent::Deleted(path) => {
                     let gone: Vec<usize> = this
@@ -508,6 +530,10 @@ impl Workspace {
                             }
                         }
                     }
+                    let ids: Vec<u64> = this.buffers.iter().map(|b| b.id).collect();
+                    for id in ids {
+                        this.ext_set_completions(id, cx);
+                    }
                     cx.notify();
                 }
             }),
@@ -526,6 +552,7 @@ impl Workspace {
             }
             GitEvent::Changed(n) => {
                 this.git_changes = *n;
+                this.ext_head_check(window, cx);
                 cx.notify();
             }
         }));
@@ -579,6 +606,11 @@ impl Workspace {
             _live_task: None,
             preview: None,
             inspector: None,
+            ext: HashMap::new(),
+            ext_settings: Settings::get(cx).extensions.clone(),
+            ext_theme_key: String::new(),
+            todo_list: ext_glue::TodoList::default(),
+            last_head: None,
             session,
             _index_task: None,
             _subscriptions: subs,
@@ -594,6 +626,11 @@ impl Workspace {
                 .collect();
             if let Some(incoming) = cx.try_global::<crate::opener::Incoming>().cloned() {
                 requested.extend(incoming.take());
+            }
+            if std::env::args().any(|a| a == "--selftest-ext") {
+                this.ext_start(cx);
+                this.ext_selftest(window, cx);
+                return;
             }
             let go_live = std::env::args().any(|a| a == "--live");
             let opens_folder = requested.iter().any(|p| p.is_dir());
@@ -631,6 +668,7 @@ impl Workspace {
                 }
             })
             .detach();
+            this.ext_start(cx);
         });
         this
     }
@@ -671,6 +709,8 @@ impl Workspace {
             self.attach_lsp(id, window, cx);
         }
         self.reindex(cx);
+        self.todo_list.items.clear();
+        self.ext_scan_todos(cx);
         cx.notify();
     }
 
@@ -685,6 +725,12 @@ impl Workspace {
 
     fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = Settings::get(cx).clone();
+        let theme_key = format!("{}|{}|{}", settings.theme, settings.accent, cx.theme().is_dark());
+        if settings.extensions != self.ext_settings || theme_key != self.ext_theme_key {
+            self.ext_settings = settings.extensions.clone();
+            self.ext_theme_key = theme_key;
+            self.ext_settings_changed(window, cx);
+        }
         for b in &self.buffers {
             if let Some(editor) = b.editor() {
                 editor.update(cx, |e, cx| {
@@ -733,8 +779,10 @@ impl Workspace {
     }
 
     fn subscribe_editor(&mut self, id: u64, editor: &Entity<EditorState>, window: &mut Window, cx: &mut Context<Self>) -> Subscription {
+        self.ext_attach(id, editor, window, cx);
         cx.subscribe_in(editor, window, move |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::Change) {
+                this.ext_on_change(id, window, cx);
                 if let Some(b) = this.buffers.iter_mut().find(|b| b.id == id) {
                     if !b.dirty {
                         b.dirty = true;
@@ -835,7 +883,6 @@ impl Workspace {
         let provider = Rc::new(lsp::Provider(doc));
         editor.update(cx, |e, cx| {
             let l = e.lsp_mut();
-            l.completion_provider = Some(provider.clone());
             l.hover_provider = Some(provider.clone());
             l.definition_provider = Some(provider);
             // Definitions in other files open in a tab.
@@ -853,6 +900,7 @@ impl Workspace {
             cx.notify();
         });
         let _ = window;
+        self.ext_set_completions(id, cx);
         if let Some(diags) = self.diagnostics.get(&path).cloned() {
             self.apply_diagnostics(&path, &diags, cx);
         }
@@ -872,14 +920,15 @@ impl Workspace {
 
     fn apply_diagnostics(&mut self, path: &Path, diagnostics: &[lsp_types::Diagnostic], cx: &mut Context<Self>) {
         use gpui_kit::component::highlighter::Diagnostic;
-        let Some(editor) = self
+        let Some((id, editor)) = self
             .buffers
             .iter()
             .find(|b| b.path.as_deref() == Some(path))
-            .and_then(|b| b.editor().cloned())
+            .and_then(|b| b.editor().cloned().map(|e| (b.id, e)))
         else {
             return;
         };
+        self.ext_diagnostics(id, diagnostics, cx);
         let items: Vec<Diagnostic> = diagnostics
             .iter()
             .map(|d| {
@@ -930,12 +979,10 @@ impl Workspace {
             if editor.read(cx).value().as_ref() == text {
                 continue;
             }
-            let pos = editor.read(cx).cursor_position();
-            editor.update(cx, |e, cx| {
-                e.set_value(text, window, cx);
-                e.set_cursor_position(pos, window, cx);
-            });
-            if let Some(b) = self.buffers.iter_mut().find(|b| b.path.as_ref() == Some(&path)) {
+            let id = b.id;
+            let _ = editor;
+            self.ext_replace_text(id, text, window, cx);
+            if let Some(b) = self.buffers.iter_mut().find(|b| b.id == id) {
                 b.dirty = false;
             }
         }
@@ -1286,6 +1333,9 @@ impl Workspace {
         if ix >= self.buffers.len() {
             return;
         }
+        let removed_id = self.buffers[ix].id;
+        self.ext_persist_bookmarks(removed_id, cx);
+        self.ext_detach(removed_id);
         let removed = self.buffers.remove(ix);
         if let Some(doc) = &removed.doc {
             doc.close();
@@ -1372,6 +1422,7 @@ impl Workspace {
                             }
                             this.buffers[ix].path = Some(path.clone());
                             this.buffers[ix].language = language;
+                            this.ext_setup(id, window, cx);
                             this.save_buffer(ix, false, window, cx);
                             this.explorer.update(cx, |e, cx| e.set_active_file(Some(path), cx));
                         }
@@ -1382,9 +1433,10 @@ impl Workspace {
             return false;
         };
 
+        self.ext_persist_bookmarks(id, cx);
         let (trim, final_nl) = {
             let s = Settings::get(cx);
-            (s.trim_trailing_whitespace, s.insert_final_newline)
+            self.ext_save_options(id, s.trim_trailing_whitespace, s.insert_final_newline, cx)
         };
         if trim || final_nl {
             let current = editor.read(cx).value().to_string();
@@ -1412,11 +1464,7 @@ impl Workspace {
                     let final_text = match result {
                         Ok((formatted, original)) => {
                             if formatted != original {
-                                let pos = editor.read(cx).cursor_position();
-                                editor.update(cx, |e, cx| {
-                                    e.set_value(formatted.clone(), window, cx);
-                                    e.set_cursor_position(pos, window, cx);
-                                });
+                                this.ext_replace_text(id, formatted.clone(), window, cx);
                             }
                             formatted
                         }
@@ -1481,6 +1529,17 @@ impl Workspace {
         }
         let after = std::time::Duration::from_secs_f32((settings.sleep_after_minutes.max(0.1)) * 60.0);
         let active = self.active;
+        let sleepy: Vec<u64> = self
+            .buffers
+            .iter()
+            .enumerate()
+            .filter(|(ix, b)| Some(*ix) != active && !b.dirty && b.path.is_some() && b.last_shown.elapsed() >= after && b.editor().is_some())
+            .map(|(_, b)| b.id)
+            .collect();
+        for id in &sleepy {
+            self.ext_persist_bookmarks(*id, cx);
+            self.ext_detach(*id);
+        }
         let mut slept = 0;
         let mut released: Vec<WeakEntity<EditorState>> = Vec::new();
         for (ix, b) in self.buffers.iter_mut().enumerate() {
@@ -2040,6 +2099,7 @@ impl Workspace {
             c.push(("AI Assistant", Some("cmd-i"), Box::new(ToggleAi)));
         }
         c.push(("AI: Set Up Assistant (Claude, ChatGPT, Gemini)", None, Box::new(SetupAi)));
+        c.extend(ext_glue::commands());
         c.into_iter()
             .map(|(label, keys, action)| CommandEntry {
                 label: label.into(),
@@ -2820,6 +2880,26 @@ impl Workspace {
                                 cx.notify();
                             })),
                     )
+                    .child(
+                        panel_tab("ptab-todos", "TODOs", BottomTab::Todos)
+                            .when(!self.todo_list.items.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .px_1p5()
+                                        .rounded_full()
+                                        .bg(theme.secondary)
+                                        .text_color(theme.muted_foreground)
+                                        .child(self.todo_list.items.len().to_string()),
+                                )
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.bottom_tab = BottomTab::Todos;
+                                if this.todo_list.items.is_empty() && !this.todo_list.scanning {
+                                    this.ext_scan_todos(cx);
+                                }
+                                cx.notify();
+                            })),
+                    )
                     .child(div().w(px(1.)).h(px(14.)).mx_1().bg(theme.border))
                     .when(tab == BottomTab::Terminal, |d| d.children(self.terminals.iter().enumerate().map(|(ix, t)| {
                         let active = ix == self.active_terminal;
@@ -2888,7 +2968,8 @@ impl Workspace {
                     .flex_1()
                     .min_h_0()
                     .when(tab == BottomTab::Terminal, |d| d.children(self.terminals.get(self.active_terminal).cloned()))
-                    .when(tab == BottomTab::Problems, |d| d.child(self.render_problems(cx))),
+                    .when(tab == BottomTab::Problems, |d| d.child(self.render_problems(cx)))
+                    .when(tab == BottomTab::Todos, |d| d.child(self.render_todos(cx))),
             )
     }
 
@@ -2992,6 +3073,7 @@ impl Workspace {
             .child(fact("Indentation", indent))
             .child(fact("Encoding", "UTF-8".into()))
             .when_some(git, |d, g| d.child(fact("Git", g.to_string())))
+            .children(self.render_bookmarks_section(b.id, cx))
             .child(section("Outline"))
             .when(symbols.is_empty(), |d| {
                 d.child(div().px_3().text_xs().text_color(theme.muted_foreground).child("No symbols found"))
@@ -3464,8 +3546,8 @@ impl Render for Workspace {
             WindowBackgroundAppearance::Opaque
         });
 
-        v_flex()
-            .id("workspace")
+        let root = v_flex().id("workspace");
+        self.ext_actions(root, cx)
             .key_context("Workspace")
             .track_focus(&self.focus_handle)
             .size_full()

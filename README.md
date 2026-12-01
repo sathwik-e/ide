@@ -40,7 +40,27 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | **Command palette / quick open** | `⌘P` for files (fuzzy), `>` for commands, `@` for symbols, `:` to go to a line. `⇧⌘P` opens directly into commands. |
 | **Find in files** | `⇧⌘F`. Respects `.gitignore`. |
 | **Themes & customization** | 18 built-in themes (Orion, Nebula, Aurora, Midnight, Supernova, Andromeda, Event Horizon, Mars, Saturn, Neptune, Pulsar, Titan, Galaxy, Comet, Lunar, Polaris, Cosmic Latte, Solstice), a **Custom theme** editor with color pickers for every UI and syntax color, drop-in JSON themes, accent colors, Glass/Solid window with Clear/Frosted/Tinted strength, fonts and sizes. All in Settings (gear in the title bar, or `⌘,`), applied instantly. |
+| **Built-in extensions** | Native versions of the most popular VS Code extensions, each switchable in Settings → Extensions (see below). |
 | **Word wrap** | One click on **Wrap** in the status bar, `⌥Z`, or the Settings switch. |
+
+## Built-in extensions
+
+These are part of the editor, not plugins, so they start instantly and never need updating. `qstar --selftest-ext` drives every one of them through real editors and prints PASS/FAIL.
+
+| Extension | What it does |
+| --- | --- |
+| **Error Lens** | Each line's most serious error or warning is shown at the end of that line, tinted by severity. |
+| **Git blame** (GitLens-style) | Rest the cursor on a line to see who last changed it, when, and the commit message. Unsaved edits are accounted for; your own lines say "You". |
+| **Git gutter** | Added (green), modified (blue) and deleted (red) lines against the last commit, in the gutter and on the scrollbar. Refreshes after commits and checkouts. |
+| **TODO Highlight + TODO Tree** | `TODO`, `FIXME`, `BUG`, `HACK`, `NOTE` (and `FIX:` / `XXX:`) in comments are highlighted and marked on the scrollbar. The **TODOs** panel (next to Problems) lists every one in the project; click to jump. |
+| **Color Highlight** | `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()` and `hsla()` are painted in their own color, with readable text on top. |
+| **Bracket pair colors** | `()`, `[]` and `{}` are colored by depth; strings and comments are skipped; unmatched brackets turn red. |
+| **Auto Rename Tag** | Edit an HTML/XML/JSX/Vue/Svelte tag name and its partner follows as you type, including deleting the whole name and retyping it. One undo reverts both. |
+| **Auto Close Tag** | Typing `>` inserts the closing tag (not for void elements, generics like `Array<string>`, or tags already closed). In HTML/XML, typing `</` completes the innermost open tag. |
+| **Path IntelliSense** | Inside a string starting with `./`, `../`, `~/` or `/`, completions list the files and folders there. In `import`s, `.js`/`.ts` extensions are dropped. |
+| **Bookmarks** | `⌥⌘K` toggles a bookmark, `⌥⌘L` / `⌥⌘J` jump to the next / previous one. They show in the gutter, on the scrollbar and in the Inspector, follow your edits, and are remembered per file. |
+| **EditorConfig** | `.editorconfig` files set indentation (`indent_style`, `indent_size`, `tab_width`), `trim_trailing_whitespace` and `insert_final_newline`, with full glob support. |
+| **Text tools** | From the palette: sort lines (natural order), reverse lines, remove duplicate lines, and convert to UPPERCASE, lowercase, Title Case, camelCase, PascalCase, snake_case, kebab-case or CONSTANT_CASE. |
 
 ## Keyboard
 
@@ -50,6 +70,7 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | `⌘P` go to file · `⇧⌘P` commands · `⌃G` go to line | `⌘B` sidebar · `⇧⌘E` explorer · `⇧⌘F` search |
 | `⌘J` terminal · `⌃⇧\`` new terminal | `⌘R` run file · `⌥L` Live Server · `⇧⌥F` format |
 | `⇧⌘B` browser · `⌥⌘H` HTTP client · `⌘I` AI (when enabled) | `⌃Tab` / `⌃⇧Tab` switch tabs · `⌥Z` word wrap · `⌘,` settings |
+| `⌥⌘K` toggle bookmark · `⌥⌘L` / `⌥⌘J` next / previous bookmark | `⌥⌘I` inspector · `⇧⌘M` problems |
 
 ## Settings
 
@@ -76,6 +97,12 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
   "rainbow_indent": true,
   "live_server_port": 5500,
   "live_server_browser": "built-in", // or "external"
+  "extensions": {                  // all on by default
+    "error_lens": true, "git_blame": true, "git_gutter": true,
+    "todo_highlight": true, "color_highlight": true, "bracket_colors": true,
+    "auto_rename_tag": true, "auto_close_tag": true,
+    "path_intellisense": true, "editorconfig": true
+  },
   "runner_clear_before_run": true,
   "runner_save_before_run": true,
   "runner_executor_map": { "py": "uv run $file" },   // $file $dir $fileName $fileNameWithoutExt
@@ -128,6 +155,9 @@ src/
   viewer.rs        document viewers (PDF, media, fonts, notebooks, tables, docs, archives)
   opener.rs        macOS open-file events and text decoding
   ui.rs            shared UI pieces (file badges)
+  ext/             built-in extensions: lexer, brackets, todos, colors, tags,
+                   paths, editorconfig, git_lines (blame, gutter), text_tools
+  workspace_ext.rs wires the extensions into editors; in-app self-test
   formatter.rs     Prettier and native formatters
   live_server.rs   static server with live reload
   browser.rs       embedded WebView with device emulation
@@ -141,7 +171,8 @@ script/
   bundle-macos.sh  builds QStar.app
   icon.swift       draws the app icon
 vendor/
-  gpui-base        GPUI Kit base, patched: rainbow indent guides, public batch edits
+  gpui-base        GPUI Kit base, patched: rainbow indent guides, public batch edits,
+                   end-of-line annotations, linked edits that keep the cursor and undo as one
   gpui-component   GPUI Kit components, patched: tree-sitter + syntect highlighting, transparent root
 ```
 
