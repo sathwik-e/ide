@@ -4,6 +4,7 @@
 mod ai;
 mod assets;
 mod browser;
+mod cli;
 mod editing;
 mod explorer;
 mod ext;
@@ -95,6 +96,21 @@ pub fn apply_theme(settings: &Settings, cx: &mut App) {
 }
 
 fn main() {
+    // `qstar --install-shell-command`: install the terminal launcher and exit
+    // (also used by scripted installs).
+    if std::env::args().any(|a| a == "--install-shell-command") {
+        match cli::install() {
+            Ok(path) => {
+                println!("Installed {}", path.display());
+                return;
+            }
+            Err(err) => {
+                eprintln!("qstar: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     // Log to a file as well: a Finder-launched app has nowhere to print.
     let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
     let _ = std::fs::create_dir_all(Settings::dir());
@@ -112,12 +128,19 @@ fn main() {
         let incoming = incoming.clone();
         app.on_open_urls(move |urls| {
             if let Ok(mut q) = incoming.0.lock() {
-                q.extend(opener::paths_from_urls(&urls));
+                q.extend(opener::items_from_urls(&urls));
             }
             let _ = wake_tx.try_send(());
         });
     }
-    app.on_reopen(|cx| opener::deliver(cx));
+    // Clicking the Dock icon with every window closed opens a fresh one.
+    app.on_reopen(|cx| {
+        if opener::Windows::count(cx) == 0 {
+            open_workspace_window(workspace::Start::Empty, cx);
+        } else {
+            opener::deliver(cx);
+        }
+    });
     app.run(move |cx| {
             gpui_kit::init(cx);
             cx.set_global(incoming.clone());
@@ -134,7 +157,6 @@ fn main() {
 
             let settings = Settings::load();
             apply_theme(&settings, cx);
-            let glass = settings.glass;
             cx.set_global(settings);
             // The workspace paints its own (possibly translucent) backdrop.
             cx.set_global(TransparentRoot(true));
@@ -147,33 +169,51 @@ fn main() {
                 }
             })
             .detach();
-            cx.activate(true);
-
-            let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
-            let mut options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(720.), px(480.))),
-                window_background: if glass {
-                    WindowBackgroundAppearance::Blurred
-                } else {
-                    WindowBackgroundAppearance::Opaque
-                },
-                ..TitleBar::window_options()
-            };
-            if let Some(titlebar) = options.titlebar.as_mut() {
-                titlebar.traffic_light_position = Some(point(px(16.), px(16.)));
-            }
-            let (handle, ws) = gpui_kit::open_window(options, cx, |window, cx| {
-                window.set_window_title(APP_NAME);
-                let ws = cx.new(|cx| Workspace::new(window, cx));
-                let focus = ws.focus_handle(cx);
-                window.defer(cx, move |window, cx| focus.focus(window, cx));
-                ws
-            })
-            .expect("failed to open window");
-            cx.set_global(opener::OpenTarget {
-                window: handle,
-                workspace: ws.downgrade(),
+            cx.on_action(|_: &workspace::NewWindow, cx| {
+                open_workspace_window(workspace::Start::Empty, cx);
             });
+            cx.activate(true);
+            open_workspace_window(workspace::Start::Restore, cx);
         });
+}
+
+/// Open a QStar window with its own workspace. New windows cascade from the
+/// front one so they don't stack exactly on top of it.
+pub fn open_workspace_window(start: workspace::Start, cx: &mut App) {
+    let glass = Settings::get(cx).glass;
+    let mut bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+    if let Some((front, _)) = opener::Windows::front(cx)
+        && let Ok(front_bounds) = front.update(cx, |_, window, _| window.bounds())
+    {
+        bounds = Bounds::new(front_bounds.origin + point(px(28.), px(28.)), front_bounds.size);
+    }
+    let mut options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(720.), px(480.))),
+        window_background: if glass {
+            WindowBackgroundAppearance::Blurred
+        } else {
+            WindowBackgroundAppearance::Opaque
+        },
+        ..TitleBar::window_options()
+    };
+    if let Some(titlebar) = options.titlebar.as_mut() {
+        titlebar.traffic_light_position = Some(point(px(16.), px(16.)));
+    }
+    let opened = gpui_kit::open_window(options, cx, |window, cx| {
+        window.set_window_title(APP_NAME);
+        let ws = cx.new(|cx| Workspace::new(start, window, cx));
+        let focus = ws.focus_handle(cx);
+        window.defer(cx, move |window, cx| focus.focus(window, cx));
+        ws
+    });
+    match opened {
+        Ok((handle, ws)) => {
+            opener::Windows::register(cx, handle, ws.downgrade());
+            cx.activate(true);
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+            log::info!("window opened ({} open)", opener::Windows::count(cx));
+        }
+        Err(err) => log::error!("failed to open window: {err}"),
+    }
 }

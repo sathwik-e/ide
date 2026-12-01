@@ -1,0 +1,239 @@
+//! The `qstar` terminal command: a small launcher script installed into
+//! /usr/local/bin that hands paths to the running app (or starts it).
+
+use std::path::{Path, PathBuf};
+
+pub const TARGET: &str = "/usr/local/bin/qstar";
+const MARKER: &str = "QStar command line launcher";
+
+const SCRIPT: &str = r#"#!/bin/sh
+# QStar command line launcher (installed by QStar; safe to delete).
+APP="@APP@"
+if [ ! -d "$APP" ]; then
+  APP="$(mdfind 'kMDItemCFBundleIdentifier == "dev.qstar.app"' 2>/dev/null | head -n 1)"
+fi
+if [ -z "$APP" ] || [ ! -d "$APP" ]; then
+  echo "qstar: QStar.app not found" >&2
+  exit 1
+fi
+
+usage() {
+  cat <<'USAGE'
+Usage: qstar [options] [paths...]
+
+  qstar                 bring QStar to the front
+  qstar .               open the current folder (new window unless the front one is empty)
+  qstar file.py         open a file in the front window
+  qstar file.py:12:5    open a file at line 12, column 5
+  qstar new.md          open a tab for a file that doesn't exist yet
+
+Options:
+  -n, --new-window      open in a new window
+  -v, --version         print the version
+  -h, --help            show this help
+USAGE
+}
+
+enc() {
+  printf '%s' "$1" | sed -e 's/%/%25/g' -e 's/ /%20/g' -e 's/#/%23/g' -e 's/?/%3F/g' \
+    -e 's/&/%26/g' -e 's/=/%3D/g' -e 's/+/%2B/g'
+}
+
+# Everything goes to QStar as one ordered request: qstar://open?n=1&g=12:5&p=/path
+url="qstar://open?"
+
+for arg do
+  shift
+  case "$arg" in
+    -h|--help) usage; exit 0 ;;
+    -v|--version) defaults read "$APP/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo unknown; exit 0 ;;
+    -n|--new-window) url="${url}n=1&"; continue ;;
+    -?*) echo "qstar: unknown option: $arg" >&2; usage >&2; exit 2 ;;
+  esac
+  path="$arg"; line=""; col=""
+  if [ ! -e "$path" ]; then
+    case "$path" in
+      *:[0-9]*:[0-9]*) col="${path##*:}"; rest="${path%:*}"; line="${rest##*:}"; base="${rest%:*}" ;;
+      *:[0-9]*) line="${path##*:}"; base="${path%:*}" ;;
+    esac
+    case "$line$col" in
+      ''|*[!0-9]*) line=""; col="" ;;
+      *) path="$base" ;;
+    esac
+  fi
+  if [ -d "$path" ]; then
+    abs="$(cd "$path" && pwd -P)"
+  else
+    dir="$(dirname "$path")"
+    if [ ! -d "$dir" ]; then
+      echo "qstar: $dir: no such folder" >&2
+      continue
+    fi
+    abs="$(cd "$dir" && pwd -P)/$(basename "$path")"
+  fi
+  [ -n "$line" ] && url="${url}g=$line:${col:-1}&"
+  url="${url}p=$(enc "$abs")&"
+done
+
+if [ "$url" = "qstar://open?" ]; then
+  exec open -a "$APP"
+fi
+exec open -a "$APP" "${url%&}"
+"#;
+
+/// The script with the app's location filled in.
+pub fn script(app: &Path) -> String {
+    SCRIPT.replace("@APP@", &app.to_string_lossy().replace('"', "\\\""))
+}
+
+/// The .app bundle we're running from, or the installed one.
+pub fn app_bundle() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    exe.ancestors()
+        .find(|p| p.extension().is_some_and(|e| e == "app"))
+        .map(Path::to_path_buf)
+        .or_else(|| Some(PathBuf::from("/Applications/QStar.app")).filter(|p| p.is_dir()))
+}
+
+/// Whether `TARGET` is missing or a launcher we installed (never clobber
+/// someone else's `qstar`).
+fn ours_or_free(target: &Path) -> bool {
+    match std::fs::read_to_string(target) {
+        Ok(text) => text.contains(MARKER),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+fn applescript_quote(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Run a shell command with an administrator password prompt (macOS shows
+/// its own dialog; QStar never sees the password).
+fn run_as_admin(command: &str, prompt: &str) -> Result<(), String> {
+    let script = format!(
+        "do shell script {} with prompt {} with administrator privileges",
+        applescript_quote(command),
+        applescript_quote(prompt)
+    );
+    let out = std::process::Command::new("osascript").args(["-e", &script]).output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(if err.contains("-128") { "Cancelled.".into() } else { err })
+    }
+}
+
+/// Install the launcher. Returns where it went.
+pub fn install() -> Result<PathBuf, String> {
+    let app = app_bundle().ok_or("Couldn't find QStar.app. Move it to /Applications first.")?;
+    install_to(Path::new(TARGET), &app, true)
+}
+
+pub fn install_to(target: &Path, app: &Path, allow_admin: bool) -> Result<PathBuf, String> {
+    if !ours_or_free(target) {
+        return Err(format!("{} already exists and isn't QStar's; leaving it alone.", target.display()));
+    }
+    let text = script(app);
+    let direct = (|| -> std::io::Result<()> {
+        if let Some(dir) = target.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(target, &text)?;
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o755))
+    })();
+    match direct {
+        Ok(()) => Ok(target.to_path_buf()),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && allow_admin => {
+            let tmp = std::env::temp_dir().join(format!("qstar-cli-{}", std::process::id()));
+            std::fs::write(&tmp, &text).map_err(|e| e.to_string())?;
+            let dir = target.parent().unwrap_or(Path::new("/usr/local/bin"));
+            let cmd = format!(
+                "mkdir -p {} && cp {} {} && chmod 755 {}",
+                sh_quote(&dir.to_string_lossy()),
+                sh_quote(&tmp.to_string_lossy()),
+                sh_quote(&target.to_string_lossy()),
+                sh_quote(&target.to_string_lossy())
+            );
+            let result = run_as_admin(&cmd, "QStar wants to install the 'qstar' command.");
+            let _ = std::fs::remove_file(&tmp);
+            result.map(|_| target.to_path_buf())
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+pub fn uninstall() -> Result<(), String> {
+    let target = Path::new(TARGET);
+    if !target.exists() {
+        return Ok(());
+    }
+    if !ours_or_free(target) {
+        return Err(format!("{} isn't QStar's; leaving it alone.", target.display()));
+    }
+    match std::fs::remove_file(target) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            run_as_admin(&format!("rm -f {}", sh_quote(TARGET)), "QStar wants to remove the 'qstar' command.")
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn installs_without_clobbering_and_parses_arguments() {
+        let dir = std::env::temp_dir().join(format!("qstar-cli-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        // A fake app whose `open` we intercept with a stub on PATH.
+        let app = dir.join("Fake QStar.app");
+        std::fs::create_dir_all(&app).unwrap();
+        let target = dir.join("bin/qstar");
+        assert_eq!(install_to(&target, &app, false).unwrap(), target);
+        assert!(std::fs::read_to_string(&target).unwrap().contains(&*app.to_string_lossy()));
+        // Someone else's command is left alone.
+        let other = dir.join("bin/other");
+        std::fs::write(&other, "#!/bin/sh\necho mine\n").unwrap();
+        assert!(install_to(&other, &app, false).is_err());
+
+        let stub = dir.join("stub");
+        std::fs::create_dir_all(&stub).unwrap();
+        std::fs::write(stub.join("open"), "#!/bin/sh\nfor a; do printf '%s\\n' \"$a\"; done\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(stub.join("open"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let work = dir.join("my proj");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("main.rs"), "").unwrap();
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new("/bin/sh")
+                .arg(&target)
+                .args(args)
+                .current_dir(&work)
+                .env("PATH", format!("{}:/usr/bin:/bin", stub.display()))
+                .output()
+                .unwrap();
+            (String::from_utf8_lossy(&out.stdout).to_string(), out.status.code())
+        };
+        let w = work.canonicalize().unwrap();
+        let a = app.to_string_lossy().to_string();
+        let e = w.display().to_string().replace(' ', "%20");
+        assert_eq!(run(&[]).0, format!("-a\n{a}\n"));
+        assert_eq!(run(&["."]).0, format!("-a\n{a}\nqstar://open?p={e}\n"));
+        assert_eq!(run(&["-n"]).0, format!("-a\n{a}\nqstar://open?n=1\n"));
+        assert_eq!(run(&["-n", "main.rs:12:5"]).0, format!("-a\n{a}\nqstar://open?n=1&g=12:5&p={e}/main.rs\n"));
+        assert_eq!(run(&["main.rs:7", "new file&x=1.md"]).0, format!("-a\n{a}\nqstar://open?g=7:1&p={e}/main.rs&p={e}/new%20file%26x%3D1.md\n"));
+        assert_eq!(run(&["--bogus"]).1, Some(2));
+        assert!(run(&["--help"]).0.contains("Usage: qstar"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

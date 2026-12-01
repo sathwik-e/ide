@@ -49,6 +49,9 @@ use crate::{
 actions!(
     ide,
     [
+        NewWindow,
+        InstallShellCommand,
+        UninstallShellCommand,
         OpenFolder,
         OpenFile,
         NewFile,
@@ -115,6 +118,7 @@ struct RunNotice;
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(ext_glue::key_bindings());
     cx.bind_keys([
+        KeyBinding::new("cmd-shift-n", NewWindow, None),
         KeyBinding::new("cmd-o", OpenFolder, None),
         KeyBinding::new("cmd-shift-o", GoToSymbol, None),
         KeyBinding::new("cmd-n", NewFile, None),
@@ -181,6 +185,8 @@ pub fn set_menus(cx: &mut App) {
                 MenuItem::action("Toggle Light/Dark", ToggleTheme),
                 MenuItem::action("Edit settings.json", OpenSettingsJson),
                 MenuItem::separator(),
+                MenuItem::action("Install 'qstar' Command in PATH", InstallShellCommand),
+                MenuItem::separator(),
                 MenuItem::action("Quit QStar", Quit),
             ],
             disabled: false,
@@ -189,6 +195,7 @@ pub fn set_menus(cx: &mut App) {
             name: "File".into(),
             items: vec![
                 MenuItem::action("New File", NewFile),
+                MenuItem::action("New Window", NewWindow),
                 MenuItem::action("Open…", OpenFolder),
                 MenuItem::action("Open File…", OpenFile),
                 MenuItem::separator(),
@@ -398,7 +405,7 @@ pub struct Workspace {
     preview: Option<(u64, SharedString)>,
     /// Inspector data for the active file: (buffer id, line count, symbols).
     inspector: Option<(u64, usize, Vec<symbols::Symbol>)>,
-    session: Session,
+    session: Rc<std::cell::RefCell<Session>>,
     /// Built-in extension state per text buffer id.
     ext: HashMap<u64, crate::ext::BufferExt>,
     ext_settings: crate::settings::Extensions,
@@ -488,8 +495,18 @@ fn hex(c: Hsla) -> String {
     format!("#{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b))
 }
 
+/// What a new window starts with.
+pub enum Start {
+    /// The first window: command-line paths, Finder requests, else the last folder.
+    Restore,
+    /// A fresh window on the welcome page (⇧⌘N).
+    Empty,
+    /// Files and folders handed to a new window.
+    Paths(Vec<crate::opener::Request>),
+}
+
 impl Workspace {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(start: Start, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let explorer = cx.new(Explorer::new);
         let search = cx.new(|cx| SearchPanel::new(window, cx));
         let mut subs = vec![
@@ -545,6 +562,12 @@ impl Workspace {
             }),
         ];
         subs.push(cx.observe_global_in::<Settings>(window, |this, window, cx| this.apply_settings(window, cx)));
+        // Files from Finder or `qstar` go to the window you used last.
+        subs.push(cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                crate::opener::Windows::touch(cx, window.window_handle());
+            }
+        }));
         let git = cx.new(|cx| GitPanel::new(window, cx));
         subs.push(cx.subscribe_in(&git, window, |this, _, event, window, cx| match event {
             GitEvent::OpenDiff { path, staged, untracked } => {
@@ -570,7 +593,7 @@ impl Workspace {
         })
         .detach();
 
-        let session = Session::load();
+        let session = crate::settings::SharedSession::get(cx);
         let this = Self {
             focus_handle: cx.focus_handle(),
             explorer,
@@ -618,30 +641,48 @@ impl Workspace {
 
         // Open the project after the first frame, so the window appears even
         // while macOS asks for folder access.
-        cx.defer_in(window, |this, window, cx| {
-            let mut requested: Vec<PathBuf> = std::env::args()
-                .skip(1)
-                .filter(|a| !a.starts_with("-psn_") && !a.starts_with('-'))
-                .map(PathBuf::from)
-                .collect();
-            if let Some(incoming) = cx.try_global::<crate::opener::Incoming>().cloned() {
-                requested.extend(incoming.take());
+        cx.defer_in(window, move |this, window, cx| {
+            let restore = matches!(start, Start::Restore);
+            let mut requested: Vec<crate::opener::Request> = match start {
+                Start::Restore => std::env::args()
+                    .skip(1)
+                    .filter(|a| !a.starts_with("-psn_") && !a.starts_with('-'))
+                    .map(|a| crate::opener::Request::parse(&a))
+                    .collect(),
+                Start::Paths(paths) => paths,
+                Start::Empty => Vec::new(),
+            };
+            if restore && let Some(incoming) = cx.try_global::<crate::opener::Incoming>().cloned() {
+                // Files macOS sent before this window existed (e.g. the
+                // double-click that launched QStar).
+                for batch in crate::opener::batches(incoming.take_leading()) {
+                    requested.extend(batch.requests);
+                }
             }
-            if std::env::args().any(|a| a == "--selftest-ext") {
+            if restore && std::env::args().any(|a| a == "--selftest-new-window") {
+                // Dispatch ⇧⌘N's action through this window, as the key would.
+                window.dispatch_action(Box::new(NewWindow), cx);
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-ext") {
                 this.ext_start(cx);
                 this.ext_selftest(window, cx);
                 return;
             }
-            let go_live = std::env::args().any(|a| a == "--live");
-            let opens_folder = requested.iter().any(|p| p.is_dir());
-            if !opens_folder {
-                if let Some(last) = this.session.last_folder.clone().filter(|p| p.is_dir()) {
+            let go_live = restore && std::env::args().any(|a| a == "--live");
+            let opens_folder = requested.iter().any(|r| r.path.is_dir());
+            if restore && !opens_folder {
+                let last = this.session.borrow().last_folder.clone().filter(|p| p.is_dir());
+                if let Some(last) = last {
                     this.set_root(Some(last), window, cx);
                     this.restore_tabs(window, cx);
                 }
             }
-            let live_target = requested.iter().find(|p| !p.is_dir()).or(requested.first()).cloned();
-            this.open_paths(requested, window, cx);
+            let live_target = requested
+                .iter()
+                .find(|r| !r.path.is_dir())
+                .or(requested.first())
+                .map(|r| r.path.clone());
+            this.open_requests(requested, window, cx);
             if go_live {
                 // `qstar --live [file.html | folder]`
                 this.start_live(live_target, window, cx);
@@ -649,7 +690,7 @@ impl Workspace {
             // A terminal is always docked and ready, without taking focus.
             this.spawn_terminal(None, false, window, cx);
             // Benchmark mode: show every open tab once, as if browsing them.
-            if std::env::args().any(|a| a == "--bench-tabs") {
+            if restore && std::env::args().any(|a| a == "--bench-tabs") {
                 cx.spawn_in(window, async move |this, cx| {
                     let count = this.update(cx, |this, _| this.buffers.len()).unwrap_or(0);
                     for ix in 0..count {
@@ -669,6 +710,10 @@ impl Workspace {
             })
             .detach();
             this.ext_start(cx);
+            // Anything else queued during startup (e.g. `qstar -n`).
+            if restore {
+                cx.defer(|cx| crate::opener::deliver(cx));
+            }
         });
         this
     }
@@ -684,11 +729,12 @@ impl Workspace {
         self.search.update(cx, |s, cx| s.set_root(root.clone(), cx));
         self.live = None;
         if let Some(r) = &root {
-            self.session.push_recent(r.clone());
+            self.session.borrow_mut().push_recent(r.clone());
             window.set_window_title(&r.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
         } else {
-            self.session.last_folder = None;
-            self.session.save();
+            let mut session = self.session.borrow_mut();
+            session.last_folder = None;
+            session.save();
             window.set_window_title(crate::APP_NAME);
         }
         self.files_index.clear();
@@ -998,23 +1044,25 @@ impl Workspace {
             .filter_map(|b| b.path.clone())
             .filter(|p| p.starts_with(&root))
             .collect();
-        self.session.tabs.insert(key.clone(), tabs);
-        match self.active_path() {
+        let active = self.active_path();
+        let mut session = self.session.borrow_mut();
+        session.tabs.insert(key.clone(), tabs);
+        match active {
             Some(p) => {
-                self.session.active_tab.insert(key, p);
+                session.active_tab.insert(key, p);
             }
             None => {
-                self.session.active_tab.remove(&key);
+                session.active_tab.remove(&key);
             }
         }
-        self.session.save();
+        session.save();
     }
 
     fn restore_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.root(cx) else { return };
         let key = root.to_string_lossy().to_string();
-        let tabs = self.session.tabs.get(&key).cloned().unwrap_or_default();
-        let active = self.session.active_tab.get(&key).cloned();
+        let tabs = self.session.borrow().tabs.get(&key).cloned().unwrap_or_default();
+        let active = self.session.borrow().active_tab.get(&key).cloned();
         for p in tabs.into_iter().filter(|p| p.is_file()) {
             self.open_path(p, window, cx);
         }
@@ -1289,6 +1337,36 @@ impl Workspace {
                 kind: BufferKind::Text(editor),
                 language: "text".into(),
                 dirty: false,
+                tab: detect_indent("", Settings::get(cx).tab_size),
+                doc: None,
+                mtime: None,
+                last_shown: std::time::Instant::now(),
+                _subscription: Some(sub),
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// A tab for a file that doesn't exist yet (`qstar notes.md`); it's
+    /// written on first save.
+    fn open_new_file_at(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = self.buffers.iter().position(|b| b.path.as_ref() == Some(&path)) {
+            self.activate(ix, window, cx);
+            return;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let language = icons::language_for(&path);
+        let editor = self.make_editor(String::new(), &language, window, cx);
+        let sub = self.subscribe_editor(id, &editor, window, cx);
+        self.push_buffer(
+            Buffer {
+                id,
+                path: Some(path),
+                kind: BufferKind::Text(editor),
+                language,
+                dirty: true,
                 tab: detect_indent("", Settings::get(cx).tab_size),
                 doc: None,
                 mtime: None,
@@ -2099,6 +2177,9 @@ impl Workspace {
             c.push(("AI Assistant", Some("cmd-i"), Box::new(ToggleAi)));
         }
         c.push(("AI: Set Up Assistant (Claude, ChatGPT, Gemini)", None, Box::new(SetupAi)));
+        c.push(("New Window", Some("cmd-shift-n"), Box::new(NewWindow)));
+        c.push(("Shell Command: Install 'qstar' Command in PATH", None, Box::new(InstallShellCommand)));
+        c.push(("Shell Command: Uninstall 'qstar' Command from PATH", None, Box::new(UninstallShellCommand)));
         c.extend(ext_glue::commands());
         c.into_iter()
             .map(|(label, keys, action)| CommandEntry {
@@ -2192,6 +2273,21 @@ impl Workspace {
         .detach();
     }
 
+    /// No folder and no tabs: a window a new folder can take over.
+    pub fn is_empty(&self, cx: &App) -> bool {
+        self.root(cx).is_none() && self.buffers.is_empty()
+    }
+
+    /// Open files and folders, jumping to a line/column where one is given.
+    pub fn open_requests(&mut self, requests: Vec<crate::opener::Request>, window: &mut Window, cx: &mut Context<Self>) {
+        let paths: Vec<PathBuf> = requests.iter().map(|r| r.path.clone()).collect();
+        self.open_paths(paths, window, cx);
+        if let Some(r) = requests.iter().rev().find(|r| r.line.is_some() && r.path.is_file()) {
+            self.open_path(r.path.clone(), window, cx);
+            self.go_to(r.line.unwrap_or(1), r.col.unwrap_or(1), window, cx);
+        }
+    }
+
     /// Open whatever was asked for: a folder becomes the project, files open
     /// as tabs. Works with or without a folder open.
     pub fn open_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
@@ -2202,6 +2298,8 @@ impl Workspace {
         for file in files {
             if file.exists() {
                 self.open_path(file, window, cx);
+            } else if file.parent().is_some_and(|p| p.is_dir()) {
+                self.open_new_file_at(file, window, cx);
             } else {
                 window.push_notification(
                     Notification::warning(format!("{} doesn't exist", file.display())),
@@ -2230,7 +2328,7 @@ impl Workspace {
             .active
             .and_then(|ix| self.buffers.get(ix))
             .is_some_and(|b| matches!(b.kind, BufferKind::Settings(_)));
-        let recent: Vec<PathBuf> = self.session.recent.iter().filter(|p| p.is_dir()).take(8).cloned().collect();
+        let recent: Vec<PathBuf> = self.session.borrow().recent.iter().filter(|p| p.is_dir()).take(8).cloned().collect();
 
         let tool = |id: &'static str, icon: Lucide, active: bool, tip: &'static str| {
             Button::new(id).ghost().small().icon(icon).selected(active).tooltip(tip)
@@ -2605,6 +2703,7 @@ impl Workspace {
         };
         let recent: Vec<PathBuf> = self
             .session
+            .borrow()
             .recent
             .iter()
             .filter(|p| p.is_dir())
@@ -2617,13 +2716,33 @@ impl Workspace {
             .justify_center()
             .gap_6()
             .child(img("brand/blackhole.svg").size(px(72.)).opacity(0.55))
+            .when(!has_root, |d| {
+                d.child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("welcome-open-folder")
+                                .primary()
+                                .icon(Lucide::FolderOpen)
+                                .label("Open Folder…")
+                                .on_click(cx.listener(|this, _, window, cx| this.prompt_open(false, true, window, cx))),
+                        )
+                        .child(
+                            Button::new("welcome-open-file")
+                                .outline()
+                                .icon(Lucide::File)
+                                .label("Open File…")
+                                .on_click(cx.listener(|this, _, window, cx| this.prompt_open(true, false, window, cx))),
+                        ),
+                )
+            })
             .child(
                 v_flex()
                     .gap_2p5()
-                    .when(!has_root, |d| d.child(hint("⌘O", "Open File or Folder")))
                     .child(hint("⌘P", "Go to File"))
                     .child(hint("⇧⌘P", "Commands"))
                     .child(hint("⌘N", "New File"))
+                    .child(hint("⇧⌘N", "New Window"))
                     .child(hint("⌘J", "Terminal")),
             )
             .when(!has_root && !recent.is_empty(), |d| {
@@ -3555,6 +3674,39 @@ impl Render for Workspace {
             .bg(tint)
             .text_color(theme.foreground)
             .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.open_folder_dialog(window, cx)))
+            .on_action(cx.listener(|_, _: &InstallShellCommand, window, cx| {
+                // The admin prompt (if needed) blocks; run it off the UI thread.
+                let task = cx.background_spawn(async move { crate::cli::install() });
+                cx.spawn_in(window, async move |_, cx| {
+                    let result = task.await;
+                    let _ = cx.update(|window, cx| {
+                        let note = match result {
+                            Ok(path) => Notification::success(format!(
+                                "Installed {}. In a new terminal: qstar . opens the current folder, qstar -n opens a new window, qstar --help shows more.",
+                                path.display()
+                            ))
+                            .title("Shell command"),
+                            Err(err) => Notification::warning(err).title("Couldn't install the qstar command"),
+                        };
+                        window.push_notification(note, cx);
+                    });
+                })
+                .detach();
+            }))
+            .on_action(cx.listener(|_, _: &UninstallShellCommand, window, cx| {
+                let task = cx.background_spawn(async move { crate::cli::uninstall() });
+                cx.spawn_in(window, async move |_, cx| {
+                    let result = task.await;
+                    let _ = cx.update(|window, cx| {
+                        let note = match result {
+                            Ok(()) => Notification::success("Removed the qstar command.").title("Shell command"),
+                            Err(err) => Notification::warning(err).title("Couldn't remove the qstar command"),
+                        };
+                        window.push_notification(note, cx);
+                    });
+                })
+                .detach();
+            }))
             .on_action(cx.listener(|this, _: &OpenFile, window, cx| this.open_file_dialog(window, cx)))
             .on_action(cx.listener(|this, _: &CloseFolder, window, cx| {
                 this.set_root(None, window, cx);

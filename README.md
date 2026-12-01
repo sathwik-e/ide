@@ -37,6 +37,8 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | **Markdown preview** | `⇧⌘V`. Live side-by-side preview. |
 | **Open anything** | `⌘O` opens files or folders. Finder double-click, "Open With", dropping on the Dock icon, dragging onto the window and `open -a QStar <files>` all work. Built-in viewers for PDF, SVG, images (including HEIC/TIFF), audio and video (streamed), fonts (specimen page), Jupyter notebooks, CSV/TSV tables, Word/RTF/Pages documents, Office files (Quick Look preview) and archives (zip/tar/7z listing). Text in UTF-8, UTF-8 BOM and UTF-16 decodes automatically; anything else opens in a hex viewer with *Open as Text* and *Open with Default App*. |
 | **Performance** | Frames build in well under a millisecond on 10,000+ line files. Tabs you haven't looked at for 5 minutes go to sleep: the editor is dropped and reopened at the same cursor position when you return (Settings → Sleep inactive tabs). Rendering is GPU-accelerated through Metal. |
+| **Multiple windows** | `⇧⌘N` (File → New Window) opens another window with its own workspace, terminals and language servers, starting on the welcome page with **Open Folder…** / **Open File…**. Recent folders, tabs and bookmarks are shared across windows. Files opened from Finder or the terminal go to the window you used last; a folder gets a new window unless that window is empty. |
+| **`qstar` terminal command** | QStar menu → *Install 'qstar' Command in PATH* (or the palette). Then `qstar .` opens the current folder, `qstar file.py:12:5` opens at a line and column, `qstar -n` opens a new window, `qstar notes.md` opens a tab for a file that doesn't exist yet, `qstar --help` lists everything. Installs to `/usr/local/bin` (macOS asks for your password) and never overwrites someone else's `qstar`. |
 | **Command palette / quick open** | `⌘P` for files (fuzzy), `>` for commands, `@` for symbols, `:` to go to a line. `⇧⌘P` opens directly into commands. |
 | **Find in files** | `⇧⌘F`. Respects `.gitignore`. |
 | **Themes & customization** | 18 built-in themes (Orion, Nebula, Aurora, Midnight, Supernova, Andromeda, Event Horizon, Mars, Saturn, Neptune, Pulsar, Titan, Galaxy, Comet, Lunar, Polaris, Cosmic Latte, Solstice), a **Custom theme** editor with color pickers for every UI and syntax color, drop-in JSON themes, accent colors, Glass/Solid window with Clear/Frosted/Tinted strength, fonts and sizes. All in Settings (gear in the title bar, or `⌘,`), applied instantly. |
@@ -66,7 +68,7 @@ These are part of the editor, not plugins, so they start instantly and never nee
 
 | | |
 |---|---|
-| `⌘O` open folder · `⇧⌘O` open file · `⌘N` new file | `⌘S` save · `⌥⌘S` save all · `⌘W` close tab |
+| `⌘O` open folder · `⇧⌘O` open file · `⌘N` new file · `⇧⌘N` new window | `⌘S` save · `⌥⌘S` save all · `⌘W` close tab |
 | `⌘P` go to file · `⇧⌘P` commands · `⌃G` go to line | `⌘B` sidebar · `⇧⌘E` explorer · `⇧⌘F` search |
 | `⌘J` terminal · `⌃⇧\`` new terminal | `⌘R` run file · `⌥L` Live Server · `⇧⌥F` format |
 | `⇧⌘B` browser · `⌥⌘H` HTTP client · `⌘I` AI (when enabled) | `⌃Tab` / `⌃⇧Tab` switch tabs · `⌥Z` word wrap · `⌘,` settings |
@@ -153,8 +155,9 @@ src/
   terminal.rs      terminal emulator view (alacritty_terminal)
   runner.rs        Code Runner: extensions, shebangs, project files, install hints
   viewer.rs        document viewers (PDF, media, fonts, notebooks, tables, docs, archives)
-  opener.rs        macOS open-file events and text decoding
   ui.rs            shared UI pieces (file badges)
+  cli.rs           the `qstar` terminal command (launcher script + installer)
+  opener.rs        routes Finder/`qstar` requests to windows
   ext/             built-in extensions: lexer, brackets, todos, colors, tags,
                    paths, editorconfig, git_lines (blame, gutter), text_tools
   workspace_ext.rs wires the extensions into editors; in-app self-test
