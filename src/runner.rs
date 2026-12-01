@@ -1,117 +1,324 @@
-//! Code Runner: runs the current file with the right toolchain, in the
-//! integrated terminal (so programs can read stdin). Mirrors the executor map
-//! of the popular VS Code extension, with per-extension overrides in settings.
+//! Code Runner: works out how to run any file — by extension, by shebang,
+//! by executable bit, or by project file — and runs it in the integrated
+//! terminal (so programs can read stdin). Per-extension overrides live in
+//! settings. When the needed toolchain isn't installed, it says what to
+//! install instead of failing in the terminal.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
-fn default_executor(ext: &str) -> Option<&'static str> {
+/// What "run" means for a file.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RunPlan {
+    /// A shell command line, run in the terminal.
+    Command(String),
+    /// Serve with Live Server and open it (HTML).
+    Live,
+    /// Show the rendered preview (Markdown).
+    Preview,
+    /// Hand to the default macOS app (documents, media).
+    OpenExternally,
+}
+
+/// The program a runner needs and how to install it when it's missing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MissingTool {
+    pub tool: &'static str,
+    pub install: &'static str,
+}
+
+/// (command template, required tool, install hint)
+type Runner = (&'static str, &'static str, &'static str);
+
+fn by_extension(ext: &str) -> Option<Runner> {
     Some(match ext {
-        "js" | "mjs" | "cjs" => "node $file",
-        "ts" | "mts" => "npx --yes tsx $file",
-        "py" => "python3 -u $file",
-        "rb" => "ruby $file",
-        "php" => "php $file",
-        "pl" => "perl $file",
-        "lua" => "lua $file",
-        "sh" | "bash" => "bash $file",
-        "zsh" => "zsh $file",
-        "fish" => "fish $file",
-        "go" => "go run $file",
-        "rs" => "cd $dir && rustc $fileName -o $fileNameWithoutExt && ./$fileNameWithoutExt",
-        "c" => "cd $dir && cc $fileName -o $fileNameWithoutExt && ./$fileNameWithoutExt",
-        "cpp" | "cc" | "cxx" => {
-            "cd $dir && c++ -std=c++20 $fileName -o $fileNameWithoutExt && ./$fileNameWithoutExt"
-        }
-        "m" => {
-            "cd $dir && cc -framework Foundation $fileName -o $fileNameWithoutExt && ./$fileNameWithoutExt"
-        }
-        "java" => "cd $dir && javac $fileName && java $fileNameWithoutExt",
-        "kt" => {
-            "cd $dir && kotlinc $fileName -include-runtime -d $fileNameWithoutExt.jar && java -jar $fileNameWithoutExt.jar"
-        }
-        "kts" => "kotlinc -script $file",
-        "swift" => "swift $file",
-        "dart" => "dart run $file",
-        "cs" | "csx" => "dotnet script $file",
-        "fs" | "fsx" => "dotnet fsi $file",
-        "scala" | "sc" => "scala run $file",
-        "groovy" => "groovy $file",
-        "hs" => "runghc $file",
-        "ml" => "ocaml $file",
-        "clj" => "clojure -M $file",
-        "ex" | "exs" => "elixir $file",
-        "erl" => "escript $file",
-        "jl" => "julia $file",
-        "r" => "Rscript $file",
-        "nim" => "nim compile --verbosity:0 --hints:off --run $file",
-        "zig" => "zig run $file",
-        "cr" => "crystal $file",
-        "v" => "v run $file",
-        "d" => "cd $dir && dmd -run $fileName",
-        "pas" => "cd $dir && fpc $fileName && ./$fileNameWithoutExt",
-        "ps1" => "pwsh -File $file",
-        "bat" | "cmd" => "cmd /c $file",
-        "applescript" => "osascript $file",
-        "tcl" => "tclsh $file",
-        "coffee" => "npx --yes coffee $file",
-        "sass" | "scss" => "npx --yes sass $file",
-        "sql" => "sqlite3 < $file",
-        "html" | "htm" => "open $file",
+        // scripting
+        "py" | "pyw" => ("python3 -u $file", "python3", "brew install python"),
+        "js" | "mjs" | "cjs" => ("node $file", "node", "brew install node"),
+        "ts" | "mts" | "cts" | "tsx" | "jsx" => ("npx --yes tsx $file", "npx", "brew install node"),
+        "rb" => ("ruby $file", "ruby", "brew install ruby"),
+        "php" => ("php $file", "php", "brew install php"),
+        "pl" | "pm" => ("perl $file", "perl", "brew install perl"),
+        "raku" | "rakumod" | "p6" => ("raku $file", "raku", "brew install rakudo-star"),
+        "lua" => ("lua $file", "lua", "brew install lua"),
+        "luau" => ("luau $file", "luau", "brew install luau"),
+        "sh" | "bash" => ("bash $file", "bash", ""),
+        "zsh" => ("zsh $file", "zsh", ""),
+        "fish" => ("fish $file", "fish", "brew install fish"),
+        "nu" => ("nu $file", "nu", "brew install nushell"),
+        "ps1" => ("pwsh -File $file", "pwsh", "brew install powershell"),
+        "awk" => ("awk -f $file", "awk", ""),
+        "tcl" => ("tclsh $file", "tclsh", "brew install tcl-tk"),
+        "r" => ("Rscript $file", "Rscript", "brew install r"),
+        "jl" => ("julia $file", "julia", "brew install julia"),
+        "applescript" | "scpt" => ("osascript $file", "osascript", ""),
+        "coffee" => ("npx --yes coffee $file", "npx", "brew install node"),
+        "groovy" => ("groovy $file", "groovy", "brew install groovy"),
+        "hy" => ("hy $file", "hy", "pip install hy"),
+        "ipynb" => (
+            "jupyter nbconvert --to notebook --execute --stdout $file > /dev/null && echo 'Notebook ran successfully'",
+            "jupyter",
+            "pip install jupyter",
+        ),
+        // compiled to a temp binary in the file's folder
+        "c" => ("cd $dir && cc $fileName -o $fileNameWithoutExt && ./$fileNameWithoutExt", "cc", "xcode-select --install"),
+        "cpp" | "cc" | "cxx" | "c++" => (
+            "cd $dir && c++ -std=c++20 $fileName -o $fileNameWithoutExt && ./$fileNameWithoutExt",
+            "c++",
+            "xcode-select --install",
+        ),
+        "m" => ("cd $dir && cc -framework Foundation $fileName -o $fileNameWithoutExt && ./$fileNameWithoutExt", "cc", "xcode-select --install"),
+        "mm" => ("cd $dir && c++ -framework Foundation $fileName -o $fileNameWithoutExt && ./$fileNameWithoutExt", "c++", "xcode-select --install"),
+        "rs" => ("cd $dir && rustc $fileName -o $fileNameWithoutExt && ./$fileNameWithoutExt", "rustc", "brew install rustup && rustup-init"),
+        "go" => ("go run $file", "go", "brew install go"),
+        "swift" => ("swift $file", "swift", "xcode-select --install"),
+        "java" => ("java $file", "java", "brew install --cask temurin"),
+        "kt" => (
+            "cd $dir && kotlinc $fileName -include-runtime -d $fileNameWithoutExt.jar && java -jar $fileNameWithoutExt.jar",
+            "kotlinc",
+            "brew install kotlin",
+        ),
+        "kts" => ("kotlinc -script $file", "kotlinc", "brew install kotlin"),
+        "scala" | "sc" => ("scala-cli run $file", "scala-cli", "brew install Virtuslab/scala-cli/scala-cli"),
+        "dart" => ("dart run $file", "dart", "brew install dart-sdk"),
+        "cs" | "csx" => ("dotnet script $file", "dotnet", "brew install dotnet && dotnet tool install -g dotnet-script"),
+        "fs" | "fsx" => ("dotnet fsi $file", "dotnet", "brew install dotnet"),
+        "hs" | "lhs" => ("runghc $file", "runghc", "brew install ghc"),
+        "ml" => ("ocaml $file", "ocaml", "brew install ocaml"),
+        "clj" | "cljc" => ("clojure -M $file", "clojure", "brew install clojure"),
+        "ex" | "exs" => ("elixir $file", "elixir", "brew install elixir"),
+        "erl" => ("escript $file", "escript", "brew install erlang"),
+        "gleam" => ("cd $dir && gleam run", "gleam", "brew install gleam"),
+        "nim" => ("nim compile --verbosity:0 --hints:off --run $file", "nim", "brew install nim"),
+        "zig" => ("zig run $file", "zig", "brew install zig"),
+        "cr" => ("crystal $file", "crystal", "brew install crystal"),
+        "v" => ("v run $file", "v", "brew install vlang"),
+        "odin" => ("odin run $file -file", "odin", "brew install odin"),
+        "d" => ("cd $dir && dmd -run $fileName", "dmd", "brew install dmd"),
+        "pas" | "pp" => ("cd $dir && fpc -v0 $fileName && ./$fileNameWithoutExt", "fpc", "brew install fpc"),
+        "f" | "f90" | "f95" | "f03" | "for" => (
+            "cd $dir && gfortran $fileName -o $fileNameWithoutExt && ./$fileNameWithoutExt",
+            "gfortran",
+            "brew install gcc",
+        ),
+        "cob" | "cbl" => ("cd $dir && cobc -x $fileName -o $fileNameWithoutExt && ./$fileNameWithoutExt", "cobc", "brew install gnucobol"),
+        "adb" | "ada" => ("cd $dir && gnatmake -q $fileName && ./$fileNameWithoutExt", "gnatmake", "brew install gnat"),
+        "rkt" => ("racket $file", "racket", "brew install --cask racket"),
+        "scm" | "ss" => ("guile $file", "guile", "brew install guile"),
+        "lisp" | "lsp" | "cl" => ("sbcl --script $file", "sbcl", "brew install sbcl"),
+        "el" => ("emacs --script $file", "emacs", "brew install emacs"),
+        "s" | "asm" => ("cd $dir && cc $fileName -o $fileNameWithoutExt && ./$fileNameWithoutExt", "cc", "xcode-select --install"),
+        "ll" => ("lli $file", "lli", "brew install llvm"),
+        "wat" | "wasm" => ("wasmtime $file", "wasmtime", "brew install wasmtime"),
+        "sol" => ("solc --bin $file", "solc", "brew install solidity"),
+        "vala" => ("vala $file", "vala", "brew install vala"),
+        // data & documents
+        "sql" => ("sqlite3 :memory: < $file", "sqlite3", ""),
+        "json" => ("python3 -m json.tool $file", "python3", "brew install python"),
+        "tex" => ("cd $dir && latexmk -pdf -interaction=nonstopmode $fileName && open $fileNameWithoutExt.pdf", "latexmk", "brew install --cask mactex-no-gui"),
+        "dot" | "gv" => ("cd $dir && dot -Tsvg $fileName -o $fileNameWithoutExt.svg && open $fileNameWithoutExt.svg", "dot", "brew install graphviz"),
+        "puml" | "plantuml" => ("cd $dir && plantuml -tsvg $fileName && open $fileNameWithoutExt.svg", "plantuml", "brew install plantuml"),
+        "mmd" => ("cd $dir && npx --yes -p @mermaid-js/mermaid-cli mmdc -i $fileName -o $fileNameWithoutExt.svg && open $fileNameWithoutExt.svg", "npx", "brew install node"),
+        "http" | "rest" => ("cat $file", "cat", ""),
         _ => return None,
     })
 }
 
+/// Project files that have a natural "run".
+fn by_file_name(name: &str) -> Option<Runner> {
+    Some(match name {
+        "makefile" | "gnumakefile" => ("cd $dir && make", "make", "xcode-select --install"),
+        "justfile" => ("cd $dir && just", "just", "brew install just"),
+        "dockerfile" => ("cd $dir && docker build -t $dirName .", "docker", "brew install --cask docker"),
+        "docker-compose.yml" | "docker-compose.yaml" | "compose.yml" | "compose.yaml" => {
+            ("cd $dir && docker compose up", "docker", "brew install --cask docker")
+        }
+        "package.json" => ("cd $dir && npm start", "npm", "brew install node"),
+        "cargo.toml" => ("cd $dir && cargo run", "cargo", "brew install rustup && rustup-init"),
+        "go.mod" => ("cd $dir && go run .", "go", "brew install go"),
+        "package.swift" => ("cd $dir && swift run", "swift", "xcode-select --install"),
+        "build.gradle" | "build.gradle.kts" => ("cd $dir && gradle run", "gradle", "brew install gradle"),
+        "pom.xml" => ("cd $dir && mvn -q exec:java", "mvn", "brew install maven"),
+        "mix.exs" => ("cd $dir && mix run", "mix", "brew install elixir"),
+        "deno.json" | "deno.jsonc" => ("cd $dir && deno task start", "deno", "brew install deno"),
+        "gemfile" => ("cd $dir && bundle install", "bundle", "brew install ruby"),
+        "requirements.txt" => ("cd $dir && python3 -m pip install -r requirements.txt", "python3", "brew install python"),
+        _ => return None,
+    })
+}
+
+const OPEN_EXTERNALLY: &[&str] = &[
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "key", "pages", "numbers", "odt", "ods", "odp", "rtf",
+    "epub", "mp3", "wav", "flac", "m4a", "aac", "ogg", "mp4", "mov", "m4v", "mkv", "avi", "webm", "app", "dmg",
+    "pkg", "zip", "psd", "sketch", "fig", "ai", "blend", "stl", "obj",
+];
+
 fn shell_quote(s: &str) -> String {
-    if s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+,:@".contains(c)) {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+,:@".contains(c)) {
         s.to_string()
     } else {
         format!("'{}'", s.replace('\'', "'\\''"))
     }
 }
 
-/// Build the shell command that runs `path`, or `None` if no runner is known.
-pub fn command_for(path: &Path, overrides: &BTreeMap<String, String>) -> Option<String> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    let template = overrides
-        .get(&ext)
-        .cloned()
-        .or_else(|| default_executor(&ext).map(str::to_string))?;
-
-    let dir = path.parent().map(|p| p.to_string_lossy().to_string())?;
+fn expand(template: &str, path: &Path) -> Option<String> {
+    let dir = path.parent()?.to_string_lossy().to_string();
+    let dir_name = path
+        .parent()
+        .and_then(|d| d.file_name())
+        .map(|n| n.to_string_lossy().to_lowercase().replace(' ', "-"))
+        .unwrap_or_else(|| "app".into());
     let file_name = path.file_name()?.to_string_lossy().to_string();
     let stem = path.file_stem()?.to_string_lossy().to_string();
     let file = path.to_string_lossy().to_string();
-
     // Longest placeholders first so `$file` doesn't eat `$fileName`.
     Some(
         template
             .replace("$fileNameWithoutExt", &shell_quote(&stem))
             .replace("$fileName", &shell_quote(&file_name))
+            .replace("$dirName", &shell_quote(&dir_name))
             .replace("$dir", &shell_quote(&dir))
             .replace("$file", &shell_quote(&file)),
     )
 }
 
-pub fn can_run(path: &Path, overrides: &BTreeMap<String, String>) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| {
-            let e = e.to_ascii_lowercase();
-            overrides.contains_key(&e) || default_executor(&e).is_some()
-        })
+/// `#!/usr/bin/env python3` → `python3`; `#!/bin/bash -e` → `/bin/bash -e`.
+fn shebang(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut head = [0u8; 256];
+    let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
+    let first = std::str::from_utf8(&head[..n]).ok()?.lines().next()?;
+    let line = first.strip_prefix("#!")?.trim();
+    if line.is_empty() {
+        return None;
+    }
+    let mut parts = line.split_whitespace();
+    let program = parts.next()?;
+    let rest: Vec<&str> = parts.collect();
+    Some(if program.ends_with("/env") {
+        rest.into_iter().filter(|a| *a != "-S").collect::<Vec<_>>().join(" ")
+    } else {
+        std::iter::once(program).chain(rest).collect::<Vec<_>>().join(" ")
+    })
+}
+
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         .unwrap_or(false)
+}
+
+/// macOS ships stand-in `java`/`javac` commands in /usr/bin that only print
+/// "Unable to locate a Java Runtime" until a JDK is installed.
+fn is_placeholder(tool: &str) -> bool {
+    match tool {
+        "java" | "javac" => !std::process::Command::new("/usr/libexec/java_home")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
+fn ext_of(path: &Path) -> String {
+    path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
+}
+
+/// Decide how to run `path`. `None` means nothing sensible is known.
+pub fn plan(path: &Path, overrides: &BTreeMap<String, String>) -> Option<RunPlan> {
+    let ext = ext_of(path);
+    if let Some(template) = overrides.get(&ext) {
+        return expand(template, path).map(RunPlan::Command);
+    }
+    match ext.as_str() {
+        "html" | "htm" | "xhtml" => return Some(RunPlan::Live),
+        "md" | "markdown" | "mdx" => return Some(RunPlan::Preview),
+        _ => {}
+    }
+    let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    if let Some((template, _, _)) = by_file_name(&name) {
+        return expand(template, path).map(RunPlan::Command);
+    }
+    if let Some((template, _, _)) = by_extension(&ext) {
+        return expand(template, path).map(RunPlan::Command);
+    }
+    if let Some(interpreter) = shebang(path) {
+        return Some(RunPlan::Command(format!("{interpreter} {}", shell_quote(&path.to_string_lossy()))));
+    }
+    if is_executable(path) {
+        return Some(RunPlan::Command(shell_quote(&path.to_string_lossy())));
+    }
+    if OPEN_EXTERNALLY.contains(&ext.as_str()) {
+        return Some(RunPlan::OpenExternally);
+    }
+    None
+}
+
+/// The shell command for `path`, if running it means a command.
+#[cfg(test)]
+pub fn command_for(path: &Path, overrides: &BTreeMap<String, String>) -> Option<String> {
+    match plan(path, overrides)? {
+        RunPlan::Command(c) => Some(c),
+        _ => None,
+    }
+}
+
+pub fn can_run(path: &Path, overrides: &BTreeMap<String, String>) -> bool {
+    // Called every frame by the title bar: cache per path so files with no
+    // known extension aren't re-read for a shebang on each frame.
+    use std::{collections::HashMap, sync::{Mutex, OnceLock}, time::{Duration, Instant}};
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Instant, bool)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Ok(map) = cache.lock() {
+        if let Some((at, ok)) = map.get(path) {
+            if at.elapsed() < Duration::from_secs(5) {
+                return *ok;
+            }
+        }
+    }
+    let ok = plan(path, overrides).is_some();
+    if let Ok(mut map) = cache.lock() {
+        if map.len() > 512 {
+            map.clear();
+        }
+        map.insert(path.to_path_buf(), (Instant::now(), ok));
+    }
+    ok
+}
+
+/// If the runner for `path` needs a tool that isn't installed, say which
+/// and how to get it. Overrides are trusted as-is.
+pub fn missing_tool(path: &Path, overrides: &BTreeMap<String, String>, find: impl Fn(&str) -> Option<PathBuf>) -> Option<MissingTool> {
+    let ext = ext_of(path);
+    if overrides.contains_key(&ext) {
+        return None;
+    }
+    let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    let (_, tool, install) = by_file_name(&name).or_else(|| by_extension(&ext))?;
+    if find(tool).is_some() && !is_placeholder(tool) {
+        return None;
+    }
+    Some(MissingTool { tool, install })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn none() -> BTreeMap<String, String> {
+        BTreeMap::new()
+    }
+
     #[test]
     fn expands_placeholders_and_quotes_paths() {
-        let cmd = command_for(Path::new("/tmp/my dir/main.c"), &BTreeMap::new()).unwrap();
+        let cmd = command_for(Path::new("/tmp/my dir/main.c"), &none()).unwrap();
         assert_eq!(cmd, "cd '/tmp/my dir' && cc main.c -o main && ./main");
-        let py = command_for(Path::new("/tmp/a.py"), &BTreeMap::new()).unwrap();
-        assert_eq!(py, "python3 -u /tmp/a.py");
+        assert_eq!(command_for(Path::new("/tmp/a.py"), &none()).unwrap(), "python3 -u /tmp/a.py");
     }
 
     #[test]
@@ -119,7 +326,111 @@ mod tests {
         let mut map = BTreeMap::new();
         map.insert("py".to_string(), "uv run $file".to_string());
         assert_eq!(command_for(Path::new("/x/a.py"), &map).unwrap(), "uv run /x/a.py");
-        assert!(command_for(Path::new("/x/a.unknownext"), &BTreeMap::new()).is_none());
-        assert!(can_run(Path::new("/x/main.rs"), &BTreeMap::new()));
+        assert!(plan(Path::new("/x/a.unknownext"), &none()).is_none());
+    }
+
+    #[test]
+    fn plans_special_files() {
+        assert_eq!(plan(Path::new("/x/index.html"), &none()), Some(RunPlan::Live));
+        assert_eq!(plan(Path::new("/x/README.md"), &none()), Some(RunPlan::Preview));
+        assert_eq!(plan(Path::new("/x/report.pdf"), &none()), Some(RunPlan::OpenExternally));
+        assert_eq!(command_for(Path::new("/p/Makefile"), &none()).unwrap(), "cd /p && make");
+        assert_eq!(command_for(Path::new("/p/Cargo.toml"), &none()).unwrap(), "cd /p && cargo run");
+        assert_eq!(command_for(Path::new("/p/My App/Dockerfile"), &none()).unwrap(), "cd '/p/My App' && docker build -t my-app .");
+    }
+
+    #[test]
+    fn runs_by_shebang_and_executable_bit() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("qstar-run-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("tool");
+        std::fs::write(&script, "#!/usr/bin/env -S python3 -u\nprint(1)\n").unwrap();
+        assert_eq!(command_for(&script, &none()).unwrap(), format!("python3 -u {}", script.display()));
+        let bin = dir.join("prog");
+        std::fs::write(&bin, [0u8, 1, 2]).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(command_for(&bin, &none()).unwrap(), bin.display().to_string());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reports_missing_toolchains() {
+        let missing = missing_tool(Path::new("/x/a.kt"), &none(), |_| None).unwrap();
+        assert_eq!(missing.tool, "kotlinc");
+        assert!(missing.install.contains("kotlin"));
+        assert!(missing_tool(Path::new("/x/a.kt"), &none(), |_| Some(PathBuf::from("/bin/x"))).is_none());
+    }
+
+    #[test]
+    fn covers_many_languages() {
+        for ext in [
+            "py", "js", "ts", "rb", "php", "pl", "lua", "sh", "r", "jl", "c", "cpp", "rs", "go", "swift", "java", "kt",
+            "scala", "dart", "cs", "hs", "ml", "clj", "ex", "erl", "nim", "zig", "cr", "f90", "cob", "adb", "rkt", "lisp",
+            "wasm", "sql", "tex", "dot", "ipynb", "odin", "gleam", "raku",
+        ] {
+            assert!(by_extension(ext).is_some(), "no runner for .{ext}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod real_runs {
+    use super::*;
+
+    /// Runs real programs with the exact generated commands, for every
+    /// toolchain installed on this machine. Missing toolchains are skipped.
+    #[test]
+    fn runs_real_programs() {
+        let dir = std::env::temp_dir().join(format!("qstar real runs {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let samples: &[(&str, &str)] = &[
+            ("hello.py", "print('hello from python')"),
+            ("hello.js", "console.log('hello from js')"),
+            ("hello.c", "#include <stdio.h>\nint main(void){puts(\"hello from c\");return 0;}"),
+            ("hello.cpp", "#include <iostream>\nint main(){std::cout<<\"hello from c++\\n\";}"),
+            ("hello.rs", "fn main(){println!(\"hello from rust\");}"),
+            ("hello.swift", "print(\"hello from swift\")"),
+            ("hello.rb", "puts 'hello from ruby'"),
+            ("hello.pl", "print \"hello from perl\\n\";"),
+            ("hello.sh", "echo hello from bash"),
+            ("hello.lua", "print('hello from lua')"),
+            ("hello.php", "<?php echo \"hello from php\\n\";"),
+            ("hello.go", "package main\nimport \"fmt\"\nfunc main(){fmt.Println(\"hello from go\")}"),
+            ("hello.java", "class Hello{public static void main(String[] a){System.out.println(\"hello from java\");}}"),
+            ("hello.sql", "select 'hello from sql';"),
+            ("data.json", "{\"hello\":\"from json\"}"),
+            ("hello.m", "#import <Foundation/Foundation.h>\nint main(){@autoreleasepool{printf(\"hello from objc\\n\");}return 0;}"),
+            ("script", "#!/usr/bin/env python3\nprint('hello from shebang')"),
+        ];
+        let mut ran = Vec::new();
+        for (name, code) in samples {
+            let path = dir.join(name);
+            std::fs::write(&path, code).unwrap();
+            let Some(RunPlan::Command(cmd)) = plan(&path, &BTreeMap::new()) else {
+                panic!("no run plan for {name}");
+            };
+            let tool_missing = missing_tool(&path, &BTreeMap::new(), crate::formatter::find_tool).is_some();
+            if tool_missing {
+                continue;
+            }
+            let out = std::process::Command::new("/bin/bash")
+                .args(["-c", &cmd])
+                .env("PATH", crate::util::login_path())
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let expect = if *name == "data.json" { "from json" } else { "hello from" };
+            assert!(
+                out.status.success() && stdout.contains(expect),
+                "{name}: `{cmd}` → status {:?}\nstdout: {stdout}\nstderr: {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            ran.push(*name);
+        }
+        eprintln!("ran for real: {}", ran.join(", "));
+        assert!(ran.len() >= 5, "expected several toolchains on a dev Mac, ran {ran:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

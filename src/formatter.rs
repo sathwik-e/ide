@@ -31,7 +31,7 @@ fn find_local_prettier(path: &Path) -> Option<std::path::PathBuf> {
 /// Find a tool on the user's login-shell PATH (not the minimal PATH a
 /// Finder-launched app gets). Results are cached briefly so per-frame
 /// callers don't spawn processes, while newly installed tools still appear.
-fn find_tool(bin: &str) -> Option<PathBuf> {
+pub fn find_tool(bin: &str) -> Option<PathBuf> {
     static CACHE: OnceLock<Mutex<HashMap<String, (Instant, Option<PathBuf>)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Ok(map) = cache.lock() {

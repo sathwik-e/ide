@@ -23,6 +23,7 @@ mod tasks;
 mod terminal;
 mod themes;
 mod util;
+mod viewer;
 mod workspace;
 
 use gpui_kit::component::{Theme, ThemeRegistry, TitleBar, TransparentRoot};

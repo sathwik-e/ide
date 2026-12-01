@@ -30,6 +30,10 @@ pub struct Settings {
     pub format_on_save: bool,
     pub auto_save: bool,
     pub trim_trailing_whitespace: bool,
+    /// Free the memory of saved tabs you haven't looked at for a while.
+    pub sleep_inactive_tabs: bool,
+    /// Minutes before an unused, saved tab goes to sleep.
+    pub sleep_after_minutes: f32,
     pub insert_final_newline: bool,
     pub rainbow_indent: bool,
     /// Port Live Server listens on (falls back to the next free port).
@@ -81,6 +85,8 @@ impl Default for Settings {
             format_on_save: false,
             auto_save: false,
             trim_trailing_whitespace: true,
+            sleep_inactive_tabs: true,
+            sleep_after_minutes: 5.0,
             insert_final_newline: true,
             rainbow_indent: true,
             live_server_port: 5500,
