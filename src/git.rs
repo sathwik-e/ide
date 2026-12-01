@@ -17,7 +17,7 @@ use gpui_kit::component::{
 use gpui_kit::base::Disableable as _;
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
-use crate::icons;
+
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
@@ -298,7 +298,7 @@ impl GitPanel {
             .text_sm()
             .cursor_pointer()
             .hover(|d| d.bg(theme.list_hover))
-            .child(img(icons::file_icon(path)).size(px(15.)).flex_shrink_0())
+            .child(crate::ui::file_badge(path, 15., cx))
             .child(div().flex_shrink_0().child(name))
             .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme.muted_foreground).child(dir))
             .child(

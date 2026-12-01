@@ -15,7 +15,7 @@ use nucleo_matcher::{
     pattern::{CaseMatching, Normalization, Pattern},
 };
 
-use crate::{icons, symbols::Symbol, tasks::ProjectTask};
+use crate::{symbols::Symbol, tasks::ProjectTask};
 
 pub struct CommandEntry {
     pub label: SharedString,
@@ -309,7 +309,7 @@ impl Render for Palette {
                                             .parent()
                                             .map(|p| p.to_string_lossy().to_string())
                                             .unwrap_or_default();
-                                        row.child(img(icons::file_icon(path)).size(px(16.)).flex_shrink_0())
+                                        row.child(crate::ui::file_badge(path, 16., cx))
                                             .child(div().flex_shrink_0().child(name))
                                             .child(
                                                 div()

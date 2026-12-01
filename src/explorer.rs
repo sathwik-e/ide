@@ -513,6 +513,7 @@ impl Render for Explorer {
                                 .filter_map(|ix| {
                                     let row = this.rows.get(ix)?.clone();
                                     let expanded = row.is_dir && this.expanded.contains(&row.path);
+                                    let use_icons = crate::settings::Settings::get(cx).file_icons == "icons";
                                     let selected = this.selected.as_ref() == Some(&row.path);
                                     let active = this.active_file.as_ref() == Some(&row.path);
                                     let icon = if row.is_dir {
@@ -564,8 +565,23 @@ impl Render for Explorer {
                                                                 )
                                                             }),
                                                     )
-                                                    .child(img(icon).size(px(16.)).flex_shrink_0())
-                                                    .child(div().flex_1().min_w_0().truncate().child(row.name.clone())),
+                                                    .map(|d| {
+                                                        if !row.is_dir {
+                                                            d.child(crate::ui::file_badge(&row.path, 16., cx))
+                                                        } else if use_icons {
+                                                            d.child(img(icon.clone()).size(px(16.)).flex_shrink_0())
+                                                        } else {
+                                                            d
+                                                        }
+                                                    })
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .when(row.is_dir && !use_icons, |d| d.font_weight(FontWeight::MEDIUM))
+                                                            .child(row.name.clone()),
+                                                    ),
                                             )
                                             .on_mouse_down(MouseButton::Right, move |_, _, cx| {
                                                 let path = path.clone();

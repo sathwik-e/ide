@@ -1,4 +1,4 @@
-//! Language Server Protocol client. Orion finds language servers already
+//! Language Server Protocol client. QStar finds language servers already
 //! installed on your machine (rust-analyzer, pyright, typescript-language-
 //! server, gopls, clangd, sourcekit-lsp, …) and wires them into the editor:
 //! completions, hover docs, go to definition and live diagnostics.
@@ -27,7 +27,7 @@ use lsp_types::{
 };
 use serde_json::{Value, json};
 
-/// A language server Orion knows how to start.
+/// A language server QStar knows how to start.
 pub struct ServerSpec {
     pub name: &'static str,
     pub command: &'static str,
@@ -356,7 +356,7 @@ impl LspClient {
                 "rootUri": root_uri,
                 "rootPath": root.to_string_lossy(),
                 "workspaceFolders": [{ "uri": root_uri, "name": root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() }],
-                "clientInfo": { "name": "Orion", "version": env!("CARGO_PKG_VERSION") },
+                "clientInfo": { "name": "QStar", "version": env!("CARGO_PKG_VERSION") },
                 "capabilities": {
                     "general": { "positionEncodings": ["utf-16"] },
                     "workspace": { "configuration": true, "workspaceFolders": true },
@@ -597,7 +597,7 @@ mod tests {
             eprintln!("clangd not installed; skipping");
             return;
         };
-        let dir = std::env::temp_dir().join(format!("orion-lsp-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("qstar-lsp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("main.c");
         let text = "int main(void) {\n  int value = 1;\n  return undefined_name;\n}\n";
@@ -641,7 +641,7 @@ mod tests {
             eprintln!("no Python language server installed; skipping");
             return;
         };
-        let dir = std::env::temp_dir().join(format!("orion-py-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("qstar-py-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("app.py");
         let text = "def greet(name: str) -> str:\n    return 'hi ' + name\n\nprint(greet('a'))\nprint(undefined_name)\n";

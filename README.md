@@ -1,6 +1,6 @@
-<p align="center"><img src="assets/icon.png" width="140" alt="Orion IDE icon"></p>
+<p align="center"><img src="assets/icon.png" width="140" alt="QStar icon"></p>
 
-<h1 align="center">Orion IDE</h1>
+<h1 align="center">QStar</h1>
 
 <p align="center"><em>everything from the cosmos</em></p>
 
@@ -8,7 +8,7 @@
 
 ---
 
-The interface follows macOS Liquid Glass: translucent, blurred chrome with the editor, terminal and tools on solid cards so code stays crisp.
+The interface uses translucent, blurred chrome with the editor, terminal and tools on solid cards so code stays crisp. A single action bar holds everything you reach for: the project switcher, labeled **Run**, **Preview** and branch buttons, and toggles for the terminal, inspector, browser, HTTP client and assistant.
 
 Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI framework) and [GPUI Kit](https://github.com/longbridge/gpui-kit). The UI is rendered on the GPU with Metal, and the terminal, browser and HTTP client are all native parts of the app, not plugins.
 
@@ -18,11 +18,12 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | --- | --- |
 | **Editor** with syntax highlighting for ~200 languages | Tree-sitter grammars for 35 common languages (with folding), plus Sublime grammars for everything else. Any text file opens and edits. |
 | **Rainbow indent guides** | On by default. Each indent depth gets its own color. Toggle from the palette. |
-| **VS Code-style file icons** | Icon artwork from vscode-icons, in the explorer, tabs and quick-open. |
+| **File badges** | Small colored type tags (`RS`, `PY`, `TS`…) in the explorer, tabs and quick open, or classic file-icon artwork (Settings → File badges). |
+| **Inspector** | `⌥⌘I`. File details (language, lines, size, indentation, git status), a clickable outline and the file's problems. |
 | **Integrated terminal** | `⌘J`. A real terminal (Alacritty's emulator core) with 256-color and true color, selection, scrollback and multiple tabs. |
-| **Code Runner** | `⌘R` or `⌃⌥N`, or ▶ in the title bar. Runs the current file in 40+ languages, in the terminal, so programs can read input. Override any language in settings. |
+| **Code Runner** | `⌘R` or `⌃⌥N`, or **Run** in the action bar. Runs the current file in the terminal (so programs can read input): about 80 languages by extension, scripts with a `#!` shebang, executables, and project files (Makefile, Dockerfile, package.json, Cargo.toml, go.mod, Package.swift, Gradle, Maven, mix, Deno, Gemfile, requirements.txt). HTML goes to Live Server, Markdown to the preview. If a toolchain is missing you get a notification with an **Install** button that runs the right command. Override any language in settings. |
 | **Prettier** | `⇧⌥F`. Uses a project-local Prettier, then global, then `npx`. Native formatters for Rust, Python (ruff/black), Go, C/C++, Swift, Zig, Lua and more. Optional format-on-save. |
-| **Live Server** | **Go Live** in the status bar (or `⌥L`, the title-bar button, right-click an HTML file → *Open with Live Server*, ⌘R on an HTML file, or `orion --live page.html`). Serves the folder on port 5500 (next free port if taken), opens in the built-in browser or your default browser (Settings → Live Server). Saving HTML/JS reloads the page; saving CSS swaps stylesheets in place without a reload. The status bar shows **Port 5500** while running; click it to stop. |
+| **Live Server** | **Go Live** in the status bar (or `⌥L`, the title-bar button, right-click an HTML file → *Open with Live Server*, ⌘R on an HTML file, or `qstar --live page.html`). Serves the folder on port 5500 (next free port if taken), opens in the built-in browser or your default browser (Settings → Live Server). Saving HTML/JS reloads the page; saving CSS swaps stylesheets in place without a reload. The status bar shows **Port 5500** while running; click it to stop. |
 | **Built-in browser** | `⇧⌘B`. Desktop, iPhone, Pixel and iPad views with the matching user agent and viewport, rotation, auto-fit scaling, and Web Inspector. |
 | **HTTP client** (Thunder Client-style) | `⌥⌘H`. Method, URL, headers, JSON body and Bearer auth. Pretty-printed, highlighted responses with status, time and size, plus request history. |
 | **Optional AI** | Off by default. Turn it on from the palette (*AI: Set Up Assistant*) with your own key for **Claude**, **ChatGPT** or **Gemini**. Answers stream in a side panel, and the open file can be included as context. |
@@ -34,7 +35,8 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | **Tasks** | `⌥⌘R` runs project tasks: npm/yarn/pnpm/bun scripts, Cargo, Go, Swift, Make, just, Deno, pytest, docker compose. |
 | **Go to symbol** | `⇧⌘O`, or `@` in the palette. Works instantly with or without a language server. |
 | **Markdown preview** | `⇧⌘V`. Live side-by-side preview. |
-| **Open anything** | `⌘O` opens files or folders. Finder double-click, "Open With", dropping on the Dock icon, dragging onto the window and `open -a Orion <files>` all work. Any file opens: UTF-8, UTF-8 BOM and UTF-16 text decode automatically, images show as images, and binaries (PDFs, archives, executables) open in a hex viewer with *Open as Text* and *Open with Default App*. |
+| **Open anything** | `⌘O` opens files or folders. Finder double-click, "Open With", dropping on the Dock icon, dragging onto the window and `open -a QStar <files>` all work. Built-in viewers for PDF, SVG, images (including HEIC/TIFF), audio and video (streamed), fonts (specimen page), Jupyter notebooks, CSV/TSV tables, Word/RTF/Pages documents, Office files (Quick Look preview) and archives (zip/tar/7z listing). Text in UTF-8, UTF-8 BOM and UTF-16 decodes automatically; anything else opens in a hex viewer with *Open as Text* and *Open with Default App*. |
+| **Performance** | Frames build in well under a millisecond on 10,000+ line files. Tabs you haven't looked at for 5 minutes go to sleep: the editor is dropped and reopened at the same cursor position when you return (Settings → Sleep inactive tabs). Rendering is GPU-accelerated through Metal. |
 | **Command palette / quick open** | `⌘P` for files (fuzzy), `>` for commands, `@` for symbols, `:` to go to a line. `⇧⌘P` opens directly into commands. |
 | **Find in files** | `⇧⌘F`. Respects `.gitignore`. |
 | **Themes & customization** | 18 built-in themes (Orion, Nebula, Aurora, Midnight, Supernova, Andromeda, Event Horizon, Mars, Saturn, Neptune, Pulsar, Titan, Galaxy, Comet, Lunar, Polaris, Cosmic Latte, Solstice), a **Custom theme** editor with color pickers for every UI and syntax color, drop-in JSON themes, accent colors, Glass/Solid window with Clear/Frosted/Tinted strength, fonts and sizes. All in Settings (gear in the title bar, or `⌘,`), applied instantly. |
@@ -51,7 +53,7 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 
 ## Settings
 
-`⌘,` opens the Settings tab. Everything else lives in `~/Library/Application Support/orion/settings.json` (*Edit settings.json* in Settings). Saving that file applies it too. The file is created with permissions `600`, since it can hold API keys.
+`⌘,` opens the Settings tab. Everything else lives in `~/Library/Application Support/qstar/settings.json` (*Edit settings.json* in Settings). Saving that file applies it too. The file is created with permissions `600`, since it can hold API keys.
 
 ```jsonc
 {
@@ -64,12 +66,16 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
   "font_size": 13.0,
   "terminal_font_size": 13.0,
   "line_numbers": true,
+  "file_icons": "tags",            // "tags" | "icons"
   "tab_size": 4,                   // default; each file's own indentation is detected
   "soft_wrap": false,
   "format_on_save": false,
   "auto_save": false,
+  "sleep_inactive_tabs": true,
+  "sleep_after_minutes": 5.0,
   "rainbow_indent": true,
   "live_server_port": 5500,
+  "live_server_browser": "built-in", // or "external"
   "runner_clear_before_run": true,
   "runner_save_before_run": true,
   "runner_executor_map": { "py": "uv run $file" },   // $file $dir $fileName $fileNameWithoutExt
@@ -85,7 +91,7 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 
 ## Custom themes
 
-Pick **Custom** in Settings and set any color, or click *Start from …* to copy the current theme and tweak it. To share or hand-write themes, put a GPUI Kit theme-set `.json` in `~/Library/Application Support/orion/themes/` (*Open themes folder* in Settings). It shows up in the gallery.
+Pick **Custom** in Settings and set any color, or click *Start from …* to copy the current theme and tweak it. To share or hand-write themes, put a GPUI Kit theme-set `.json` in `~/Library/Application Support/qstar/themes/` (*Open themes folder* in Settings). It shows up in the gallery.
 
 ## Build
 
@@ -96,7 +102,7 @@ cargo run --release -- /path/to/project
 ```
 
 ```bash
-./script/bundle-macos.sh        # builds target/release/bundle/Orion.app
+./script/bundle-macos.sh        # builds target/release/bundle/QStar.app
 ```
 
 ```bash
@@ -118,7 +124,10 @@ src/
   palette.rs       quick open / commands / go to line
   search.rs        find in files
   terminal.rs      terminal emulator view (alacritty_terminal)
-  runner.rs        Code Runner executor map
+  runner.rs        Code Runner: extensions, shebangs, project files, install hints
+  viewer.rs        document viewers (PDF, media, fonts, notebooks, tables, docs, archives)
+  opener.rs        macOS open-file events and text decoding
+  ui.rs            shared UI pieces (file badges)
   formatter.rs     Prettier and native formatters
   live_server.rs   static server with live reload
   browser.rs       embedded WebView with device emulation
@@ -126,10 +135,11 @@ src/
   ai.rs            optional Claude / ChatGPT / Gemini chat
   icons.rs         file icons and language detection
   themes.rs        theme engine: palettes → full themes, custom + user themes
-script/
-  bundle-macos.sh  builds Orion.app
   settings.rs      settings and session persistence
   settings_view.rs Settings tab
+script/
+  bundle-macos.sh  builds QStar.app
+  icon.swift       draws the app icon
 vendor/
   gpui-base        GPUI Kit base, patched: rainbow indent guides, public batch edits
   gpui-component   GPUI Kit components, patched: tree-sitter + syntect highlighting, transparent root

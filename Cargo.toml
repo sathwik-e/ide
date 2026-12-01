@@ -1,13 +1,13 @@
 [package]
-name = "orion-ide"
-version = "0.3.0"
+name = "qstar"
+version = "0.4.0"
 edition = "2024"
-description = "Orion IDE: a fast, native code editor written in Rust."
+description = "QStar: a fast, native code editor written in Rust."
 license = "Apache-2.0"
 publish = false
 
 [[bin]]
-name = "orion"
+name = "qstar"
 path = "src/main.rs"
 
 [dependencies]

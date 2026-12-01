@@ -219,7 +219,7 @@ impl BrowserPanel {
         if !self.url.starts_with(origin) {
             return;
         }
-        let script = format!("window.__orionLive&&window.__orionLive({version},{full})");
+        let script = format!("window.__qstarLive&&window.__qstarLive({version},{full})");
         if let Err(err) = self.webview.read(cx).raw().evaluate_script(&script) {
             log::warn!("live push failed: {err}");
         }

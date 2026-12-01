@@ -25,6 +25,8 @@ pub struct Settings {
     pub font_size: f32,
     pub terminal_font_size: f32,
     pub line_numbers: bool,
+    /// "tags" (compact colored type tags) or "icons" (file icon artwork).
+    pub file_icons: String,
     pub tab_size: usize,
     pub soft_wrap: bool,
     pub format_on_save: bool,
@@ -38,7 +40,7 @@ pub struct Settings {
     pub rainbow_indent: bool,
     /// Port Live Server listens on (falls back to the next free port).
     pub live_server_port: u16,
-    /// Where Live Server opens pages: "built-in" (Orion's browser) or "external".
+    /// Where Live Server opens pages: "built-in" (QStar's browser) or "external".
     pub live_server_browser: String,
     /// Clear the terminal before each Code Runner run.
     pub runner_clear_before_run: bool,
@@ -80,6 +82,7 @@ impl Default for Settings {
             font_size: 13.0,
             terminal_font_size: 13.0,
             line_numbers: true,
+            file_icons: "tags".into(),
             tab_size: 4,
             soft_wrap: false,
             format_on_save: false,
@@ -125,9 +128,9 @@ impl Global for Settings {}
 impl Settings {
     pub fn dir() -> PathBuf {
         let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-        let dir = base.join("orion");
+        let dir = base.join("qstar");
         // One-time migration from the app's earlier names.
-        for old in ["eclipse", "ide"] {
+        for old in ["orion", "eclipse", "ide"] {
             let old = base.join(old);
             if !dir.exists() && old.is_dir() {
                 let _ = std::fs::rename(&old, &dir);

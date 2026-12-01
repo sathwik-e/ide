@@ -1,5 +1,5 @@
 #![recursion_limit = "512"]
-//! Orion IDE — a fast, native code editor in Rust.
+//! QStar — a fast, native code editor in Rust.
 
 mod ai;
 mod assets;
@@ -20,6 +20,7 @@ mod settings;
 mod settings_view;
 mod symbols;
 mod tasks;
+mod ui;
 mod terminal;
 mod themes;
 mod util;
@@ -32,7 +33,7 @@ use gpui_kit::*;
 use crate::settings::Settings;
 use crate::workspace::Workspace;
 
-pub const APP_NAME: &str = "Orion";
+pub const APP_NAME: &str = "QStar";
 
 /// Accent swatches offered in Settings: (name, hex).
 pub const ACCENTS: &[(&str, &str)] = &[
@@ -96,7 +97,7 @@ fn main() {
     // Log to a file as well: a Finder-launched app has nowhere to print.
     let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
     let _ = std::fs::create_dir_all(Settings::dir());
-    if let Ok(file) = std::fs::File::create(Settings::dir().join("orion.log")) {
+    if let Ok(file) = std::fs::File::create(Settings::dir().join("qstar.log")) {
         logger.target(env_logger::Target::Pipe(Box::new(file)));
     }
     logger.init();

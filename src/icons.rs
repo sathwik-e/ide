@@ -317,3 +317,75 @@ mod tests {
         assert_eq!(language_for(Path::new("a.hs")), "hs");
     }
 }
+
+/// Compact colored type tag for a file (e.g. "PY", "REACT", "CONF"), as an
+/// alternative to icon artwork. Returns (label, hue 0..1).
+pub fn type_tag(path: &Path) -> (String, f32) {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let special = match name.as_str() {
+        "dockerfile" | "docker-compose.yml" | "compose.yaml" => Some(("DOCK", 0.56)),
+        "makefile" | "justfile" => Some(("MAKE", 0.08)),
+        "cargo.toml" | "cargo.lock" => Some(("CARGO", 0.06)),
+        "package.json" | "package-lock.json" | "yarn.lock" | "pnpm-lock.yaml" => Some(("NPM", 0.0)),
+        "license" | "license.md" | "license.txt" => Some(("LIC", 0.12)),
+        ".gitignore" | ".gitattributes" => Some(("GIT", 0.03)),
+        n if n.starts_with(".env") => Some(("ENV", 0.78)),
+        _ => None,
+    };
+    if let Some((l, h)) = special {
+        return (l.into(), h);
+    }
+    let (label, hue): (&str, f32) = match ext.as_str() {
+        "rs" => ("RS", 0.06),
+        "py" | "pyi" | "pyw" => ("PY", 0.58),
+        "js" | "mjs" | "cjs" => ("JS", 0.14),
+        "ts" | "mts" | "cts" => ("TS", 0.60),
+        "tsx" | "jsx" => ("REACT", 0.52),
+        "vue" => ("VUE", 0.40),
+        "svelte" => ("SVLT", 0.03),
+        "html" | "htm" => ("HTML", 0.04),
+        "css" | "scss" | "sass" | "less" => ("CSS", 0.66),
+        "json" | "jsonc" | "json5" => ("JSON", 0.11),
+        "md" | "markdown" | "mdx" => ("MD", 0.62),
+        "toml" | "yaml" | "yml" | "ini" | "cfg" | "conf" | "lock" | "properties" | "xml" | "plist" => ("CONF", 0.78),
+        "go" => ("GO", 0.52),
+        "java" | "jar" => ("JAVA", 0.0),
+        "kt" | "kts" => ("KT", 0.75),
+        "swift" => ("SWIFT", 0.05),
+        "c" | "h" => ("C", 0.60),
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" => ("C++", 0.62),
+        "cs" => ("C#", 0.76),
+        "m" | "mm" => ("OBJC", 0.60),
+        "rb" => ("RB", 0.98),
+        "php" => ("PHP", 0.68),
+        "lua" => ("LUA", 0.64),
+        "sh" | "bash" | "zsh" | "fish" => ("SH", 0.36),
+        "sql" => ("SQL", 0.48),
+        "r" => ("R", 0.60),
+        "jl" => ("JL", 0.78),
+        "dart" => ("DART", 0.54),
+        "ex" | "exs" => ("EX", 0.76),
+        "hs" => ("HS", 0.74),
+        "zig" => ("ZIG", 0.10),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "heic" | "avif" | "tiff" => ("IMG", 0.38),
+        "svg" => ("SVG", 0.34),
+        "pdf" => ("PDF", 0.99),
+        "doc" | "docx" | "rtf" | "odt" | "pages" => ("DOC", 0.60),
+        "xls" | "xlsx" | "numbers" | "ods" => ("XLS", 0.38),
+        "ppt" | "pptx" | "key" | "odp" => ("PPT", 0.05),
+        "csv" | "tsv" => ("CSV", 0.40),
+        "ipynb" => ("NB", 0.08),
+        "zip" | "tar" | "gz" | "tgz" | "7z" | "rar" | "xz" | "bz2" => ("ZIP", 0.10),
+        "mp3" | "wav" | "m4a" | "aac" | "flac" | "ogg" => ("AUD", 0.85),
+        "mp4" | "mov" | "m4v" | "webm" | "mkv" => ("VID", 0.88),
+        "ttf" | "otf" | "woff" | "woff2" => ("FONT", 0.70),
+        "txt" | "log" | "text" => ("TXT", 0.0),
+        "" => ("FILE", 0.0),
+        other => {
+            let up = other.to_ascii_uppercase();
+            return (up.chars().take(4).collect(), 0.62);
+        }
+    };
+    (label.into(), hue)
+}

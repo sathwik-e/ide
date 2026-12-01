@@ -429,6 +429,17 @@ impl Render for SettingsView {
                             .child(row("Rainbow indent guides", "Color each indentation level", toggle("set-rainbow", s.rainbow_indent, |s, v| s.rainbow_indent = v), cx))
                             .child(row("Line numbers", "Show the gutter", toggle("set-lines", s.line_numbers, |s, v| s.line_numbers = v), cx))
                             .child(row(
+                                "File badges",
+                                "Colored type tags, or classic file-icon artwork",
+                                segmented(
+                                    "file-badges",
+                                    &[("tags", "Tags"), ("icons", "Icons")],
+                                    if s.file_icons == "icons" { "icons" } else { "tags" },
+                                    |s, v| s.file_icons = v.to_string(),
+                                ),
+                                cx,
+                            ))
+                            .child(row(
                                 "Default tab size",
                                 "New files; existing files keep their own indentation",
                                 segmented("tab", &[(2usize, "2"), (4, "4"), (8, "8")], s.tab_size, |s, v| s.tab_size = v),
@@ -456,7 +467,7 @@ impl Render for SettingsView {
                     .child(
                         section("Live Server", cx).child(row(
                             "Open pages in",
-                            "Orion's built-in browser (with device previews) or your default browser",
+                            "QStar's built-in browser (with device previews) or your default browser",
                             segmented(
                                 "live-browser",
                                 &[("built-in", "Built-in"), ("external", "Default browser")],

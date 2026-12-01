@@ -11,6 +11,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     diff::{Diff, DiffFile, DiffState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     input::{Editor, EditorState, InputEvent, Position, TabSize},
     text::TextView,
     notification::Notification,
@@ -95,6 +96,7 @@ actions!(
         ShowProblems,
         RestartLanguageServers,
         LiveOpenExternal,
+        ToggleInspector,
     ]
 );
 
@@ -150,6 +152,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-k z", ToggleZenMode, None),
         KeyBinding::new("ctrl-shift-g", ShowSourceControl, None),
         KeyBinding::new("cmd-shift-m", ShowProblems, None),
+        KeyBinding::new("cmd-alt-i", ToggleInspector, None),
         // Editor commands, bound in the code editor's context so they win over
         // the engine's defaults where they overlap.
         KeyBinding::new("cmd-/", ToggleComment, Some(EDITOR_CTX)),
@@ -168,13 +171,13 @@ pub fn bind_keys(cx: &mut App) {
 pub fn set_menus(cx: &mut App) {
     cx.set_menus(vec![
         Menu {
-            name: "Orion".into(),
+            name: "QStar".into(),
             items: vec![
                 MenuItem::action("Settings…", OpenSettings),
                 MenuItem::action("Toggle Light/Dark", ToggleTheme),
                 MenuItem::action("Edit settings.json", OpenSettingsJson),
                 MenuItem::separator(),
-                MenuItem::action("Quit Orion", Quit),
+                MenuItem::action("Quit QStar", Quit),
             ],
             disabled: false,
         },
@@ -236,6 +239,7 @@ pub fn set_menus(cx: &mut App) {
                 MenuItem::separator(),
                 MenuItem::action("Source Control", ShowSourceControl),
                 MenuItem::action("Problems", ShowProblems),
+                MenuItem::action("Inspector", ToggleInspector),
                 MenuItem::action("Markdown Preview", ToggleMarkdownPreview),
                 MenuItem::separator(),
                 MenuItem::action("Zoom In", ZoomIn),
@@ -340,6 +344,7 @@ enum Tool {
     Http,
     Ai,
     Preview,
+    Inspector,
 }
 
 pub struct Workspace {
@@ -377,6 +382,8 @@ pub struct Workspace {
     _live_task: Option<Task<()>>,
     /// Markdown preview source: (buffer id, text), refreshed on edits only.
     preview: Option<(u64, SharedString)>,
+    /// Inspector data for the active file: (buffer id, line count, symbols).
+    inspector: Option<(u64, usize, Vec<symbols::Symbol>)>,
     session: Session,
     _index_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -571,6 +578,7 @@ impl Workspace {
             format_error: None,
             _live_task: None,
             preview: None,
+            inspector: None,
             session,
             _index_task: None,
             _subscriptions: subs,
@@ -598,7 +606,7 @@ impl Workspace {
             let live_target = requested.iter().find(|p| !p.is_dir()).or(requested.first()).cloned();
             this.open_paths(requested, window, cx);
             if go_live {
-                // `orion --live [file.html | folder]`
+                // `qstar --live [file.html | folder]`
                 this.start_live(live_target, window, cx);
             }
             // A terminal is always docked and ready, without taking focus.
@@ -758,6 +766,9 @@ impl Workspace {
                     if let (Some(doc), Some(editor)) = (&b.doc, b.editor()) {
                         doc.sync(&editor.read(cx).value());
                     }
+                }
+                if this.tool == Some(Tool::Inspector) {
+                    this.refresh_inspector(cx);
                 }
             });
         })
@@ -1264,6 +1275,9 @@ impl Workspace {
         self.save_tabs(cx);
         if self.tool == Some(Tool::Preview) {
             self.refresh_preview(cx);
+        }
+        if self.tool == Some(Tool::Inspector) {
+            self.refresh_inspector(cx);
         }
         cx.notify();
     }
@@ -1807,6 +1821,7 @@ impl Workspace {
                     }
                 }
                 Tool::Preview => self.refresh_preview(cx),
+                Tool::Inspector => self.refresh_inspector(cx),
                 Tool::Http => {
                     if self.http.is_none() {
                         self.http = Some(cx.new(|cx| HttpPanel::new(window, cx)));
@@ -2006,6 +2021,7 @@ impl Workspace {
             ("Go to Symbol in File", Some("cmd-shift-o"), Box::new(GoToSymbol)),
             ("Source Control", Some("ctrl-shift-g"), Box::new(ShowSourceControl)),
             ("Problems", Some("cmd-shift-m"), Box::new(ShowProblems)),
+            ("Inspector", Some("cmd-alt-i"), Box::new(ToggleInspector)),
             ("Markdown: Open Preview", Some("cmd-shift-v"), Box::new(ToggleMarkdownPreview)),
             ("Reopen Closed Tab", Some("cmd-shift-t"), Box::new(ReopenClosedTab)),
             ("Toggle Comment", Some("cmd-/"), Box::new(ToggleComment)),
@@ -2143,11 +2159,8 @@ impl Workspace {
         let root_name = self
             .root(cx)
             .and_then(|r| r.file_name().map(|n| n.to_string_lossy().to_string()));
-        let file_name = self.active.and_then(|ix| self.buffers.get(ix)).map(|b| b.title());
         let settings = Settings::get(cx).clone();
-        let runnable = self.active_path().is_some_and(|p| {
-            runner::can_run(&p, &settings.runner_executor_map)
-        });
+        let runnable = self.active_path().is_some_and(|p| runner::can_run(&p, &settings.runner_executor_map));
         let ai_on = settings.ai.enabled;
         let can_go_live = self.root(cx).is_some()
             || self.active_path().is_some_and(|p| {
@@ -2157,6 +2170,7 @@ impl Workspace {
             .active
             .and_then(|ix| self.buffers.get(ix))
             .is_some_and(|b| matches!(b.kind, BufferKind::Settings(_)));
+        let recent: Vec<PathBuf> = self.session.recent.iter().filter(|p| p.is_dir()).take(8).cloned().collect();
 
         let tool = |id: &'static str, icon: Lucide, active: bool, tip: &'static str| {
             Button::new(id).ghost().small().icon(icon).selected(active).tooltip(tip)
@@ -2171,114 +2185,134 @@ impl Workspace {
                 .border_1()
                 .border_color(chrome_line)
         };
+        let ws = cx.entity();
 
         TitleBar::new()
             .h(px(44.))
             .bg(transparent_black())
             .border_color(transparent_black())
+            // left: sidebar + project switcher
             .child(
                 h_flex()
                     .gap_2()
+                    .child(capsule().child(
+                        tool("tb-sidebar", Lucide::PanelLeft, self.sidebar_visible, "Sidebar  ⌘B").on_click(cx.listener(|this, _, _, cx| {
+                            this.sidebar_visible = !this.sidebar_visible;
+                            cx.notify();
+                        })),
+                    ))
                     .child(
-                        capsule().child(
-                            tool("tb-sidebar", Lucide::PanelLeft, self.sidebar_visible, "Sidebar  ⌘B")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.sidebar_visible = !this.sidebar_visible;
-                                    cx.notify();
-                                })),
-                        ),
+                        Button::new("tb-project")
+                            .ghost()
+                            .small()
+                            .child(
+                                h_flex()
+                                    .gap_1p5()
+                                    .child(img("brand/blackhole.svg").size(px(15.)))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(root_name.clone().unwrap_or_else(|| crate::APP_NAME.to_string())),
+                                    )
+                                    .child(gpui_kit::component::Icon::new(IconName::ChevronDown).size(px(11.)).text_color(theme.muted_foreground)),
+                            )
+                            .dropdown_menu(move |mut menu, _, _| {
+                                for path in &recent {
+                                    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                    let p = path.clone();
+                                    let ws = ws.clone();
+                                    menu = menu.item(PopupMenuItem::new(name).on_click(move |_, window, cx| {
+                                        ws.update(cx, |this, cx| this.set_root(Some(p.clone()), window, cx));
+                                    }));
+                                }
+                                if !recent.is_empty() {
+                                    menu = menu.separator();
+                                }
+                                let ws2 = ws.clone();
+                                menu = menu.item(PopupMenuItem::new("Open…").on_click(move |_, window, cx| {
+                                    ws2.update(cx, |this, cx| this.open_folder_dialog(window, cx));
+                                }));
+                                let ws3 = ws.clone();
+                                menu.item(PopupMenuItem::new("Close Folder").on_click(move |_, window, cx| {
+                                    ws3.update(cx, |this, cx| this.set_root(None, window, cx));
+                                }))
+                            }),
                     ),
             )
+            // center: labeled actions
             .child(
                 h_flex().flex_1().justify_center().child(
-                    h_flex()
-                        .id("tb-title")
-                        .gap_1p5()
-                        .px_2p5()
-                        .h(px(26.))
-                        .max_w(px(520.))
-                        .rounded(px(7.))
-                        .text_sm()
-                        .cursor_pointer()
-                        .hover(|d| d.bg(chrome_fill))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.foreground.opacity(0.92))
-                                .child(root_name.clone().unwrap_or_else(|| crate::APP_NAME.to_string())),
-                        )
-                        .when_some(file_name, |d, name| {
-                            d.child(div().text_color(theme.muted_foreground.opacity(0.7)).child("—"))
-                                .child(div().truncate().text_color(theme.muted_foreground).child(name))
+                    capsule()
+                        .when(runnable, |d| {
+                            d.child(
+                                Button::new("tb-run")
+                                    .ghost()
+                                    .small()
+                                    .icon(Lucide::Play)
+                                    .label("Run")
+                                    .tooltip("Run File  ⌘R")
+                                    .on_click(cx.listener(|this, _, window, cx| this.run_file(window, cx))),
+                            )
                         })
-                        .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("Go to File  ⌘P").build(window, cx)
+                        .when(can_go_live || self.live.is_some(), |d| {
+                            d.child(
+                                Button::new("tb-preview")
+                                    .ghost()
+                                    .small()
+                                    .icon(Lucide::RadioTower)
+                                    .selected(self.live.is_some())
+                                    .label(match &self.live {
+                                        Some(l) => format!("Live :{}", l.port),
+                                        None => "Preview".to_string(),
+                                    })
+                                    .tooltip(if self.live.is_some() { "Stop Live Server  ⌥L" } else { "Go Live  ⌥L" })
+                                    .on_click(cx.listener(|this, _, window, cx| this.toggle_live(window, cx))),
+                            )
                         })
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if this.root(cx).is_some() {
-                                this.open_palette("", window, cx)
-                            } else {
-                                this.open_folder_dialog(window, cx)
-                            }
-                        })),
+                        .when_some(self.branch.clone(), |d, branch| {
+                            let label = if self.git_changes > 0 { format!("{branch} · {}", self.git_changes) } else { branch };
+                            d.child(
+                                Button::new("tb-branch")
+                                    .ghost()
+                                    .small()
+                                    .icon(Lucide::GitBranch)
+                                    .label(label)
+                                    .selected(self.sidebar_mode == SidebarMode::Git && self.sidebar_visible)
+                                    .tooltip("Source Control  ⌃⇧G")
+                                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowSourceControl), cx)),
+                            )
+                        })
+                        .when(!runnable && !(can_go_live || self.live.is_some()) && self.branch.is_none(), |d| {
+                            d.child(
+                                Button::new("tb-open")
+                                    .ghost()
+                                    .small()
+                                    .icon(Lucide::FolderOpen)
+                                    .label("Open")
+                                    .on_click(cx.listener(|this, _, window, cx| this.open_folder_dialog(window, cx))),
+                            )
+                        }),
                 ),
             )
+            // right: panels and tools
             .child(
                 h_flex()
                     .gap_2()
                     .pr_3()
-                    .when(runnable || can_go_live || self.live.is_some(), |d| {
-                        d.child(
-                            capsule()
-                                .when(runnable, |d| {
-                                    d.child(
-                                        Button::new("tb-run")
-                                            .ghost()
-                                            .small()
-                                            .icon(Lucide::Play)
-                                            .tooltip("Run File  ⌘R")
-                                            .on_click(cx.listener(|this, _, window, cx| this.run_file(window, cx))),
-                                    )
-                                })
-                                .child(
-                                    tool(
-                                        "tb-live",
-                                        Lucide::RadioTower,
-                                        self.live.is_some(),
-                                        if self.live.is_some() { "Stop Live Server  ⌥L" } else { "Go Live  ⌥L" },
-                                    )
-                                    .on_click(cx.listener(|this, _, window, cx| this.toggle_live(window, cx))),
-                                ),
-                        )
-                    })
                     .child(
                         capsule()
-                            .child(
-                                tool("tb-term", Lucide::SquareTerminal, self.terminal_visible, "Terminal  ⌘J")
-                                    .on_click(cx.listener(|this, _, window, cx| this.toggle_terminal(window, cx))),
-                            )
-                            .child(
-                                tool("tb-browser", Lucide::Globe, self.tool == Some(Tool::Browser), "Browser  ⇧⌘B")
-                                    .on_click(cx.listener(|this, _, window, cx| this.show_tool(Tool::Browser, window, cx))),
-                            )
-                            .child(
-                                tool("tb-http", Lucide::Send, self.tool == Some(Tool::Http), "HTTP Client  ⌥⌘H")
-                                    .on_click(cx.listener(|this, _, window, cx| this.show_tool(Tool::Http, window, cx))),
-                            )
+                            .child(tool("tb-term", Lucide::SquareTerminal, self.terminal_visible, "Terminal  ⌘J").on_click(cx.listener(|this, _, window, cx| this.toggle_terminal(window, cx))))
+                            .child(tool("tb-inspector", Lucide::PanelRight, self.tool == Some(Tool::Inspector), "Inspector  ⌥⌘I").on_click(cx.listener(|this, _, window, cx| this.show_tool(Tool::Inspector, window, cx))))
+                            .child(tool("tb-browser", Lucide::Globe, self.tool == Some(Tool::Browser), "Browser  ⇧⌘B").on_click(cx.listener(|this, _, window, cx| this.show_tool(Tool::Browser, window, cx))))
+                            .child(tool("tb-http", Lucide::Send, self.tool == Some(Tool::Http), "HTTP Client  ⌥⌘H").on_click(cx.listener(|this, _, window, cx| this.show_tool(Tool::Http, window, cx))))
                             .when(ai_on, |d| {
-                                d.child(
-                                    tool("tb-ai", Lucide::Sparkles, self.tool == Some(Tool::Ai), "Assistant  ⌘I")
-                                        .on_click(cx.listener(|this, _, window, cx| this.show_tool(Tool::Ai, window, cx))),
-                                )
+                                d.child(tool("tb-ai", Lucide::Sparkles, self.tool == Some(Tool::Ai), "Assistant  ⌘I").on_click(cx.listener(|this, _, window, cx| this.show_tool(Tool::Ai, window, cx))))
                             }),
                     )
-                    .child(
-                        capsule().child(
-                            tool("tb-settings", Lucide::Settings, settings_open, "Settings  ⌘,")
-                                .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
-                        ),
-                    ),
+                    .child(capsule().child(
+                        tool("tb-settings", Lucide::Settings, settings_open, "Settings  ⌘,").on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
+                    )),
             )
     }
 
@@ -2449,7 +2483,7 @@ impl Workspace {
                                 .size(px(14.))
                                 .text_color(theme.muted_foreground),
                         ),
-                        _ => d.child(img(icon).size(px(15.))),
+                        _ => d.child(b.path.as_deref().map(|p| crate::ui::file_badge(p, 15., cx)).unwrap_or_else(|| img(icon.clone()).size(px(15.)).into_any_element())),
                     })
                     .child(
                         div()
@@ -2522,6 +2556,7 @@ impl Workspace {
             .items_center()
             .justify_center()
             .gap_6()
+            .child(img("brand/blackhole.svg").size(px(72.)).opacity(0.55))
             .child(
                 v_flex()
                     .gap_2p5()
@@ -2868,6 +2903,145 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Recompute the inspector's outline for the active file (on tab switch
+    /// and after edits settle — never per frame).
+    fn refresh_inspector(&mut self, cx: &mut Context<Self>) {
+        self.inspector = self.active.and_then(|ix| self.buffers.get(ix)).and_then(|b| {
+            b.editor().map(|e| {
+                let text = e.read(cx).value();
+                (b.id, text.lines().count(), symbols::extract(&text, &b.language))
+            })
+        });
+        cx.notify();
+    }
+
+    fn render_inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let Some(b) = self.active.and_then(|ix| self.buffers.get(ix)) else {
+            return div().p_4().text_sm().text_color(theme.muted_foreground).child("Open a file to inspect it.").into_any_element();
+        };
+        let root = self.root(cx);
+        let rel = b
+            .path
+            .as_ref()
+            .map(|p| root.as_ref().and_then(|r| p.strip_prefix(r).ok()).unwrap_or(p).to_string_lossy().to_string())
+            .unwrap_or_else(|| "Untitled".into());
+        let size = b
+            .path
+            .as_ref()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| crate::util::human_size(m.len() as usize))
+            .unwrap_or_default();
+        let data = self.inspector.as_ref().filter(|(id, _, _)| *id == b.id);
+        let lines = data.map(|(_, l, _)| *l).unwrap_or(0);
+        let symbols: Vec<symbols::Symbol> = data.map(|(_, _, s)| s.clone()).unwrap_or_default();
+        let git = b.path.as_ref().and_then(|p| {
+            let r = root.as_ref()?;
+            let rel = p.strip_prefix(r).ok()?.to_string_lossy().to_string();
+            self.git.read(cx).status.changes.iter().find(|c| c.path == rel).map(|c| {
+                let letter = if c.staged == '?' { 'U' } else if c.worktree != ' ' { c.worktree } else { c.staged };
+                match letter {
+                    'M' => "Modified",
+                    'A' => "Added",
+                    'D' => "Deleted",
+                    'U' => "Untracked",
+                    'R' => "Renamed",
+                    _ => "Changed",
+                }
+            })
+        });
+        let diags: Vec<lsp_types::Diagnostic> = b.path.as_ref().and_then(|p| self.diagnostics.get(p).cloned()).unwrap_or_default();
+        let section = |title: &'static str| {
+            div()
+                .px_3()
+                .pt_4()
+                .pb_1p5()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.muted_foreground)
+                .child(title)
+        };
+        let fact = |k: &'static str, v: String| {
+            h_flex()
+                .px_3()
+                .h(px(22.))
+                .justify_between()
+                .text_xs()
+                .child(div().text_color(theme.muted_foreground).child(k))
+                .child(div().truncate().child(v))
+        };
+        let lang = icons::language_label(&b.language);
+        let indent = if b.tab.hard_tabs { "Tabs".to_string() } else { format!("{} spaces", b.tab.tab_size) };
+        v_flex()
+            .id("inspector")
+            .size_full()
+            .overflow_y_scroll()
+            .child(
+                h_flex()
+                    .px_3()
+                    .pt_3()
+                    .gap_2()
+                    .when_some(b.path.clone(), |d, p| d.child(crate::ui::file_badge(&p, 16., cx)))
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).truncate().child(b.title())),
+            )
+            .child(div().px_3().pt_0p5().text_xs().text_color(theme.muted_foreground).truncate().child(rel))
+            .child(section("Details"))
+            .child(fact("Language", lang))
+            .when(lines > 0, |d| d.child(fact("Lines", lines.to_string())))
+            .when(!size.is_empty(), |d| d.child(fact("Size", size)))
+            .child(fact("Indentation", indent))
+            .child(fact("Encoding", "UTF-8".into()))
+            .when_some(git, |d, g| d.child(fact("Git", g.to_string())))
+            .child(section("Outline"))
+            .when(symbols.is_empty(), |d| {
+                d.child(div().px_3().text_xs().text_color(theme.muted_foreground).child("No symbols found"))
+            })
+            .children(symbols.into_iter().take(400).enumerate().map(|(i, sym)| {
+                let line = sym.line;
+                h_flex()
+                    .id(("insp-sym", i))
+                    .mx_1p5()
+                    .px_1p5()
+                    .h(px(24.))
+                    .gap_2()
+                    .rounded(px(6.))
+                    .text_xs()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(theme.list_hover))
+                    .child(div().w(px(46.)).flex_shrink_0().text_color(theme.primary.opacity(0.85)).child(sym.kind))
+                    .child(div().flex_1().truncate().child(sym.name))
+                    .child(div().text_color(theme.muted_foreground).child(line.to_string()))
+                    .on_click(cx.listener(move |this, _, window, cx| this.go_to(line, 1, window, cx)))
+            }))
+            .child(section("Problems"))
+            .when(diags.is_empty(), |d| d.child(div().px_3().pb_4().text_xs().text_color(theme.muted_foreground).child("None")))
+            .children(diags.into_iter().take(200).enumerate().map(|(i, d)| {
+                let (icon, color) = match d.severity {
+                    Some(lsp_types::DiagnosticSeverity::ERROR) => (IconName::CircleX, theme.danger),
+                    Some(lsp_types::DiagnosticSeverity::WARNING) => (IconName::TriangleAlert, theme.warning),
+                    _ => (IconName::Info, theme.info),
+                };
+                let line = d.range.start.line + 1;
+                let col = d.range.start.character + 1;
+                h_flex()
+                    .id(("insp-diag", i))
+                    .mx_1p5()
+                    .px_1p5()
+                    .py_1()
+                    .gap_2()
+                    .items_start()
+                    .rounded(px(6.))
+                    .text_xs()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(theme.list_hover))
+                    .child(gpui_kit::component::Icon::new(icon).size(px(12.)).text_color(color))
+                    .child(div().flex_1().child(d.message.lines().next().unwrap_or("").to_string()))
+                    .child(div().text_color(theme.muted_foreground).child(format!("{line}")))
+                    .on_click(cx.listener(move |this, _, window, cx| this.go_to(line, col, window, cx)))
+            }))
+            .into_any_element()
+    }
+
     fn render_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let source = self
@@ -2953,7 +3127,7 @@ impl Workspace {
                             .px_3()
                             .gap_1p5()
                             .text_sm()
-                            .child(img(icons::file_icon(path)).size(px(14.)))
+                            .child(crate::ui::file_badge(path, 14., cx))
                             .child(rel)
                             .child(
                                 div()
@@ -3014,6 +3188,7 @@ impl Workspace {
             Some(Tool::Http) => self.http.clone().map(|b| b.into_any_element()),
             Some(Tool::Ai) => self.ai.clone().map(|b| b.into_any_element()),
             Some(Tool::Preview) => Some(self.render_preview(cx).into_any_element()),
+            Some(Tool::Inspector) => Some(self.render_inspector(cx).into_any_element()),
             None => None,
         };
         div()
@@ -3471,6 +3646,7 @@ impl Render for Workspace {
                 })
             }))
             .on_action(cx.listener(|this, _: &ToggleMarkdownPreview, window, cx| this.show_tool(Tool::Preview, window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleInspector, window, cx| this.show_tool(Tool::Inspector, window, cx)))
             .on_action(cx.listener(|this, _: &RunTask, window, cx| this.open_palette("!task", window, cx)))
             .on_action(cx.listener(|this, _: &GoToSymbol, window, cx| this.open_palette("@", window, cx)))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.show_shortcuts(window, cx)))

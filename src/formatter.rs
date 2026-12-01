@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn formats_python_when_a_formatter_is_installed() {
-        let dir = std::env::temp_dir().join(format!("orion-fmt-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("qstar-fmt-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("messy.py");
         if !can_format(&file) {

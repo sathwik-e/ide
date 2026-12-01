@@ -10,7 +10,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
-use crate::icons;
+
 
 pub enum SearchEvent {
     Open(PathBuf, u32),
@@ -202,7 +202,7 @@ impl Render for SearchPanel {
                                     .px_3()
                                     .h(px(24.))
                                     .text_sm()
-                                    .child(img(icons::file_icon(&file.path)).size(px(14.)))
+                                    .child(crate::ui::file_badge(&file.path, 14., cx))
                                     .child(div().flex_shrink_0().child(name))
                                     .child(
                                         div()
