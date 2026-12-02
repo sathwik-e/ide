@@ -42,8 +42,8 @@ jobs:
           git checkout -B cask-update origin/main
           cp "$RUNNER_TEMP/qstar.rb" Casks/qstar.rb
           if git diff --quiet Casks/qstar.rb; then exit 0; fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "Sathwik Elaprolu"
+          git config user.email "24bh1a6634@stmarysgroup.com"
           git add Casks/qstar.rb
           git commit -m "Cask: QStar $GITHUB_REF_NAME"
           git push origin HEAD:main
