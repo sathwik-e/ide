@@ -35,6 +35,8 @@ http = "1"
 lsp-types = { version = "0.97", features = ["proposed"] }
 regex = "1"
 similar = "2"
+yrs = "0.25"
+base64 = "0.22"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

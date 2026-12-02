@@ -31,6 +31,14 @@ mod split_glue;
 mod debug_glue;
 #[path = "workspace_selftest.rs"]
 mod selftest_glue;
+#[path = "workspace_prompt.rs"]
+mod prompt_glue;
+#[path = "workspace_plugins.rs"]
+mod plugins_glue;
+#[path = "workspace_remote.rs"]
+mod remote_glue;
+#[path = "workspace_collab.rs"]
+mod collab_glue;
 use gpui_kit::base::Selectable as _;
 
 use crate::{
@@ -447,6 +455,16 @@ pub struct Workspace {
     todo_list: ext_glue::TodoList,
     /// HEAD commit last seen, to refresh git gutters after commits.
     last_head: Option<String>,
+    /// A picker/prompt to show on the next `open_palette("!task")`, and what
+    /// to do with the answer (see `prompt_glue`).
+    prompt_items: Option<prompt_glue::PendingPrompt>,
+    prompt_answer: Option<prompt_glue::OnAnswer>,
+    /// User extensions (see `plugins_glue`).
+    plugins: plugins_glue::PluginState,
+    /// Where Run and new terminals execute: here, over SSH or in a dev container.
+    remote: remote_glue::RemoteState,
+    /// Live collaboration session (see `collab_glue`).
+    collab: collab_glue::CollabState,
     _index_task: Option<Task<()>>,
     _layout_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -689,6 +707,11 @@ impl Workspace {
             ext_settings: Settings::get(cx).extensions.clone(),
             ext_theme_key: String::new(),
             todo_list: ext_glue::TodoList::default(),
+            prompt_items: None,
+            prompt_answer: None,
+            plugins: plugins_glue::PluginState::default(),
+            remote: remote_glue::RemoteState::default(),
+            collab: collab_glue::CollabState::default(),
             last_head: None,
             session,
             _layout_save: None,
@@ -774,6 +797,7 @@ impl Workspace {
             })
             .detach();
             this.ext_start(cx);
+            this.plugins_reload(false, cx);
             // Anything else queued during startup (e.g. `qstar -n`).
             if restore {
                 cx.defer(|cx| crate::opener::deliver(cx));
@@ -821,6 +845,7 @@ impl Workspace {
         self.reindex(cx);
         self.todo_list.items.clear();
         self.ext_scan_todos(cx);
+        self.remote_on_root_changed(window, cx);
         cx.defer(crate::opener::Windows::save_layout);
         cx.notify();
     }
@@ -830,7 +855,10 @@ impl Workspace {
         let task = cx.background_spawn(async move { walk_files(&root) });
         self._index_task = Some(cx.spawn(async move |this, cx| {
             let files = task.await;
-            let _ = this.update(cx, |this, _| this.files_index = files);
+            let _ = this.update(cx, |this, _| {
+                this.files_index = files;
+                this.collab_files_changed();
+            });
         }));
     }
 
@@ -907,6 +935,7 @@ impl Workspace {
         self.ext_attach(id, editor, window, cx);
         cx.subscribe_in(editor, window, move |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::Change) {
+                this.collab_on_change(id, cx);
                 this.ext_on_change(id, window, cx);
                 this.peek_on_change(id, cx);
                 if let Some(b) = this.buffers.iter_mut().find(|b| b.id == id) {
@@ -1407,9 +1436,14 @@ impl Workspace {
             },
             started.elapsed().as_secs_f64() * 1000.0
         );
+        let is_text = matches!(buffer.kind, BufferKind::Text(_));
         self.push_buffer(buffer, window, cx);
         self.attach_lsp(id, window, cx);
         self.save_tabs(cx);
+        if is_text {
+            self.plugins_hook(id, "open", window, cx);
+            self.collab_on_open(id, window, cx);
+        }
     }
 
     fn new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1685,6 +1719,9 @@ impl Workspace {
                 }
                 self.git.update(cx, |g, cx| g.refresh(cx));
                 self.dbg_saved(id, cx);
+                self.remote_on_saved(path, cx);
+                self.collab_on_saved(path);
+                self.plugins_hook(id, "save", window, cx);
                 if path == Settings::path() {
                     let settings = Settings::load();
                     crate::apply_theme(&settings, cx);
@@ -1878,8 +1915,13 @@ impl Workspace {
 
     // ------------------------------------------------------------- terminal
 
+    /// A new terminal; on an SSH host or in a dev container it opens a shell there.
     fn new_terminal(&mut self, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Entity<TerminalView> {
-        self.spawn_terminal(cwd, true, window, cx)
+        let t = self.spawn_terminal(cwd, true, window, cx);
+        if let Some(line) = self.remote_shell_line() {
+            t.update(cx, |t, _| t.run(&line, false));
+        }
+        t
     }
 
     fn spawn_terminal(
@@ -1991,6 +2033,9 @@ impl Workspace {
                 return;
             }
         };
+        if self.remote_run(&path, &command, window, cx) {
+            return;
+        }
         if let Some(missing) = runner::missing_tool(&path, &settings.runner_executor_map, crate::formatter::find_tool) {
             let install = missing.install;
             let ws = cx.weak_entity();
@@ -2285,13 +2330,19 @@ impl Workspace {
         c.extend(peek_glue::commands());
         c.extend(split_glue::commands());
         c.extend(debug_glue::commands());
-        c.into_iter()
+        c.extend(plugins_glue::commands());
+        c.extend(remote_glue::commands());
+        c.extend(collab_glue::commands());
+        let mut entries: Vec<CommandEntry> = c
+            .into_iter()
             .map(|(label, keys, action)| CommandEntry {
                 label: label.into(),
                 keys,
                 action,
             })
-            .collect()
+            .collect();
+        entries.extend(self.plugin_commands(cx));
+        entries
     }
 
     fn open_palette(&mut self, initial: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -2303,9 +2354,22 @@ impl Workspace {
             .and_then(|ix| self.buffers.get(ix))
             .and_then(|b| b.editor().map(|e| symbols::extract(&e.read(cx).value(), &b.language)))
             .unwrap_or_default();
-        let task_list = (initial == "!task").then(|| root.as_deref().map(tasks::detect).unwrap_or_default());
+        let pending = if initial == "!task" { self.prompt_items.take() } else { None };
+        if pending.is_none() {
+            self.prompt_answer = None;
+        }
+        let (task_list, prompt) = match pending {
+            Some(p) => (Some(p.items), Some(p.prompt)),
+            None => ((initial == "!task").then(|| root.as_deref().map(tasks::detect).unwrap_or_default()), None),
+        };
         let initial = if task_list.is_some() { String::new() } else { initial.to_string() };
-        let palette = cx.new(|cx| Palette::new(&initial, root, files, commands, symbols, task_list, window, cx));
+        let palette = cx.new(|cx| {
+            let mut p = Palette::new(&initial, root, files, commands, symbols, task_list, window, cx);
+            if let Some(prompt) = prompt {
+                p.set_prompt(prompt, window, cx);
+            }
+            p
+        });
         let sub = cx.subscribe_in(&palette, window, |this, _, event, window, cx| {
             match event {
                 PaletteEvent::OpenFile(path) => {
@@ -2325,12 +2389,27 @@ impl Workspace {
                 }
                 PaletteEvent::RunTask(command) => {
                     let command = command.clone();
+                    if let Some(answer) = this.prompt_answer.take() {
+                        this.close_palette(window, cx);
+                        answer(this, prompt_glue::Answer::Picked(command), window, cx);
+                        return;
+                    }
                     this.close_palette(window, cx);
                     let t = this.new_terminal(None, window, cx);
                     t.update(cx, |t, _| t.run(&command, false));
                     this.bottom_tab = BottomTab::Terminal;
                 }
-                PaletteEvent::Dismiss => this.close_palette(window, cx),
+                PaletteEvent::Submit(text) => {
+                    let text = text.clone();
+                    if let Some(answer) = this.prompt_answer.take() {
+                        this.close_palette(window, cx);
+                        answer(this, prompt_glue::Answer::Typed(text), window, cx);
+                    }
+                }
+                PaletteEvent::Dismiss => {
+                    this.prompt_answer = None;
+                    this.close_palette(window, cx);
+                }
             }
         });
         self._subscriptions.push(sub);
@@ -3567,6 +3646,16 @@ impl Workspace {
                     .into_any_element(),
             );
         }
+        for (id, label, icon, action) in self.remote_status().into_iter().chain(self.collab_status()) {
+            right.push(
+                item(id)
+                    .text_color(theme.primary)
+                    .child(gpui_kit::component::Icon::new(icon).size(px(12.)))
+                    .when(!label.is_empty(), |d| d.child(label))
+                    .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+                    .into_any_element(),
+            );
+        }
         if let Some(ix) = self.active {
             let b = &self.buffers[ix];
             if let Some(editor) = b.editor() {
@@ -3819,6 +3908,9 @@ impl Render for Workspace {
         let root = self.peek_actions(root, cx);
         let root = self.split_actions(root, cx);
         let root = self.debug_actions(root, cx);
+        let root = self.plugins_actions(root, cx);
+        let root = self.remote_actions(root, cx);
+        let root = self.collab_actions(root, cx);
         self.ext_actions(root, cx)
             .key_context("Workspace")
             .track_focus(&self.focus_handle)
