@@ -1248,7 +1248,7 @@ impl Workspace {
         }
     }
 
-    fn dbg_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn dbg_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(missing) = self.debug.missing.clone() else { return };
         if self.debug.busy.is_some() {
             return;

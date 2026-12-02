@@ -10,6 +10,9 @@ use gpui_kit::*;
 use super::{Workspace, debug_glue::Status};
 
 const MAIN_C: &str = "#include <stdio.h>\nint add(int a, int b) {\n    int sum = a + b;\n    return sum;\n}\nint main(void) {\n    int x = 2;\n    int y = add(x, 3);\n    printf(\"y=%d\\n\", y);\n    return 0;\n}\n";
+const APP_PY: &str = "def greet(name):\n    message = \"hi \" + name\n    return message\n\nresult = greet(\"qstar\")\nprint(result)\n";
+const APP_JS: &str = "function add(a, b) {\n  const sum = a + b;\n  return sum;\n}\nconst total = add(2, 3);\nconsole.log(`total=${total}`);\n";
+const APP_TS: &str = "function scale(n: number, by: number): number {\n  const out: number = n * by;\n  return out;\n}\nconst big: number = scale(7, 6);\nconsole.log(`big=${big}`);\n";
 const MAIN_RS: &str = "fn main() {\n    let v = vec![1, 2, 3];\n    let total: i32 = v.iter().sum();\n    println!(\"total={total}\");\n}\n";
 
 /// Where a click `x` into the gutter lands on line `row` (0-based).
@@ -43,6 +46,9 @@ impl Workspace {
         w("a.py", "print('hi')\n");
         w("rs/Cargo.toml", "[package]\nname = \"sumdemo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
         w("rs/src/main.rs", MAIN_RS);
+        w("app.py", APP_PY);
+        w("app.js", APP_JS);
+        w("app.ts", APP_TS);
         let git = |args: &[&str]| std::process::Command::new("git").args(args).current_dir(&dir).output().map(|o| o.status.success()).unwrap_or(false);
         let _ = git(&["init", "-q"]) && git(&["add", "."]) && git(&["-c", "user.name=QStar Test", "-c", "user.email=qstar@test", "commit", "-qm", "first"]);
         self.set_root(Some(dir.clone()), window, cx);
@@ -307,6 +313,54 @@ impl Workspace {
             let tail = this.update(cx, |this, _| this.debug.console.iter().rev().take(15).map(|(k, t)| format!("{k:?}:{t}")).collect::<Vec<_>>()).unwrap();
             let status = this.update(cx, |this, _| this.debug.session.as_ref().map(|s| format!("{:?} {:?}", s.status, s.frames.first()))).unwrap();
             report.push((ended && printed, format!("Rust: runs to the end, prints total=6 (ended {ended}, printed {printed}) {}", if ended && printed { String::new() } else { format!("{status:?} {tail:?}") })));
+
+            // ------------------------------------------- Python, JS, TS
+            // Each: breakpoint on line 3, F5 (installing the adapter through
+            // the panel's Install button if it's missing), check a local,
+            // continue to the end and check the output.
+            for (file, var_name, want, output) in [
+                ("app.py", "message", "'hi qstar'", "hi qstar"),
+                ("app.js", "sum", "5", "total=5"),
+                ("app.ts", "out", "42", "big=42"),
+            ] {
+                let path = dir.join(file);
+                let _ = this.update_in(cx, |this, window, cx| this.open_path(path.clone(), window, cx));
+                wait(400).await;
+                let id = this.update(cx, |this, _| id_of(this, &path)).unwrap().unwrap();
+                let _ = this.update(cx, |this, cx| this.dbg_toggle_breakpoint(id, 2, cx));
+                let _ = this.update_in(cx, |this, window, cx| this.dbg_start(window, cx));
+                wait(300).await;
+                let missing = this.update(cx, |this, _| this.debug.missing.clone()).unwrap();
+                if let Some(m) = missing {
+                    let _ = this.update_in(cx, |this, window, cx| this.dbg_install(window, cx));
+                    let installed = wait_for(&this, cx, 300, |this| this.debug.busy.is_none() && this.debug.missing.is_none()).await;
+                    report.push((installed, format!("{file}: Install Debugger installs {m:?} and starts the session")));
+                }
+                let stopped = wait_for(&this, cx, 90, |this| paused_at(this).is_some()).await;
+                let at = this.update(cx, |this, _| paused_at(this)).unwrap();
+                let got = wait_for(&this, cx, 15, |this| var(this, var_name).is_some()).await;
+                let value = this.update(cx, |this, _| var(this, var_name)).unwrap();
+                let tail = this.update(cx, |this, _| this.debug.console.iter().rev().take(8).map(|(_, t)| t.clone()).collect::<Vec<_>>()).unwrap();
+                report.push((
+                    stopped && got && at.as_ref().is_some_and(|(_, l)| *l == 3) && value.as_deref() == Some(want),
+                    format!("{file}: stops on line 3 ({at:?}), {var_name} = {value:?}{}", if stopped { String::new() } else { format!(" {tail:?}") }),
+                ));
+                let mut ended = false;
+                for _ in 0..4 {
+                    let _ = this.update_in(cx, |this, window, cx| this.dbg_start_or_continue(window, cx));
+                    ended = wait_for(&this, cx, 15, |this| this.debug.session.as_ref().is_none_or(|s| matches!(s.status, Status::Paused(_)) && s.frame.is_some())).await
+                        && this.update(cx, |this, _| this.debug.session.is_none()).unwrap();
+                    if ended {
+                        break;
+                    }
+                }
+                let printed = this.update(cx, |this, _| this.debug.console.iter().any(|(_, t)| t.contains(output))).unwrap();
+                report.push((ended && printed, format!("{file}: runs to the end and prints {output} (ended {ended}, printed {printed})")));
+                if !ended {
+                    let _ = this.update(cx, |this, cx| this.dbg_stop(cx));
+                    let _ = wait_for(&this, cx, 6, |this| this.debug.session.is_none()).await;
+                }
+            }
 
             // Breakpoints are remembered for the next launch.
             let saved = this.update(cx, |this, _| this.session.borrow().breakpoints.get(&c).cloned()).unwrap();
