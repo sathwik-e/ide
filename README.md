@@ -137,6 +137,12 @@ With [Homebrew](https://brew.sh) (Apple silicon):
 brew tap sathwik-e/qstar https://github.com/sathwik-e/ide
 ```
 
+Homebrew 7 only loads casks from taps you have trusted, so allow this one cask:
+
+```bash
+brew trust --cask sathwik-e/qstar/qstar
+```
+
 ```bash
 brew install --cask qstar
 ```
