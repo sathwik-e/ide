@@ -19,10 +19,11 @@ cask "qstar" do
 
   # QStar isn't notarized yet; without this macOS refuses to open the
   # downloaded app.
-  postflight do
-    system_command "/usr/bin/xattr",
-                   args: ["-dr", "com.apple.quarantine", "#{appdir}/QStar.app"],
-                   sudo: false
+  postflight_steps do
+    run "/usr/bin/xattr",
+        args:           ["-dr", "com.apple.quarantine", "#{appdir}/QStar.app"],
+        must_succeed:   false,
+        writable_paths: ["#{appdir}/QStar.app"]
   end
 
   zap trash: [

@@ -148,28 +148,51 @@ pub struct Session {
     pub vars: HashMap<i64, Vec<Var>>,
     open: HashSet<i64>,
     server: Option<std::process::Child>,
+    /// Held open so the adapter server exits if QStar goes away.
+    server_stdin: Option<std::process::ChildStdin>,
     port: Option<u16>,
     /// Bumped on each stop, so late replies for an old stop are dropped.
     stop_gen: u64,
 }
 
 impl Drop for Session {
+    /// However the session goes away (stopped, window closed, QStar
+    /// quitting, replaced by a new one): ask each adapter to end the program
+    /// (waiting a moment at most), then stop the adapters.
     fn drop(&mut self) {
-        for c in &self.clients {
+        let clients = std::mem::take(&mut self.clients);
+        self.active = None;
+        let open: Vec<&Arc<dap::Client>> = clients.iter().rev().filter(|c| !c.is_closed()).collect();
+        if !open.is_empty() {
+            let deadline = std::time::Instant::now() + Duration::from_millis(400);
+            for c in open {
+                let rx = c.request("disconnect", json!({ "restart": false, "terminateDebuggee": true }));
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                smol::block_on(smol::future::or(
+                    async {
+                        let _ = rx.recv().await;
+                    },
+                    async {
+                        smol::Timer::after(left).await;
+                    },
+                ));
+            }
+        }
+        for c in &clients {
             c.kill();
         }
         if let Some(mut s) = self.server.take() {
             let _ = s.kill();
             let _ = s.wait();
         }
+        self.server_stdin = None;
     }
 }
 
 #[derive(Default)]
 pub struct DebugState {
-    /// Breakpoint lines (1-based) for files without an open editor; open
-    /// editors hold theirs as gutter marks that follow edits.
-    pub breakpoints: BTreeMap<PathBuf, Vec<u32>>,
+    /// Open editors hold their breakpoints as gutter marks that follow
+    /// edits; other files' are in the shared session (`breakpoints`).
     pub marks: HashMap<u64, Marks>,
     pub session: Option<Session>,
     /// Breakpoints the adapter couldn't place: (file, line).
@@ -180,7 +203,6 @@ pub struct DebugState {
     pub missing: Option<Missing>,
     pub busy: Option<String>,
     repl: Option<Entity<InputState>>,
-    loaded: bool,
     next_client: u64,
     session_gen: u64,
 }
@@ -203,16 +225,8 @@ fn reason_label(reason: &str, description: Option<&str>) -> String {
 impl Workspace {
     // -------------------------------------------------------- breakpoints
 
-    fn dbg_load(&mut self) {
-        if !self.debug.loaded {
-            self.debug.loaded = true;
-            self.debug.breakpoints = self.session.borrow().breakpoints.clone();
-        }
-    }
-
     /// Wire breakpoints into a new text editor (called from `ext_attach`).
     pub(super) fn dbg_attach(&mut self, id: u64, editor: &Entity<EditorState>, language: &str, path: Option<&Path>, cx: &mut Context<Self>) {
-        self.dbg_load();
         let debuggable = path.is_some() && debug::supports(language);
         let ws = cx.weak_entity();
         let hover: Hsla = rgb(BREAKPOINT).into();
@@ -234,9 +248,8 @@ impl Workspace {
             marks
         });
         self.debug.marks.insert(id, marks);
-        if let Some(path) = path
-            && let Some(lines) = self.debug.breakpoints.get(path).cloned()
-        {
+        let saved = path.and_then(|p| self.session.borrow().breakpoints.get(p).cloned());
+        if let Some(lines) = saved {
             self.dbg_set_marks(id, &lines, cx);
         }
     }
@@ -252,15 +265,16 @@ impl Workspace {
         self.debug.marks.remove(&id);
     }
 
+    /// Remember `path`'s breakpoints in the session shared by all windows
+    /// (one file at a time, so windows don't overwrite each other).
     fn dbg_store(&mut self, path: PathBuf, lines: Vec<u32>) {
+        let mut session = self.session.borrow_mut();
         let changed = if lines.is_empty() {
-            self.debug.breakpoints.remove(&path).is_some()
+            session.breakpoints.remove(&path).is_some()
         } else {
-            self.debug.breakpoints.insert(path, lines.clone()) != Some(lines)
+            session.breakpoints.insert(path, lines.clone()) != Some(lines)
         };
         if changed {
-            let mut session = self.session.borrow_mut();
-            session.breakpoints = self.debug.breakpoints.clone();
             session.save();
         }
     }
@@ -309,13 +323,13 @@ impl Workspace {
     pub(super) fn dbg_lines(&self, path: &Path, cx: &App) -> Vec<u32> {
         match self.buffers.iter().find(|b| b.path.as_deref() == Some(path) && self.debug.marks.contains_key(&b.id)) {
             Some(b) if b.editor().is_some() => self.dbg_editor_lines(b.id, cx),
-            _ => self.debug.breakpoints.get(path).cloned().unwrap_or_default(),
+            _ => self.session.borrow().breakpoints.get(path).cloned().unwrap_or_default(),
         }
     }
 
     /// Every file with breakpoints and their lines.
     fn dbg_all(&self, cx: &App) -> BTreeMap<PathBuf, Vec<u32>> {
-        let mut all = self.debug.breakpoints.clone();
+        let mut all = self.session.borrow().breakpoints.clone();
         for b in &self.buffers {
             if let (Some(path), true) = (&b.path, self.debug.marks.contains_key(&b.id)) {
                 let lines = self.dbg_editor_lines(b.id, cx);
@@ -364,7 +378,6 @@ impl Workspace {
         for id in ids {
             self.dbg_set_marks(id, &[], cx);
         }
-        self.debug.breakpoints.clear();
         self.debug.unverified.clear();
         {
             let mut session = self.session.borrow_mut();
@@ -546,6 +559,7 @@ impl Workspace {
             vars: HashMap::new(),
             open: HashSet::new(),
             server: None,
+            server_stdin: None,
             port: None,
             stop_gen: 0,
         });
@@ -598,6 +612,7 @@ impl Workspace {
                     let mut child = std::process::Command::new(program)
                         .args(&args)
                         .env("PATH", crate::util::login_path())
+                        .stdin(std::process::Stdio::piped())
                         .stdout(std::process::Stdio::null())
                         .stderr(std::process::Stdio::piped())
                         .spawn()
@@ -629,9 +644,10 @@ impl Workspace {
                     return;
                 }
                 match result {
-                    Ok((plan, client, server, port)) => {
+                    Ok((plan, client, mut server, port)) => {
                         let Some(s) = this.debug.session.as_mut() else { return };
                         s.plan = plan;
+                        s.server_stdin = server.as_mut().and_then(|c| c.stdin.take());
                         s.server = server;
                         s.port = port;
                         s.status = Status::Starting;
@@ -1158,6 +1174,11 @@ impl Workspace {
         cx.notify();
     }
 
+    /// End any session right away (QStar is quitting).
+    pub(super) fn dbg_shutdown(&mut self) {
+        self.debug.session = None;
+    }
+
     /// Stop: ask the adapter to end the program, then close everything.
     pub(super) fn dbg_stop(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.debug.session.as_ref() else { return };
@@ -1510,7 +1531,7 @@ impl Workspace {
         match self.buffers.iter().find(|b| b.path.as_deref() == Some(path) && self.debug.marks.contains_key(&b.id)).map(|b| b.id) {
             Some(id) => self.dbg_toggle_breakpoint(id, line - 1, cx),
             None => {
-                let mut lines = self.debug.breakpoints.get(path).cloned().unwrap_or_default();
+                let mut lines = self.session.borrow().breakpoints.get(path).cloned().unwrap_or_default();
                 lines.retain(|l| *l != line);
                 self.dbg_store(path.to_path_buf(), lines);
                 self.dbg_send_breakpoints(path, cx);

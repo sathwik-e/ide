@@ -160,18 +160,13 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Edits elsewhere move the change; an edit inside it closes the peek.
+    /// Editing the file closes its peek (the change it showed moves or
+    /// goes away; ⌥F5 shows it again).
     pub(super) fn peek_on_change(&mut self, id: u64, cx: &mut Context<Self>) {
-        let Some(peek) = &self.peek else { return };
-        if peek.buffer != id {
-            return;
+        if self.peek.as_ref().is_some_and(|p| p.buffer == id) {
+            self.peek = None;
+            cx.notify();
         }
-        let Some((base, current)) = self.peek_texts(id, cx) else { return };
-        let hunks = git_lines::hunks(&base, &current);
-        let new_text = |h: &Hunk| git_lines::slice_lines(&current, &h.new).to_string();
-        let found = hunks.iter().position(|h| git_lines::slice_lines(&base, &h.old) == peek.old_text && new_text(h) == peek.new_text);
-        self.peek = found.map(|ix| Self::make_peek(id, &base, &current, &hunks, ix));
-        cx.notify();
     }
 
     pub(super) fn peek_actions(&self, root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
