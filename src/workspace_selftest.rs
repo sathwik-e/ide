@@ -396,4 +396,89 @@ impl Workspace {
         })
         .detach();
     }
+
+    /// `qstar --selftest-update`, with `QSTAR_UPDATE_FEED` serving a newer
+    /// release and `QSTAR_UPDATE_APP` naming a stand-in QStar.app: finds the
+    /// update, installs it, refuses to restart over unsaved changes, then
+    /// restarts (the caller checks the stand-in app was opened).
+    pub(super) fn update_selftest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::update::{self, State};
+        let app = std::path::PathBuf::from(std::env::var_os("QSTAR_UPDATE_APP").expect("QSTAR_UPDATE_APP"));
+        let file = std::env::temp_dir().join(format!("qstar-update-note-{}.txt", std::process::id()));
+        std::fs::write(&file, "draft\n").unwrap();
+        let file = file.canonicalize().unwrap();
+        self.open_path(file.clone(), window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let mut report: Vec<(bool, String)> = Vec::new();
+            async fn until(cx: &mut AsyncWindowContext, secs: u64, f: impl Fn(&State) -> bool) -> State {
+                let started = Instant::now();
+                loop {
+                    let s = cx.update(|_, cx| update::state(cx)).unwrap_or(State::Idle);
+                    if f(&s) || started.elapsed() > Duration::from_secs(secs) {
+                        return s;
+                    }
+                    smol::Timer::after(Duration::from_millis(100)).await;
+                }
+            }
+            let notes = |cx: &mut AsyncWindowContext| cx.update(|window, cx| gpui_kit::component::WindowExt::notifications(window, cx).len()).unwrap_or(0);
+            smol::Timer::after(Duration::from_millis(500)).await;
+
+            let before = notes(cx);
+            let _ = cx.update(|_, cx| update::check(cx, true));
+            let s = until(cx, 20, |s| matches!(s, State::Available(_))).await;
+            report.push((matches!(&s, State::Available(r) if r.version == "9.9.9"), format!("finds the newer release ({s:?})")));
+            smol::Timer::after(Duration::from_millis(300)).await;
+            let after = notes(cx);
+            report.push((after > before, format!("a notice offers the update ({before} → {after} notices)")));
+
+            // The notice's Update button and the status bar run this.
+            let _ = cx.update(|_, cx| cx.defer(update::install));
+            let s = until(cx, 90, |s| matches!(s, State::Ready(_) | State::Available(_)) && !matches!(s, State::Installing(_))).await;
+            let s = if matches!(s, State::Available(_)) { until(cx, 90, |s| matches!(s, State::Ready(_))).await } else { s };
+            let version = update::bundle_version(&app);
+            report.push((matches!(s, State::Ready(_)) && version.as_deref() == Some("9.9.9"), format!("installs it in place of the app ({s:?}, app is {version:?})")));
+
+            // Unsaved changes: restarting must not quit.
+            let marked = this
+                .update(cx, |this, _| {
+                    let b = this.buffers.iter_mut().find(|b| b.path.as_deref() == Some(file.as_path()))?;
+                    b.dirty = true;
+                    Some(this.unsaved_count())
+                })
+                .ok()
+                .flatten();
+            if marked != Some(1) {
+                report.push((false, format!("couldn't mark the test file unsaved ({marked:?})")));
+            }
+            let _ = cx.update(|_, cx| cx.defer(update::restart));
+            smol::Timer::after(Duration::from_millis(1500)).await;
+            let still = cx.update(|_, cx| update::state(cx)).unwrap_or(State::Idle);
+            let notice = cx.update(|_, cx| cx.global::<update::Updater>().last_notice).ok().flatten();
+            let shown = notes(cx);
+            report.push((
+                matches!(still, State::Ready(_)) && notice == Some("Not restarted") && shown >= 1,
+                format!("doesn't restart over an unsaved file, and says why (notice {notice:?}, {shown} shown)"),
+            ));
+            let _ = this.update(cx, |this, _| this.buffers.iter_mut().for_each(|b| b.dirty = false));
+
+            let failed = report.iter().filter(|(ok, _)| !ok).count();
+            let mut out = String::new();
+            for (ok, line) in &report {
+                let line = format!("{} {line}", if *ok { "PASS" } else { "FAIL" });
+                log::info!("selftest: {line}");
+                out.push_str(&line);
+                out.push('\n');
+            }
+            out.push_str(&format!("{} passed, {failed} failed\n", report.len() - failed));
+            let _ = std::fs::write(std::env::temp_dir().join("qstar-update-report.txt"), out);
+            let _ = std::fs::remove_file(&file);
+            // Restart for real: QStar quits and the (stand-in) app opens.
+            if failed == 0 {
+                let _ = cx.update(|_, cx| cx.defer(update::restart));
+            } else {
+                let _ = cx.update(|window, cx| window.dispatch_action(Box::new(super::Quit), cx));
+            }
+        })
+        .detach();
+    }
 }

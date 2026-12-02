@@ -28,6 +28,7 @@ mod settings;
 mod settings_view;
 mod symbols;
 mod sync;
+mod update;
 mod tasks;
 mod ui;
 mod terminal;
@@ -178,6 +179,8 @@ fn main() {
             apply_theme(&settings, cx);
             cx.set_global(settings);
             sync::start(cx);
+            update::start(cx);
+            cx.on_action(|_: &workspace::CheckForUpdates, cx| cx.defer(|cx| update::check(cx, true)));
             // The workspace paints its own (possibly translucent) backdrop.
             cx.set_global(TransparentRoot(true));
 
