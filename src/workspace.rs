@@ -98,6 +98,7 @@ actions!(
         SetupAi,
         CloseFolder,
         Quit,
+        CheckForUpdates,
         ToggleComment,
         MoveLineUp,
         MoveLineDown,
@@ -200,6 +201,8 @@ pub fn set_menus(cx: &mut App) {
         Menu {
             name: "QStar".into(),
             items: vec![
+                MenuItem::action("Check for Updates…", CheckForUpdates),
+                MenuItem::separator(),
                 MenuItem::action("Settings…", OpenSettings),
                 MenuItem::action("Toggle Light/Dark", ToggleTheme),
                 MenuItem::action("Edit settings.json", OpenSettingsJson),
@@ -751,6 +754,10 @@ impl Workspace {
                 this.ext_start(cx);
                 this.spawn_terminal(None, false, window, cx);
                 this.features_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-update") {
+                this.update_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-ext") {
@@ -2462,6 +2469,11 @@ impl Workspace {
         self.dbg_shutdown();
     }
 
+    /// Open tabs with changes that aren't saved.
+    pub fn unsaved_count(&self) -> usize {
+        self.buffers.iter().filter(|b| b.dirty).count()
+    }
+
     /// The project folder this window shows.
     pub fn folder(&self, cx: &App) -> Option<PathBuf> {
         self.root(cx)
@@ -3762,6 +3774,41 @@ impl Workspace {
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_live(window, cx)))
                     .into_any_element(),
             );
+        }
+        match crate::update::state(cx) {
+            crate::update::State::Available(r) => {
+                let tip: SharedString = format!("QStar {} is out (you have {}) · click to update", r.version, crate::update::CURRENT).into();
+                right.push(
+                    item("sb-update")
+                        .text_color(theme.primary)
+                        .child(gpui_kit::component::Icon::new(Lucide::ArrowDownToLine).size(px(12.)))
+                        .child("Update available")
+                        .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                        .on_click(|_, _, cx| cx.defer(crate::update::install))
+                        .into_any_element(),
+                );
+            }
+            crate::update::State::Installing(r) => {
+                right.push(
+                    item("sb-update")
+                        .child(gpui_kit::component::Icon::new(Lucide::ArrowDownToLine).size(px(12.)))
+                        .child(format!("Updating to {}…", r.version))
+                        .into_any_element(),
+                );
+            }
+            crate::update::State::Ready(r) => {
+                let tip: SharedString = format!("QStar {} is installed · click to restart", r.version).into();
+                right.push(
+                    item("sb-update")
+                        .text_color(theme.primary)
+                        .child(gpui_kit::component::Icon::new(Lucide::RotateCw).size(px(12.)))
+                        .child("Restart to update")
+                        .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                        .on_click(|_, _, cx| cx.defer(crate::update::restart))
+                        .into_any_element(),
+                );
+            }
+            _ => {}
         }
         let empty = right.is_empty() && self.branch.is_none() && self.live.is_none();
         h_flex()

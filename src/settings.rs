@@ -52,6 +52,8 @@ pub struct Settings {
     pub extensions: Extensions,
     /// Share settings and custom themes with your other Macs through iCloud Drive.
     pub sync: bool,
+    /// Look for a newer QStar release shortly after launch and every few hours.
+    pub check_for_updates: bool,
     /// Optional AI assistant. Off unless you enable it.
     pub ai: AiSettings,
     /// User extensions (by name) that are installed but switched off.
@@ -151,6 +153,7 @@ impl Default for Settings {
             runner_executor_map: BTreeMap::new(),
             extensions: Extensions::default(),
             sync: false,
+            check_for_updates: true,
             ai: AiSettings::default(),
             disabled_user_extensions: Vec::new(),
             remote_exclude: ["node_modules", "target", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".cache"]
