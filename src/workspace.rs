@@ -23,6 +23,14 @@ use std::{collections::{BTreeMap, HashMap}, rc::Rc, sync::Arc, time::SystemTime}
 
 #[path = "workspace_ext.rs"]
 mod ext_glue;
+#[path = "workspace_peek.rs"]
+mod peek_glue;
+#[path = "workspace_split.rs"]
+mod split_glue;
+#[path = "workspace_debug.rs"]
+mod debug_glue;
+#[path = "workspace_selftest.rs"]
+mod selftest_glue;
 use gpui_kit::base::Selectable as _;
 
 use crate::{
@@ -117,6 +125,9 @@ struct RunNotice;
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(ext_glue::key_bindings());
+    cx.bind_keys(peek_glue::key_bindings());
+    cx.bind_keys(split_glue::key_bindings());
+    cx.bind_keys(debug_glue::key_bindings());
     cx.bind_keys([
         KeyBinding::new("cmd-shift-n", NewWindow, None),
         KeyBinding::new("cmd-o", OpenFolder, None),
@@ -266,6 +277,8 @@ pub fn set_menus(cx: &mut App) {
                 MenuItem::action("Zoom Out", ZoomOut),
                 MenuItem::action("Reset Zoom", ZoomReset),
                 MenuItem::action("Zen Mode", ToggleZenMode),
+                MenuItem::action("Split Editor", split_glue::SplitEditor),
+                MenuItem::action("Close Split", split_glue::CloseSplit),
                 MenuItem::separator(),
                 MenuItem::action("Toggle Word Wrap", ToggleSoftWrap),
                 MenuItem::action("Toggle Rainbow Indent", ToggleRainbowIndent),
@@ -278,6 +291,14 @@ pub fn set_menus(cx: &mut App) {
             items: vec![
                 MenuItem::action("Run File", RunFile),
                 MenuItem::action("Run Task…", RunTask),
+                MenuItem::separator(),
+                MenuItem::action("Start Debugging / Continue", debug_glue::StartDebugging),
+                MenuItem::action("Stop Debugging", debug_glue::StopDebugging),
+                MenuItem::action("Restart Debugging", debug_glue::RestartDebugging),
+                MenuItem::action("Step Over", debug_glue::StepOver),
+                MenuItem::action("Step Into", debug_glue::StepInto),
+                MenuItem::action("Step Out", debug_glue::StepOut),
+                MenuItem::action("Toggle Breakpoint", debug_glue::ToggleBreakpoint),
                 MenuItem::separator(),
                 MenuItem::action("Go Live / Stop Live Server", ToggleLiveServer),
                 MenuItem::action("Open Live Page in Default Browser", LiveOpenExternal),
@@ -305,6 +326,8 @@ enum BufferKind {
 
 struct Buffer {
     id: u64,
+    /// Which side of a split editor the tab is on (0 left, 1 right).
+    pane: usize,
     path: Option<PathBuf>,
     kind: BufferKind,
     language: String,
@@ -351,6 +374,7 @@ enum BottomTab {
     Terminal,
     Problems,
     Todos,
+    Debug,
 }
 
 enum LspEntry {
@@ -375,7 +399,17 @@ pub struct Workspace {
     sidebar_mode: SidebarMode,
     sidebar_visible: bool,
     buffers: Vec<Buffer>,
+    /// The focused tab (an index into `buffers`), in the focused pane.
     active: Option<usize>,
+    /// Two editor groups side by side.
+    split: bool,
+    focused_pane: usize,
+    /// The tab each pane shows.
+    pane_active: [Option<u64>; 2],
+    /// The git change shown inline (see `peek_glue`).
+    peek: Option<peek_glue::ChangePeek>,
+    /// The debugger (see `debug_glue`).
+    debug: debug_glue::DebugState,
     next_id: u64,
     terminals: Vec<Entity<TerminalView>>,
     active_terminal: usize,
@@ -414,6 +448,7 @@ pub struct Workspace {
     /// HEAD commit last seen, to refresh git gutters after commits.
     last_head: Option<String>,
     _index_task: Option<Task<()>>,
+    _layout_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -497,8 +532,11 @@ fn hex(c: Hsla) -> String {
 
 /// What a new window starts with.
 pub enum Start {
-    /// The first window: command-line paths, Finder requests, else the last folder.
-    Restore,
+    /// The front window at launch: command-line paths and Finder requests,
+    /// else this folder (the one it showed last time).
+    Restore(Option<PathBuf>),
+    /// Another window from last time, reopened with its folder and tabs.
+    Saved(Option<PathBuf>),
     /// A fresh window on the welcome page (⇧⌘N).
     Empty,
     /// Files and folders handed to a new window.
@@ -566,7 +604,15 @@ impl Workspace {
         subs.push(cx.observe_window_activation(window, |_, window, cx| {
             if window.is_window_active() {
                 crate::opener::Windows::touch(cx, window.window_handle());
+                cx.defer(crate::opener::Windows::save_layout);
             }
+        }));
+        // Remember where the window is, a moment after it stops moving.
+        subs.push(cx.observe_window_bounds(window, |this, _, cx| {
+            this._layout_save = Some(cx.spawn(async move |_, cx| {
+                smol::Timer::after(std::time::Duration::from_millis(600)).await;
+                let _ = cx.update(crate::opener::Windows::save_layout);
+            }));
         }));
         let git = cx.new(|cx| GitPanel::new(window, cx));
         subs.push(cx.subscribe_in(&git, window, |this, _, event, window, cx| match event {
@@ -602,6 +648,11 @@ impl Workspace {
             sidebar_visible: true,
             buffers: Vec::new(),
             active: None,
+            split: false,
+            focused_pane: 0,
+            pane_active: [None, None],
+            peek: None,
+            debug: debug_glue::DebugState::default(),
             next_id: 1,
             terminals: Vec::new(),
             active_terminal: 0,
@@ -635,6 +686,7 @@ impl Workspace {
             todo_list: ext_glue::TodoList::default(),
             last_head: None,
             session,
+            _layout_save: None,
             _index_task: None,
             _subscriptions: subs,
         };
@@ -642,15 +694,19 @@ impl Workspace {
         // Open the project after the first frame, so the window appears even
         // while macOS asks for folder access.
         cx.defer_in(window, move |this, window, cx| {
-            let restore = matches!(start, Start::Restore);
-            let mut requested: Vec<crate::opener::Request> = match start {
-                Start::Restore => std::env::args()
-                    .skip(1)
-                    .filter(|a| !a.starts_with("-psn_") && !a.starts_with('-'))
-                    .map(|a| crate::opener::Request::parse(&a))
-                    .collect(),
-                Start::Paths(paths) => paths,
-                Start::Empty => Vec::new(),
+            let restore = matches!(start, Start::Restore(_));
+            let (mut requested, folder): (Vec<crate::opener::Request>, Option<PathBuf>) = match start {
+                Start::Restore(folder) => (
+                    std::env::args()
+                        .skip(1)
+                        .filter(|a| !a.starts_with("-psn_") && !a.starts_with('-'))
+                        .map(|a| crate::opener::Request::parse(&a))
+                        .collect(),
+                    folder,
+                ),
+                Start::Saved(folder) => (Vec::new(), folder),
+                Start::Paths(paths) => (paths, None),
+                Start::Empty => (Vec::new(), None),
             };
             if restore && let Some(incoming) = cx.try_global::<crate::opener::Incoming>().cloned() {
                 // Files macOS sent before this window existed (e.g. the
@@ -663,6 +719,12 @@ impl Workspace {
                 // Dispatch ⇧⌘N's action through this window, as the key would.
                 window.dispatch_action(Box::new(NewWindow), cx);
             }
+            if restore && std::env::args().any(|a| a == "--selftest-features") {
+                this.ext_start(cx);
+                this.spawn_terminal(None, false, window, cx);
+                this.features_selftest(window, cx);
+                return;
+            }
             if restore && std::env::args().any(|a| a == "--selftest-ext") {
                 this.ext_start(cx);
                 this.ext_selftest(window, cx);
@@ -670,12 +732,9 @@ impl Workspace {
             }
             let go_live = restore && std::env::args().any(|a| a == "--live");
             let opens_folder = requested.iter().any(|r| r.path.is_dir());
-            if restore && !opens_folder {
-                let last = this.session.borrow().last_folder.clone().filter(|p| p.is_dir());
-                if let Some(last) = last {
-                    this.set_root(Some(last), window, cx);
-                    this.restore_tabs(window, cx);
-                }
+            if !opens_folder && let Some(folder) = folder.filter(|p| p.is_dir()) {
+                this.set_root(Some(folder), window, cx);
+                this.restore_tabs(window, cx);
             }
             let live_target = requested
                 .iter()
@@ -757,6 +816,7 @@ impl Workspace {
         self.reindex(cx);
         self.todo_list.items.clear();
         self.ext_scan_todos(cx);
+        cx.defer(crate::opener::Windows::save_layout);
         cx.notify();
     }
 
@@ -815,13 +875,27 @@ impl Workspace {
         })
     }
 
-    fn push_buffer(&mut self, buffer: Buffer, window: &mut Window, cx: &mut Context<Self>) {
-        let ix = match self.active {
+    /// Add a tab after the focused one, in the focused pane.
+    fn push_buffer(&mut self, mut buffer: Buffer, window: &mut Window, cx: &mut Context<Self>) {
+        let pane = if self.split { self.focused_pane } else { 0 };
+        buffer.pane = pane;
+        let ix = match self.active.filter(|a| self.buffers.get(*a).is_some_and(|b| b.pane == pane)) {
             Some(a) => a + 1,
-            None => self.buffers.len(),
+            None => self
+                .buffers
+                .iter()
+                .rposition(|b| b.pane == pane)
+                .map(|i| i + 1)
+                .unwrap_or(self.buffers.len()),
         };
-        self.buffers.insert(ix.min(self.buffers.len()), buffer);
-        self.activate(ix.min(self.buffers.len() - 1), window, cx);
+        let ix = ix.min(self.buffers.len());
+        self.buffers.insert(ix, buffer);
+        self.activate(ix, window, cx);
+    }
+
+    /// Whether tab `id` is on screen (the shown tab of a visible pane).
+    fn is_showing(&self, id: u64) -> bool {
+        self.pane_active[0] == Some(id) || (self.split && self.pane_active[1] == Some(id))
     }
 
     fn subscribe_editor(&mut self, id: u64, editor: &Entity<EditorState>, window: &mut Window, cx: &mut Context<Self>) -> Subscription {
@@ -829,6 +903,7 @@ impl Workspace {
         cx.subscribe_in(editor, window, move |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::Change) {
                 this.ext_on_change(id, window, cx);
+                this.peek_on_change(id, cx);
                 if let Some(b) = this.buffers.iter_mut().find(|b| b.id == id) {
                     if !b.dirty {
                         b.dirty = true;
@@ -1106,6 +1181,7 @@ impl Workspace {
         self.push_buffer(
             Buffer {
                 id,
+                pane: 0,
                 path: Some(root.join(&rel)),
                 kind: BufferKind::Diff(state, title),
                 language,
@@ -1141,6 +1217,8 @@ impl Workspace {
             ("Editing", &[("⌘/", "Toggle comment"), ("⌥↑ ⌥↓", "Move line"), ("⇧⌥↑ ⇧⌥↓", "Duplicate line"), ("⇧⌘K", "Delete line"), ("⌘D", "Select next occurrence"), ("⌥⌘↑ ⌥⌘↓", "Add cursor"), ("⌘F / ⌥⌘F", "Find / Replace"), ("⇧⌥F", "Format document"), ("F12", "Go to definition")]),
             ("Workspace", &[("⇧⌘P", "Commands"), ("⇧⌘F", "Find in files"), ("⌃⇧G", "Source control"), ("⇧⌘M", "Problems"), ("⌘B", "Sidebar"), ("⌘J", "Terminal"), ("⌘K Z", "Zen mode"), ("⌘= ⌘- ⌘0", "Zoom")]),
             ("Run & Tools", &[("⌘R", "Run file"), ("⌥⌘R", "Run task"), ("⌥L", "Live Server"), ("⇧⌘B", "Browser"), ("⌥⌘H", "HTTP client"), ("⇧⌘V", "Markdown preview"), ("⌘I", "AI assistant"), ("⌘,", "Settings")]),
+            ("Debug", &[("F5", "Start / continue"), ("F9", "Toggle breakpoint"), ("F10", "Step over"), ("F11", "Step into"), ("⇧F11", "Step out"), ("F6", "Pause"), ("⇧F5", "Stop"), ("⇧⌘F5", "Restart")]),
+            ("Windows & Views", &[("⇧⌘N", "New window"), ("⌘\\", "Split editor"), ("⌘1 ⌘2", "Focus left / right"), ("⌘K ⌘\\", "Close split"), ("⌃Tab", "Next tab"), ("⌥F5", "Next git change"), ("⇧⌥F5", "Previous git change")]),
         ];
         window.open_dialog(cx, |dialog, _, cx| {
             let theme = cx.theme().clone();
@@ -1238,6 +1316,7 @@ impl Workspace {
             });
             Buffer {
                 id,
+                pane: 0,
                 path: Some(path),
                 kind: BufferKind::Doc(view, kind),
                 language,
@@ -1251,6 +1330,7 @@ impl Workspace {
         } else if IMAGE_EXTS.contains(&ext.as_str()) {
             Buffer {
                 id,
+                pane: 0,
                 path: Some(path),
                 kind: BufferKind::Image,
                 language,
@@ -1279,6 +1359,7 @@ impl Workspace {
                 head.truncate(256 * 1024);
                 Buffer {
                     id,
+                    pane: 0,
                     path: Some(path),
                     kind: BufferKind::Binary(Rc::new(head), total),
                     language,
@@ -1296,6 +1377,7 @@ impl Workspace {
                 let sub = self.subscribe_editor(id, &editor, window, cx);
                 Buffer {
                     id,
+                    pane: 0,
                     mtime: std::fs::metadata(&path).and_then(|m| m.modified()).ok(),
                     last_shown: std::time::Instant::now(),
                     path: Some(path),
@@ -1333,6 +1415,7 @@ impl Workspace {
         self.push_buffer(
             Buffer {
                 id,
+                pane: 0,
                 path: None,
                 kind: BufferKind::Text(editor),
                 language: "text".into(),
@@ -1363,6 +1446,7 @@ impl Workspace {
         self.push_buffer(
             Buffer {
                 id,
+                pane: 0,
                 path: Some(path),
                 kind: BufferKind::Text(editor),
                 language,
@@ -1390,6 +1474,9 @@ impl Workspace {
         }
         self.buffers[ix].last_shown = std::time::Instant::now();
         self.active = Some(ix);
+        let pane = if self.split { self.buffers[ix].pane } else { 0 };
+        self.focused_pane = pane;
+        self.pane_active[pane] = Some(self.buffers[ix].id);
         let path = self.buffers[ix].path.clone();
         self.explorer.update(cx, |e, cx| e.set_active_file(path, cx));
         if let Some(editor) = self.buffers[ix].editor().cloned() {
@@ -1413,6 +1500,7 @@ impl Workspace {
         }
         let removed_id = self.buffers[ix].id;
         self.ext_persist_bookmarks(removed_id, cx);
+        self.dbg_detach(removed_id, cx);
         self.ext_detach(removed_id);
         let removed = self.buffers.remove(ix);
         if let Some(doc) = &removed.doc {
@@ -1422,18 +1510,24 @@ impl Workspace {
             self.closed.retain(|c| c != p);
             self.closed.push(p.clone());
         }
-        if self.buffers.is_empty() {
-            self.active = None;
-            self.explorer.update(cx, |e, cx| e.set_active_file(None, cx));
-            self.focus_handle.focus(window, cx);
-        } else {
-            let next = match self.active {
-                Some(a) if a > ix => a - 1,
-                Some(a) if a == ix => ix.min(self.buffers.len() - 1),
-                Some(a) => a,
-                None => 0,
-            };
-            self.activate(next, window, cx);
+        // The pane the tab was in shows its neighbour; an emptied pane closes.
+        let pane = removed.pane;
+        if self.pane_active[pane] == Some(removed_id) {
+            let same: Vec<usize> = (0..self.buffers.len()).filter(|i| self.buffers[*i].pane == pane).collect();
+            let next = same.iter().copied().find(|i| *i >= ix).or(same.last().copied());
+            self.pane_active[pane] = next.map(|i| self.buffers[i].id);
+        }
+        if self.split && !self.buffers.iter().any(|b| b.pane == pane) {
+            self.unsplit();
+        }
+        let focus_id = self.pane_active[self.focused_pane].or(self.pane_active[0]);
+        match focus_id.and_then(|id| self.buffers.iter().position(|b| b.id == id)) {
+            Some(next) => self.activate(next, window, cx),
+            None => {
+                self.active = None;
+                self.explorer.update(cx, |e, cx| e.set_active_file(None, cx));
+                self.focus_handle.focus(window, cx);
+            }
         }
         self.save_tabs(cx);
         cx.notify();
@@ -1585,9 +1679,11 @@ impl Workspace {
                     }
                 }
                 self.git.update(cx, |g, cx| g.refresh(cx));
+                self.dbg_saved(id, cx);
                 if path == Settings::path() {
                     let settings = Settings::load();
                     crate::apply_theme(&settings, cx);
+                    crate::sync::push(&settings);
                     cx.set_global(settings);
                 }
                 cx.notify();
@@ -1606,22 +1702,22 @@ impl Workspace {
             return;
         }
         let after = std::time::Duration::from_secs_f32((settings.sleep_after_minutes.max(0.1)) * 60.0);
-        let active = self.active;
+        let showing: Vec<u64> = self.buffers.iter().map(|b| b.id).filter(|id| self.is_showing(*id)).collect();
         let sleepy: Vec<u64> = self
             .buffers
             .iter()
-            .enumerate()
-            .filter(|(ix, b)| Some(*ix) != active && !b.dirty && b.path.is_some() && b.last_shown.elapsed() >= after && b.editor().is_some())
-            .map(|(_, b)| b.id)
+            .filter(|b| !showing.contains(&b.id) && !b.dirty && b.path.is_some() && b.last_shown.elapsed() >= after && b.editor().is_some())
+            .map(|b| b.id)
             .collect();
         for id in &sleepy {
             self.ext_persist_bookmarks(*id, cx);
+            self.dbg_detach(*id, cx);
             self.ext_detach(*id);
         }
         let mut slept = 0;
         let mut released: Vec<WeakEntity<EditorState>> = Vec::new();
-        for (ix, b) in self.buffers.iter_mut().enumerate() {
-            if Some(ix) == active || b.dirty || b.path.is_none() || b.last_shown.elapsed() < after {
+        for b in self.buffers.iter_mut() {
+            if !sleepy.contains(&b.id) {
                 continue;
             }
             let Some(editor) = b.editor() else { continue };
@@ -1713,6 +1809,7 @@ impl Workspace {
         self.push_buffer(
             Buffer {
                 id,
+                pane: 0,
                 path: None,
                 kind: BufferKind::Settings(view),
                 language: "settings".into(),
@@ -1992,11 +2089,10 @@ impl Workspace {
     /// Native document views paint above everything, so only the active
     /// tab's view is shown, and none while the palette is open.
     fn sync_doc_views(&mut self, cx: &mut Context<Self>) {
-        let active = self.active;
         let palette_open = self.palette.is_some();
-        for (ix, b) in self.buffers.iter().enumerate() {
+        for b in self.buffers.iter() {
             if let BufferKind::Doc(view, _) = &b.kind {
-                let want = Some(ix) == active && !palette_open;
+                let want = self.is_showing(b.id) && !palette_open;
                 view.update(cx, |w, _| {
                     if w.visible() != want {
                         if want { w.show() } else { w.hide() }
@@ -2181,6 +2277,9 @@ impl Workspace {
         c.push(("Shell Command: Install 'qstar' Command in PATH", None, Box::new(InstallShellCommand)));
         c.push(("Shell Command: Uninstall 'qstar' Command from PATH", None, Box::new(UninstallShellCommand)));
         c.extend(ext_glue::commands());
+        c.extend(peek_glue::commands());
+        c.extend(split_glue::commands());
+        c.extend(debug_glue::commands());
         c.into_iter()
             .map(|(label, keys, action)| CommandEntry {
                 label: label.into(),
@@ -2274,6 +2373,11 @@ impl Workspace {
     }
 
     /// No folder and no tabs: a window a new folder can take over.
+    /// The project folder this window shows.
+    pub fn folder(&self, cx: &App) -> Option<PathBuf> {
+        self.root(cx)
+    }
+
     pub fn is_empty(&self, cx: &App) -> bool {
         self.root(cx).is_none() && self.buffers.is_empty()
     }
@@ -2596,22 +2700,24 @@ impl Workspace {
             )
     }
 
-    fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_tabs(&self, pane: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let dark = theme.is_dark();
         let active_fill = if dark { white().opacity(0.075) } else { black().opacity(0.055) };
         let hover_fill = if dark { white().opacity(0.04) } else { black().opacity(0.03) };
-        h_flex()
-            .id("tabs")
-            .h(px(40.))
-            .flex_shrink_0()
-            .px_1p5()
+        let focused = !self.split || self.focused_pane == pane;
+        let active_fill = if focused { active_fill } else { active_fill.opacity(0.55) };
+        let tabs = h_flex()
+            .id(("tabs", pane))
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .gap_1()
-            .border_b_1()
-            .border_color(theme.border.opacity(0.6))
             .overflow_x_scroll()
-            .children(self.buffers.iter().enumerate().map(|(ix, b)| {
-                let active = self.active == Some(ix);
+            .children(self.buffers.iter().enumerate().filter(|(_, b)| b.pane == pane).map(|(ix, b)| {
+                let active = self.pane_active[pane] == Some(b.id);
+                let tab_id = b.id;
+                let title = b.title();
                 let icon = b
                     .path
                     .as_ref()
@@ -2687,6 +2793,28 @@ impl Workspace {
                         cx.listener(move |this, _, window, cx| this.close_tab(ix, window, cx)),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| this.activate(ix, window, cx)))
+                    .on_drag(split_glue::DraggedTab { id: tab_id, title: title.clone().into() }, |tab, _, _, cx| {
+                        cx.new(|_| tab.clone())
+                    })
+                    .drag_over::<split_glue::DraggedTab>(move |d, tab, _, cx| {
+                        if tab.id == tab_id { d } else { d.border_l_2().border_color(cx.theme().primary) }
+                    })
+                    .on_drop(cx.listener(move |this, tab: &split_glue::DraggedTab, window, cx| {
+                        this.move_tab(tab.id, pane, Some(tab_id), window, cx);
+                    }))
+            }));
+        h_flex()
+            .h(px(40.))
+            .flex_shrink_0()
+            .px_1p5()
+            .gap_1()
+            .border_b_1()
+            .border_color(theme.border.opacity(0.6))
+            .child(tabs)
+            .child(self.render_split_buttons(pane, cx))
+            .drag_over::<split_glue::DraggedTab>(|d, _, _, cx| d.bg(cx.theme().primary.opacity(0.06)))
+            .on_drop(cx.listener(move |this, tab: &split_glue::DraggedTab, window, cx| {
+                this.move_tab(tab.id, pane, None, window, cx);
             }))
     }
 
@@ -2777,11 +2905,9 @@ impl Workspace {
             })
     }
 
-    fn render_editor_area(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// What tab `ix` shows (below its pane's tab bar).
+    fn render_pane_content(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let Some(ix) = self.active else {
-            return self.render_welcome(cx).into_any_element();
-        };
         let buffer = &self.buffers[ix];
         let font_size = Settings::get(cx).font_size;
         let content: AnyElement = match &buffer.kind {
@@ -2830,10 +2956,8 @@ impl Workspace {
                                         .ghost()
                                         .icon(Lucide::FileCode)
                                         .label("Edit as Text")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            if let Some(ix) = this.active {
-                                                this.open_as_text(ix, window, cx);
-                                            }
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_as_text(ix, window, cx);
                                         })),
                                 )
                             })
@@ -2900,9 +3024,7 @@ impl Workspace {
                                     .icon(Lucide::FileText)
                                     .label("Open as Text")
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        if let Some(ix) = this.active {
-                                            this.open_as_text(ix, window, cx);
-                                        }
+                                        this.open_as_text(ix, window, cx);
                                     })),
                             )
                             .child(
@@ -2941,11 +3063,7 @@ impl Workspace {
                     .into_any_element()
             }
         };
-        v_flex()
-            .size_full()
-            .child(self.render_tabs(cx))
-            .child(div().flex_1().min_h_0().child(content))
-            .into_any_element()
+        content
     }
 
     fn render_terminal_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3019,6 +3137,17 @@ impl Workspace {
                                 cx.notify();
                             })),
                     )
+                    .child(
+                        panel_tab("ptab-debug", "Debug", BottomTab::Debug)
+                            .when(self.debug.session.is_some(), |d| {
+                                d.child(div().size(px(6.)).rounded_full().bg(if self.dbg_status_label().is_some_and(|(_, p)| p) {
+                                    gpui_kit::rgb(0xf5a524).into()
+                                } else {
+                                    theme.success
+                                }))
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| this.dbg_show_panel(window, cx))),
+                    )
                     .child(div().w(px(1.)).h(px(14.)).mx_1().bg(theme.border))
                     .when(tab == BottomTab::Terminal, |d| d.children(self.terminals.iter().enumerate().map(|(ix, t)| {
                         let active = ix == self.active_terminal;
@@ -3088,7 +3217,8 @@ impl Workspace {
                     .min_h_0()
                     .when(tab == BottomTab::Terminal, |d| d.children(self.terminals.get(self.active_terminal).cloned()))
                     .when(tab == BottomTab::Problems, |d| d.child(self.render_problems(cx)))
-                    .when(tab == BottomTab::Todos, |d| d.child(self.render_todos(cx))),
+                    .when(tab == BottomTab::Todos, |d| d.child(self.render_todos(cx)))
+                    .when(tab == BottomTab::Debug, |d| d.child(self.render_debug(cx))),
             )
     }
 
@@ -3417,6 +3547,16 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(|d| d.bg(theme.list_hover).text_color(theme.foreground))
         };
+        if let Some((label, paused)) = self.dbg_status_label() {
+            right.push(
+                item("sb-debug")
+                    .text_color(if paused { gpui_kit::rgb(0xf5a524).into() } else { theme.foreground })
+                    .child(gpui_kit::component::Icon::new(Lucide::Bug).size(px(12.)))
+                    .child(label)
+                    .on_click(cx.listener(|this, _, window, cx| this.dbg_show_panel(window, cx)))
+                    .into_any_element(),
+            );
+        }
         if let Some(ix) = self.active {
             let b = &self.buffers[ix];
             if let Some(editor) = b.editor() {
@@ -3666,6 +3806,9 @@ impl Render for Workspace {
         });
 
         let root = v_flex().id("workspace");
+        let root = self.peek_actions(root, cx);
+        let root = self.split_actions(root, cx);
+        let root = self.debug_actions(root, cx);
         self.ext_actions(root, cx)
             .key_context("Workspace")
             .track_focus(&self.focus_handle)
@@ -3812,18 +3955,8 @@ impl Render for Workspace {
                 }
                 this.open_path(path, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &NextTab, window, cx| {
-                if let Some(a) = this.active {
-                    let n = this.buffers.len();
-                    this.activate((a + 1) % n, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &PrevTab, window, cx| {
-                if let Some(a) = this.active {
-                    let n = this.buffers.len();
-                    this.activate((a + n - 1) % n, window, cx);
-                }
-            }))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle_tab(true, window, cx)))
+            .on_action(cx.listener(|this, _: &PrevTab, window, cx| this.cycle_tab(false, window, cx)))
             .on_action(cx.listener(|_, _: &ToggleTheme, _, cx| {
                 let dark = cx.theme().is_dark();
                 Settings::update(cx, |s| s.theme = if dark { "Lunar".into() } else { "Orion".into() });
@@ -3834,8 +3967,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|_, _: &ToggleRainbowIndent, _, cx| {
                 Settings::update(cx, |s| s.rainbow_indent = !s.rainbow_indent);
             }))
-            .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
-            .on_action(cx.listener(|this, _: &ToggleComment, window, cx| {
+                        .on_action(cx.listener(|this, _: &ToggleComment, window, cx| {
                 this.edit_active(window, cx, |e, lang, window, cx| editing::toggle_comment(e, lang, window, cx))
             }))
             .on_action(cx.listener(|this, _: &MoveLineUp, window, cx| {
@@ -3918,6 +4050,7 @@ impl Render for Workspace {
             }))
             .child(self.render_title_bar(cx))
             .child(div().flex_1().min_h_0().child(body))
+            .children(self.render_peek(cx))
             .children(palette)
     }
 }

@@ -104,6 +104,29 @@ pub(crate) fn adjust_point(offset: usize, edited_range: &Range<usize>, inserted_
     adjust_point_for_edit(offset, edited_range, inserted_len)
 }
 
+/// QStar patch: which part of the gutter's decoration strip was clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GutterLane {
+    /// The left part, where dots (breakpoints) are drawn.
+    Dots,
+    /// The right part, where bars (changes) are drawn.
+    Bars,
+}
+
+/// QStar patch: a click on the decoration strip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GutterClick {
+    /// 0-based buffer line.
+    pub line: usize,
+    pub lane: GutterLane,
+}
+
+/// QStar patch: gutter click callback.
+pub type GutterClickHandler = std::rc::Rc<dyn Fn(GutterClick, &mut gpui::Window, &mut gpui::App)>;
+
+/// QStar patch: bars are this wide; a wider strip puts dots to their left.
+pub const GUTTER_BAR_WIDTH: Pixels = gpui::px(3.);
+
 /// A mark that the editor draws in a strip of the gutter, before the line numbers.
 ///
 /// A non-empty range marks every line it touches. This matches Monaco's
@@ -120,6 +143,11 @@ pub struct GutterDecoration {
     range: Range<usize>,
     color: Option<Hsla>,
     folded_color: Option<Hsla>,
+    /// QStar patch: a round marker (a breakpoint) in the strip's dot lane
+    /// on the range's first line, instead of a bar.
+    dot: bool,
+    /// QStar patch: draw the dot as a ring (a disabled breakpoint).
+    ring: bool,
 }
 
 impl GutterDecoration {
@@ -129,7 +157,32 @@ impl GutterDecoration {
             range,
             color: None,
             folded_color: None,
+            dot: false,
+            ring: false,
         }
+    }
+
+    /// QStar patch: paint a dot on the first line instead of a bar.
+    pub fn with_dot(mut self) -> Self {
+        self.dot = true;
+        self
+    }
+
+    /// QStar patch: paint a ring on the first line instead of a bar.
+    pub fn with_ring(mut self) -> Self {
+        self.dot = true;
+        self.ring = true;
+        self
+    }
+
+    /// QStar patch: whether this is a dot (or ring) marker.
+    pub fn is_dot(&self) -> bool {
+        self.dot
+    }
+
+    /// QStar patch: whether the dot is drawn as a ring.
+    pub fn is_ring(&self) -> bool {
+        self.ring
     }
 
     /// The decoration's half-open range of UTF-8 byte offsets.
@@ -1092,6 +1145,21 @@ impl InputBaseState<EditorMode> {
 
     /// Set the width of the strip that [gutter decorations](Self::create_gutter_decorations_collection)
     /// draw in. The default is 3 px.
+    /// QStar patch: call `f` when the gutter's decoration strip is clicked
+    /// (instead of placing the caret).
+    pub fn set_gutter_click_handler(&mut self, f: Option<GutterClickHandler>) {
+        self.extras.gutter_click = f;
+    }
+
+    /// QStar patch: show a faint dot of this color in the dot lane of the
+    /// line under the pointer (where a click would add a breakpoint).
+    pub fn set_gutter_hover_dot(&mut self, color: Option<Hsla>, cx: &mut Context<Self>) {
+        if self.extras.gutter_hover_dot != color {
+            self.extras.gutter_hover_dot = color;
+            cx.notify();
+        }
+    }
+
     pub fn gutter_decorations_width(mut self, width: Pixels) -> Self {
         self.extras.gutter_decorations_width = width;
         self

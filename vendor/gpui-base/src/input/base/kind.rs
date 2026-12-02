@@ -94,6 +94,11 @@ pub trait InputExtras: Default + 'static {
         None
     }
 
+    /// QStar patch: the faint dot shown under the pointer in the dot lane.
+    fn gutter_hover_dot(&self) -> Option<gpui::Hsla> {
+        None
+    }
+
     /// Return the gutter decorations that touch a UTF-8 byte range, in paint
     /// order. An empty decoration touches the range when it lies inside it.
     fn gutter_decorations(&self, _range: std::ops::Range<usize>) -> Vec<&GutterDecoration> {
@@ -416,6 +421,10 @@ pub struct EditorExtras {
     pub(crate) overview_ruler_decorations: DecorationCollections<OverviewRulerDecoration>,
     /// QStar patch: muted text drawn after the end of a line.
     pub(crate) line_annotations: Vec<crate::input::decorations::LineAnnotation>,
+    /// QStar patch: called when the gutter's decoration strip is clicked.
+    pub(crate) gutter_click: Option<crate::input::decorations::GutterClickHandler>,
+    /// QStar patch: faint dot under the pointer in the dot lane.
+    pub(crate) gutter_hover_dot: Option<gpui::Hsla>,
     pub(crate) inline_completion: InlineCompletion,
     pub(crate) context_menu_content: ContextMenuContent,
     pub(crate) hover_popover: Option<HoverPopoverState>,
@@ -433,6 +442,8 @@ impl Default for EditorExtras {
             gutter_decorations_width: gpui::px(3.),
             overview_ruler_decorations: DecorationCollections::default(),
             line_annotations: Vec::new(),
+            gutter_click: None,
+            gutter_hover_dot: None,
             inline_completion: InlineCompletion::default(),
             context_menu_content: ContextMenuContent::default(),
             hover_popover: None,

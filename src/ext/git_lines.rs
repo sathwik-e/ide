@@ -62,6 +62,85 @@ pub fn changed_lines(base: &str, current: &str) -> Vec<(std::ops::Range<usize>, 
     out
 }
 
+/// One changed region: lines `new` of the current text replaced lines `old`
+/// of the committed text (0-based, half-open; either may be empty).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hunk {
+    pub old: std::ops::Range<usize>,
+    pub new: std::ops::Range<usize>,
+}
+
+impl Hunk {
+    pub fn kind(&self) -> Change {
+        match (self.old.is_empty(), self.new.is_empty()) {
+            (true, _) => Change::Added,
+            (false, true) => Change::Deleted,
+            _ => Change::Modified,
+        }
+    }
+
+    /// Whether clicking the gutter at `line` (0-based) means this hunk. A
+    /// deletion's marker sits on the boundary above line `new.start`.
+    pub fn touches(&self, line: usize) -> bool {
+        if self.new.is_empty() {
+            line == self.new.start || line + 1 == self.new.start
+        } else {
+            self.new.contains(&line)
+        }
+    }
+}
+
+/// The changed regions between `base` and `current`, in order.
+pub fn hunks(base: &str, current: &str) -> Vec<Hunk> {
+    use similar::{DiffOp, TextDiff};
+    let diff = TextDiff::configure()
+        .algorithm(similar::Algorithm::Myers)
+        .timeout(std::time::Duration::from_millis(200))
+        .diff_lines(base, current);
+    let mut out: Vec<Hunk> = Vec::new();
+    for op in diff.ops() {
+        let hunk = match *op {
+            DiffOp::Equal { .. } => continue,
+            DiffOp::Insert { old_index, new_index, new_len } => Hunk { old: old_index..old_index, new: new_index..new_index + new_len },
+            DiffOp::Delete { old_index, old_len, new_index } => Hunk { old: old_index..old_index + old_len, new: new_index..new_index },
+            DiffOp::Replace { old_index, old_len, new_index, new_len } => {
+                Hunk { old: old_index..old_index + old_len, new: new_index..new_index + new_len }
+            }
+        };
+        // Adjacent operations (a delete next to an insert) are one change.
+        if let Some(last) = out.last_mut()
+            && last.old.end == hunk.old.start
+            && last.new.end == hunk.new.start
+        {
+            last.old.end = hunk.old.end;
+            last.new.end = hunk.new.end;
+            continue;
+        }
+        out.push(hunk);
+    }
+    out
+}
+
+/// Byte offset where line `line` (0-based) starts; the text length past the end.
+pub fn line_offset(text: &str, line: usize) -> usize {
+    if line == 0 {
+        return 0;
+    }
+    text.match_indices('\n').nth(line - 1).map(|(i, _)| i + 1).unwrap_or(text.len())
+}
+
+/// The lines of `text` in `lines`, as one string (newlines included).
+pub fn slice_lines<'a>(text: &'a str, lines: &std::ops::Range<usize>) -> &'a str {
+    &text[line_offset(text, lines.start)..line_offset(text, lines.end)]
+}
+
+/// The edit that puts the committed lines back: (byte range in `current`,
+/// replacement).
+pub fn revert_edit(base: &str, current: &str, hunk: &Hunk) -> (std::ops::Range<usize>, String) {
+    let range = line_offset(current, hunk.new.start)..line_offset(current, hunk.new.end);
+    (range, slice_lines(base, &hunk.old).to_string())
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blame {
     pub author: String,
@@ -176,6 +255,43 @@ mod tests {
         assert_eq!(changed_lines(base, "a\nb\nx\ny\nc\nd\n"), vec![(2..4, Change::Added)]);
         assert_eq!(changed_lines(base, "a\nd\n"), vec![(1..1, Change::Deleted)]);
         assert!(changed_lines(base, base).is_empty());
+    }
+
+    #[core::prelude::v1::test]
+    fn hunks_revert_to_the_committed_text() {
+        let cases = [
+            ("a\nb\nc\nd\n", "a\nB\nc\nd\n"),
+            ("a\nb\nc\nd\n", "a\nb\nx\ny\nc\nd\n"),
+            ("a\nb\nc\nd\n", "a\nd\n"),
+            ("a\nb\nc", "a\nb"),
+            ("a\nb", "a\nb\nc\n"),
+            ("one\ntwo\nthree\n", ""),
+            ("", "new\nfile\n"),
+            ("x\ny\nz\n", "X\ny\nZ\nw\n"),
+        ];
+        for (base, current) in cases {
+            let all = hunks(base, current);
+            assert!(!all.is_empty(), "{base:?} -> {current:?}");
+            // Reverting every hunk, last first, gives the committed text back.
+            let mut text = current.to_string();
+            for hunk in all.iter().rev() {
+                let (range, with) = revert_edit(base, &text, hunk);
+                text.replace_range(range, &with);
+            }
+            assert_eq!(text, base, "{current:?}");
+            // Reverting any single hunk removes exactly that one.
+            for (i, hunk) in all.iter().enumerate() {
+                let mut one = current.to_string();
+                let (range, with) = revert_edit(base, &one, hunk);
+                one.replace_range(range, &with);
+                assert_eq!(hunks(base, &one).len(), all.len() - 1, "hunk {i} of {current:?}");
+            }
+        }
+        let h = hunks("a\nb\nc\nd\n", "a\nd\n");
+        assert_eq!(h, vec![Hunk { old: 1..3, new: 1..1 }]);
+        assert_eq!(h[0].kind(), Change::Deleted);
+        assert!(h[0].touches(0) && h[0].touches(1) && !h[0].touches(2));
+        assert_eq!(slice_lines("a\nb\nc\nd\n", &(1..3)), "b\nc\n");
     }
 
     #[core::prelude::v1::test]

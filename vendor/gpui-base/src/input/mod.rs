@@ -93,7 +93,7 @@ pub use decorations::{
     GutterDecoration, GutterDecorationCollection, OverviewRulerDecoration,
     OverviewRulerDecorationCollection, OverviewRulerLane, RangeDecoration,
     RangeDecorationCollection, RangeDecorationStyle, TextDecoration, TextDecorationCollection,
-    LineAnnotation,
+    LineAnnotation, GutterClick, GutterClickHandler, GutterLane, GUTTER_BAR_WIDTH,
 };
 pub use diagnostics::{
     Diagnostic, DiagnosticEntry, DiagnosticRelatedInformation, DiagnosticSet, DiagnosticSeverity,

@@ -37,7 +37,11 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | **Markdown preview** | `⇧⌘V`. Live side-by-side preview. |
 | **Open anything** | `⌘O` opens files or folders. Finder double-click, "Open With", dropping on the Dock icon, dragging onto the window and `open -a QStar <files>` all work. Built-in viewers for PDF, SVG, images (including HEIC/TIFF), audio and video (streamed), fonts (specimen page), Jupyter notebooks, CSV/TSV tables, Word/RTF/Pages documents, Office files (Quick Look preview) and archives (zip/tar/7z listing). Text in UTF-8, UTF-8 BOM and UTF-16 decodes automatically; anything else opens in a hex viewer with *Open as Text* and *Open with Default App*. |
 | **Performance** | Frames build in well under a millisecond on 10,000+ line files. Tabs you haven't looked at for 5 minutes go to sleep: the editor is dropped and reopened at the same cursor position when you return (Settings → Sleep inactive tabs). Rendering is GPU-accelerated through Metal. |
-| **Multiple windows** | `⇧⌘N` (File → New Window) opens another window with its own workspace, terminals and language servers, starting on the welcome page with **Open Folder…** / **Open File…**. Recent folders, tabs and bookmarks are shared across windows. Files opened from Finder or the terminal go to the window you used last; a folder gets a new window unless that window is empty. |
+| **Multiple windows** | `⇧⌘N` (File → New Window) opens another window with its own workspace, terminals and language servers, starting on the welcome page with **Open Folder…** / **Open File…**. Recent folders, tabs and bookmarks are shared across windows. Files opened from Finder or the terminal go to the window you used last; a folder gets a new window unless that window is empty (and a folder that's already open brings its window forward). Every window comes back at launch, with its folder, tabs and position. |
+| **Split editor** | `⌘\` puts the current tab on the other side (with one tab, the right side opens empty and the next file goes there). Drag tabs between sides or along a tab bar to reorder. `⌘1` / `⌘2` focus a side, `⌃Tab` cycles the focused side's tabs, and closing a side's last tab closes the split. |
+| **Debugger** | `F5` debugs the current file: **Python** (debugpy), **JavaScript/TypeScript** (js-debug) and **Rust, C, C++** (lldb-dap from the Xcode tools; Rust builds with Cargo first and shows `Vec`, `String`, `Option`… as values). Click left of a line number or press `F9` for a breakpoint. `F10` step over, `F11` step into, `⇧F11` step out, `F5` continue, `F6` pause, `⇧F5` stop, `⇧⌘F5` restart. The **Debug** panel shows the call stack, breakpoints, variables (expandable) and a debug console that evaluates expressions in the selected frame. Breakpoints follow your edits and are remembered. If an adapter is missing, the panel offers to install it into QStar's own folder. |
+| **Inline git changes** | Click a change marker in the gutter (or `⌥F5` / `⇧⌥F5` for the next / previous change) to see what the last commit had there, with **Revert** to put it back (one undo step). |
+| **Settings Sync** | Settings → Sync. Settings and custom themes follow you to every Mac signed in to your iCloud account (through iCloud Drive). API keys stay on each Mac. |
 | **`qstar` terminal command** | QStar menu → *Install 'qstar' Command in PATH* (or the palette). Then `qstar .` opens the current folder, `qstar file.py:12:5` opens at a line and column, `qstar -n` opens a new window, `qstar notes.md` opens a tab for a file that doesn't exist yet, `qstar --help` lists everything. Installs to `/usr/local/bin` (macOS asks for your password) and never overwrites someone else's `qstar`. |
 | **Command palette / quick open** | `⌘P` for files (fuzzy), `>` for commands, `@` for symbols, `:` to go to a line. `⇧⌘P` opens directly into commands. |
 | **Find in files** | `⇧⌘F`. Respects `.gitignore`. |
@@ -73,6 +77,8 @@ These are part of the editor, not plugins, so they start instantly and never nee
 | `⌘J` terminal · `⌃⇧\`` new terminal | `⌘R` run file · `⌥L` Live Server · `⇧⌥F` format |
 | `⇧⌘B` browser · `⌥⌘H` HTTP client · `⌘I` AI (when enabled) | `⌃Tab` / `⌃⇧Tab` switch tabs · `⌥Z` word wrap · `⌘,` settings |
 | `⌥⌘K` toggle bookmark · `⌥⌘L` / `⌥⌘J` next / previous bookmark | `⌥⌘I` inspector · `⇧⌘M` problems |
+| `⌘\` split editor · `⌘1` / `⌘2` focus left / right · `⌘K ⌘\` close split | `⌥F5` / `⇧⌥F5` next / previous git change |
+| `F5` debug / continue · `F9` breakpoint · `F10` / `F11` / `⇧F11` step | `F6` pause · `⇧F5` stop · `⇧⌘F5` restart |
 
 ## Settings
 
@@ -105,6 +111,7 @@ These are part of the editor, not plugins, so they start instantly and never nee
     "auto_rename_tag": true, "auto_close_tag": true,
     "path_intellisense": true, "editorconfig": true
   },
+  "sync": false,                   // share settings and themes through iCloud Drive
   "runner_clear_before_run": true,
   "runner_save_before_run": true,
   "runner_executor_map": { "py": "uv run $file" },   // $file $dir $fileName $fileNameWithoutExt
@@ -122,6 +129,20 @@ These are part of the editor, not plugins, so they start instantly and never nee
 
 Pick **Custom** in Settings and set any color, or click *Start from …* to copy the current theme and tweak it. To share or hand-write themes, put a GPUI Kit theme-set `.json` in `~/Library/Application Support/qstar/themes/` (*Open themes folder* in Settings). It shows up in the gallery.
 
+## Install
+
+With [Homebrew](https://brew.sh) (Apple silicon):
+
+```bash
+brew tap sathwik-e/qstar https://github.com/sathwik-e/ide
+```
+
+```bash
+brew install --cask qstar
+```
+
+That installs QStar.app and the `qstar` terminal command. `brew upgrade --cask qstar` updates it. Releases are built by GitHub Actions when a `v*` tag is pushed (`.github/workflows/release.yml`), which also updates `Casks/qstar.rb`.
+
 ## Build
 
 Requires Rust (stable) and Xcode command-line tools on macOS.
@@ -132,6 +153,10 @@ cargo run --release -- /path/to/project
 
 ```bash
 ./script/bundle-macos.sh        # builds target/release/bundle/QStar.app
+```
+
+```bash
+./script/release-macos.sh       # the release zip in dist/, and updates the cask
 ```
 
 ```bash
@@ -157,10 +182,17 @@ src/
   viewer.rs        document viewers (PDF, media, fonts, notebooks, tables, docs, archives)
   ui.rs            shared UI pieces (file badges)
   cli.rs           the `qstar` terminal command (launcher script + installer)
-  opener.rs        routes Finder/`qstar` requests to windows
+  opener.rs        routes Finder/`qstar` requests to windows; saves the window layout
+  dap.rs           Debug Adapter Protocol client (stdio or TCP)
+  debug.rs         picks and installs debug adapters, builds before debugging
+  sync.rs          Settings Sync through iCloud Drive
   ext/             built-in extensions: lexer, brackets, todos, colors, tags,
                    paths, editorconfig, git_lines (blame, gutter), text_tools
   workspace_ext.rs wires the extensions into editors; in-app self-test
+  workspace_split.rs   split editor (two tab groups, tab drag and drop)
+  workspace_peek.rs    inline git change peek with Revert
+  workspace_debug.rs   debugger: breakpoints, session, Debug panel
+  workspace_selftest.rs `--selftest-features`: drives split, peek, gutter clicks and debugging
   formatter.rs     Prettier and native formatters
   live_server.rs   static server with live reload
   browser.rs       embedded WebView with device emulation
@@ -172,10 +204,13 @@ src/
   settings_view.rs Settings tab
 script/
   bundle-macos.sh  builds QStar.app
+  release-macos.sh release zip + Homebrew cask update
+Casks/qstar.rb     Homebrew cask
   icon.swift       draws the app icon
 vendor/
   gpui-base        GPUI Kit base, patched: rainbow indent guides, public batch edits,
-                   end-of-line annotations, linked edits that keep the cursor and undo as one
+                   end-of-line annotations, linked edits that keep the cursor and undo as one,
+                   gutter clicks, breakpoint dots and a hover dot in the gutter
   gpui-component   GPUI Kit components, patched: tree-sitter + syntect highlighting, transparent root
 ```
 

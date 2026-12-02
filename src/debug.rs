@@ -1,0 +1,497 @@
+//! Which debug adapter debugs a file, how to start it, what to build first,
+//! and installing the adapters QStar manages itself:
+//!
+//! | Language            | Adapter                         | Comes from              |
+//! |---------------------|---------------------------------|-------------------------|
+//! | Python              | debugpy                         | installed by QStar (venv) or your Python |
+//! | JavaScript / TypeScript | js-debug (`pwa-node`)       | installed by QStar (GitHub release) |
+//! | Rust, C, C++        | lldb-dap                        | Xcode Command Line Tools |
+
+use std::{
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+use serde_json::{Value, json};
+
+use crate::{formatter::find_tool, settings::Settings};
+
+/// How to reach the adapter.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Adapter {
+    /// A process speaking DAP on stdio.
+    Stdio { program: PathBuf, args: Vec<String> },
+    /// A server listening on a port; `{port}` in `args` is replaced.
+    Server { program: PathBuf, args: Vec<String> },
+}
+
+/// Something to compile before debugging; its output is the program.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Build {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub kind: BuildKind,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum BuildKind {
+    /// `cargo build --message-format=json…`: pick the artifact for `file`.
+    Cargo { file: PathBuf },
+    /// A single-file compile writing `output`.
+    Single { output: PathBuf },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plan {
+    /// "Python", "Node.js", "LLDB".
+    pub name: &'static str,
+    pub adapter_id: &'static str,
+    pub adapter: Adapter,
+    /// Launch arguments; for builds, `program` is filled in afterwards.
+    pub config: Value,
+    pub build: Option<Build>,
+    pub cwd: PathBuf,
+}
+
+/// What's missing to debug a file, and whether QStar can install it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Missing {
+    Debugpy,
+    JsDebug,
+    Tool(&'static str, &'static str),
+    Unsupported(String),
+}
+
+impl Missing {
+    pub fn message(&self) -> String {
+        match self {
+            Missing::Debugpy => "Debugging Python needs debugpy. QStar can install it in its own folder (nothing changes in your Python).".into(),
+            Missing::JsDebug => "Debugging JavaScript and TypeScript needs the js-debug adapter. QStar can download it from its GitHub releases (about 10 MB).".into(),
+            Missing::Tool(tool, hint) => format!("Debugging needs {tool}. {hint}"),
+            Missing::Unsupported(lang) => format!("QStar can't debug {lang} files yet. Debugging works for Python, JavaScript, TypeScript, Rust, C and C++."),
+        }
+    }
+
+    pub fn installable(&self) -> bool {
+        matches!(self, Missing::Debugpy | Missing::JsDebug)
+    }
+}
+
+/// Languages with a debugger, by the editor's language name.
+pub fn supports(language: &str) -> bool {
+    matches!(language, "python" | "javascript" | "typescript" | "tsx" | "jsx" | "rust" | "c" | "cpp")
+}
+
+pub fn adapters_dir() -> PathBuf {
+    Settings::dir().join("adapters")
+}
+
+fn debugpy_venv() -> PathBuf {
+    adapters_dir().join("debugpy")
+}
+
+fn js_debug_server() -> PathBuf {
+    adapters_dir().join("js-debug").join("js-debug").join("src").join("dapDebugServer.js")
+}
+
+/// lldb-dap from the Xcode tools (or PATH).
+fn lldb_dap() -> Option<PathBuf> {
+    static FOUND: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    FOUND
+        .get_or_init(|| {
+            Command::new("xcrun")
+                .args(["-f", "lldb-dap"])
+                .stderr(Stdio::null())
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
+                .filter(|p| p.is_file())
+                .or_else(|| find_tool("lldb-dap"))
+        })
+        .clone()
+}
+
+/// The Python that runs the program: the project's virtualenv, else python3.
+fn project_python(root: &Path) -> Option<PathBuf> {
+    for venv in [".venv", "venv", "env"] {
+        let p = root.join(venv).join("bin").join("python");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    find_tool("python3")
+}
+
+fn python_has_debugpy(python: &Path) -> bool {
+    Command::new(python)
+        .args(["-c", "import debugpy"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// The nearest folder at or above `file` containing `name`, up to `stop`.
+fn find_up(file: &Path, name: &str, stop: Option<&Path>) -> Option<PathBuf> {
+    let mut dir = file.parent();
+    while let Some(d) = dir {
+        if d.join(name).is_file() {
+            return Some(d.to_path_buf());
+        }
+        if Some(d) == stop {
+            break;
+        }
+        dir = d.parent();
+    }
+    None
+}
+
+/// Rust pretty-printers for lldb (Vec, String, Option… as values).
+fn rust_init_commands() -> Vec<String> {
+    let Some(rustc) = find_tool("rustc") else { return Vec::new() };
+    let Ok(out) = Command::new(rustc).args(["--print", "sysroot"]).env("PATH", crate::util::login_path()).output() else {
+        return Vec::new();
+    };
+    let etc = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()).join("lib/rustlib/etc");
+    let (lookup, commands) = (etc.join("lldb_lookup.py"), etc.join("lldb_commands"));
+    let mut init = Vec::new();
+    if lookup.is_file() {
+        // Recent toolchains register everything when the script is imported;
+        // older ones also ship a command file that adds the summaries.
+        init.push(format!("command script import \"{}\"", lookup.display()));
+        if commands.is_file() {
+            init.push(format!("command source -s 0 \"{}\"", commands.display()));
+        }
+    }
+    init
+}
+
+/// Cargo flags that build the target `file` belongs to.
+pub fn cargo_target_args(package: &Path, file: &Path) -> Vec<String> {
+    let Ok(rel) = file.strip_prefix(package) else { return Vec::new() };
+    let parts: Vec<String> = rel.iter().map(|p| p.to_string_lossy().to_string()).collect();
+    let stem = |s: &str| s.trim_end_matches(".rs").to_string();
+    match parts.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["src", "bin", name] => vec!["--bin".into(), stem(name)],
+        ["src", "bin", dir, "main.rs"] => vec!["--bin".into(), dir.to_string()],
+        ["examples", name] => vec!["--example".into(), stem(name)],
+        ["examples", dir, "main.rs"] => vec!["--example".into(), dir.to_string()],
+        _ => Vec::new(),
+    }
+}
+
+/// Pick the executable from `cargo build --message-format=json` output:
+/// the one built from `file`, else the only binary, else the first.
+pub fn cargo_executable(json_lines: &str, file: &Path) -> Option<PathBuf> {
+    let mut found: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for line in json_lines.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        if v["reason"] != "compiler-artifact" {
+            continue;
+        }
+        let Some(exe) = v["executable"].as_str() else { continue };
+        let src = PathBuf::from(v["target"]["src_path"].as_str().unwrap_or_default());
+        found.push((PathBuf::from(exe), src));
+    }
+    found
+        .iter()
+        .find(|(_, src)| src == file)
+        .or_else(|| (found.len() == 1).then(|| &found[0]))
+        .or(found.first())
+        .map(|(exe, _)| exe.clone())
+}
+
+/// How to debug `file` (in the editor's `language`).
+pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Missing> {
+    let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
+    let cwd = root.map(Path::to_path_buf).filter(|r| file.starts_with(r)).unwrap_or(dir.clone());
+    let path = file.to_string_lossy().to_string();
+    match language {
+        "python" => {
+            let python = project_python(&cwd).ok_or(Missing::Tool("Python 3", "Install it from python.org or with Homebrew."))?;
+            let venv_python = debugpy_venv().join("bin").join("python");
+            let adapter_python = if python_has_debugpy(&venv_python) {
+                venv_python
+            } else if python_has_debugpy(&python) {
+                python.clone()
+            } else {
+                return Err(Missing::Debugpy);
+            };
+            Ok(Plan {
+                name: "Python",
+                adapter_id: "debugpy",
+                adapter: Adapter::Stdio { program: adapter_python, args: vec!["-m".into(), "debugpy.adapter".into()] },
+                config: json!({
+                    "name": "QStar: Python",
+                    "type": "python",
+                    "request": "launch",
+                    "program": path,
+                    "cwd": cwd,
+                    "python": python,
+                    "console": "internalConsole",
+                    "redirectOutput": true,
+                    "justMyCode": true,
+                    "showReturnValue": true,
+                }),
+                build: None,
+                cwd,
+            })
+        }
+        "javascript" | "typescript" | "tsx" | "jsx" => {
+            let node = find_tool("node").ok_or(Missing::Tool("Node.js", "Install it from nodejs.org or with Homebrew (brew install node)."))?;
+            let server = js_debug_server();
+            if !server.is_file() {
+                return Err(Missing::JsDebug);
+            }
+            Ok(Plan {
+                name: "Node.js",
+                adapter_id: "pwa-node",
+                adapter: Adapter::Server {
+                    program: node.clone(),
+                    args: vec![server.to_string_lossy().to_string(), "{port}".into(), "127.0.0.1".into()],
+                },
+                config: json!({
+                    "name": "QStar: Node.js",
+                    "type": "pwa-node",
+                    "request": "launch",
+                    "program": path,
+                    "cwd": cwd,
+                    "runtimeExecutable": node,
+                    "console": "internalConsole",
+                    "outputCapture": "std",
+                    "sourceMaps": true,
+                    "skipFiles": ["<node_internals>/**"],
+                }),
+                build: None,
+                cwd,
+            })
+        }
+        "rust" | "c" | "cpp" => {
+            let lldb = lldb_dap().ok_or(Missing::Tool("lldb-dap", "Install the Xcode Command Line Tools: xcode-select --install"))?;
+            let out_dir = std::env::temp_dir().join("qstar-debug");
+            let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "program".into());
+            let output = out_dir.join(&stem);
+            let (build, cwd, init) = if language == "rust" {
+                let init = rust_init_commands();
+                match find_up(file, "Cargo.toml", None) {
+                    Some(package) => {
+                        let cargo = find_tool("cargo").ok_or(Missing::Tool("cargo", "Install Rust from rustup.rs."))?;
+                        let mut args = vec!["build".into(), "--message-format=json-render-diagnostics".into()];
+                        args.extend(cargo_target_args(&package, file));
+                        let cwd = root.filter(|r| package.starts_with(r)).map(Path::to_path_buf).unwrap_or(package.clone());
+                        (Build { program: cargo, args, cwd: package, kind: BuildKind::Cargo { file: file.to_path_buf() } }, cwd, init)
+                    }
+                    None => {
+                        let rustc = find_tool("rustc").ok_or(Missing::Tool("rustc", "Install Rust from rustup.rs."))?;
+                        let args = vec!["-g".into(), "-o".into(), output.to_string_lossy().to_string(), path.clone()];
+                        (Build { program: rustc, args, cwd: dir.clone(), kind: BuildKind::Single { output: output.clone() } }, cwd, init)
+                    }
+                }
+            } else {
+                let compiler = if language == "c" { "clang" } else { "clang++" };
+                let cc = find_tool(compiler).ok_or(Missing::Tool("clang", "Install the Xcode Command Line Tools: xcode-select --install"))?;
+                let mut args = vec!["-g".into(), "-O0".into()];
+                if language == "cpp" {
+                    args.push("-std=c++20".into());
+                }
+                args.extend(["-o".into(), output.to_string_lossy().to_string(), path.clone()]);
+                (Build { program: cc, args, cwd: dir.clone(), kind: BuildKind::Single { output: output.clone() } }, cwd, Vec::new())
+            };
+            Ok(Plan {
+                name: "LLDB",
+                adapter_id: "lldb-dap",
+                adapter: Adapter::Stdio { program: lldb, args: Vec::new() },
+                config: json!({
+                    "name": "QStar: LLDB",
+                    "type": "lldb-dap",
+                    "request": "launch",
+                    "program": "",
+                    "args": [],
+                    "cwd": cwd,
+                    "stopOnEntry": false,
+                    "initCommands": init,
+                }),
+                build: Some(build),
+                cwd,
+            })
+        }
+        other => Err(Missing::Unsupported(if other.is_empty() { "these".into() } else { other.to_string() })),
+    }
+}
+
+/// Run a build, streaming its messages to `log`; returns the program to debug.
+pub fn run_build(build: &Build, log: &smol::channel::Sender<String>) -> Result<PathBuf, String> {
+    if let BuildKind::Single { output } = &build.kind
+        && let Some(dir) = output.parent()
+    {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = log.try_send(format!("$ {} {}", build.program.file_name().unwrap_or_default().to_string_lossy(), build.args.join(" ")));
+    let mut child = Command::new(&build.program)
+        .args(&build.args)
+        .current_dir(&build.cwd)
+        .env("PATH", crate::util::login_path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("couldn't start the build: {e}"))?;
+    let stderr = child.stderr.take();
+    let log2 = log.clone();
+    let errors = std::thread::spawn(move || {
+        if let Some(stderr) = stderr {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                let _ = log2.try_send(line);
+            }
+        }
+    });
+    let mut stdout = String::new();
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if matches!(build.kind, BuildKind::Cargo { .. }) {
+                stdout.push_str(&line);
+                stdout.push('\n');
+            } else {
+                let _ = log.try_send(line);
+            }
+        }
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let _ = errors.join();
+    if !status.success() {
+        return Err("The build failed. Fix the errors above and start again.".into());
+    }
+    match &build.kind {
+        BuildKind::Single { output } => Ok(output.clone()),
+        BuildKind::Cargo { file } => cargo_executable(&stdout, file)
+            .ok_or_else(|| "The build produced no program to run (is this a library? Open the file with main).".to_string()),
+    }
+}
+
+/// Install debugpy into QStar's own virtualenv.
+pub fn install_debugpy(log: &smol::channel::Sender<String>) -> Result<(), String> {
+    let python = find_tool("python3").ok_or("Python 3 isn't installed.")?;
+    let venv = debugpy_venv();
+    let _ = std::fs::remove_dir_all(&venv);
+    std::fs::create_dir_all(adapters_dir()).map_err(|e| e.to_string())?;
+    let run = |program: &Path, args: &[&str]| -> Result<(), String> {
+        let _ = log.try_send(format!("$ {} {}", program.display(), args.join(" ")));
+        let out = Command::new(program)
+            .args(args)
+            .env("PATH", crate::util::login_path())
+            .output()
+            .map_err(|e| e.to_string())?;
+        for line in String::from_utf8_lossy(&out.stdout).lines().chain(String::from_utf8_lossy(&out.stderr).lines()) {
+            let _ = log.try_send(line.to_string());
+        }
+        if out.status.success() { Ok(()) } else { Err(format!("{} failed", program.display())) }
+    };
+    let venv_s = venv.to_string_lossy().to_string();
+    run(&python, &["-m", "venv", &venv_s])?;
+    let vpy = venv.join("bin").join("python");
+    run(&vpy, &["-m", "pip", "install", "--disable-pip-version-check", "--quiet", "debugpy"])?;
+    if !python_has_debugpy(&vpy) {
+        return Err("debugpy didn't install.".into());
+    }
+    Ok(())
+}
+
+/// Download the latest js-debug release and unpack it.
+pub fn install_js_debug(log: &smol::channel::Sender<String>) -> Result<(), String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(120)))
+        .build()
+        .into();
+    let _ = log.try_send("Looking up the latest js-debug release…".into());
+    let release: Value = agent
+        .get("https://api.github.com/repos/microsoft/vscode-js-debug/releases/latest")
+        .header("User-Agent", "QStar")
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| format!("couldn't reach GitHub: {e}"))?
+        .body_mut()
+        .read_json()
+        .map_err(|e| e.to_string())?;
+    let asset = release["assets"]
+        .as_array()
+        .and_then(|a| {
+            a.iter().find(|x| {
+                let n = x["name"].as_str().unwrap_or_default();
+                n.starts_with("js-debug-dap-") && n.ends_with(".tar.gz")
+            })
+        })
+        .ok_or("The release has no js-debug-dap download.")?;
+    let url = asset["browser_download_url"].as_str().ok_or("No download link.")?;
+    let name = asset["name"].as_str().unwrap_or("js-debug.tar.gz");
+    let _ = log.try_send(format!("Downloading {name}…"));
+    let mut body = agent
+        .get(url)
+        .header("User-Agent", "QStar")
+        .call()
+        .map_err(|e| format!("download failed: {e}"))?
+        .into_body();
+    let bytes = body.with_config().limit(200 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())?;
+    let dir = adapters_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let archive = dir.join(name);
+    std::fs::write(&archive, &bytes).map_err(|e| e.to_string())?;
+    let staging = dir.join("js-debug.new");
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+    let _ = log.try_send("Unpacking…".into());
+    let status = Command::new("/usr/bin/tar")
+        .arg("-xzf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&staging)
+        .status()
+        .map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&archive);
+    if !status.success() || !staging.join("js-debug/src/dapDebugServer.js").is_file() {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err("The download didn't contain the debug server.".into());
+    }
+    let target = dir.join("js-debug");
+    let _ = std::fs::remove_dir_all(&target);
+    std::fs::rename(&staging, &target).map_err(|e| e.to_string())?;
+    let _ = log.try_send(format!("Installed js-debug {}.", release["tag_name"].as_str().unwrap_or_default()));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn cargo_targets_for_files() {
+        let pkg = Path::new("/p");
+        assert!(cargo_target_args(pkg, Path::new("/p/src/main.rs")).is_empty());
+        assert_eq!(cargo_target_args(pkg, Path::new("/p/src/bin/tool.rs")), vec!["--bin", "tool"]);
+        assert_eq!(cargo_target_args(pkg, Path::new("/p/src/bin/srv/main.rs")), vec!["--bin", "srv"]);
+        assert_eq!(cargo_target_args(pkg, Path::new("/p/examples/demo.rs")), vec!["--example", "demo"]);
+        assert!(cargo_target_args(pkg, Path::new("/p/src/lib.rs")).is_empty());
+    }
+
+    #[core::prelude::v1::test]
+    fn picks_the_cargo_artifact() {
+        let out = r#"{"reason":"compiler-artifact","target":{"kind":["lib"],"src_path":"/p/src/lib.rs"},"executable":null}
+{"reason":"compiler-artifact","target":{"kind":["bin"],"src_path":"/p/src/main.rs"},"executable":"/p/target/debug/p"}
+{"reason":"compiler-artifact","target":{"kind":["bin"],"src_path":"/p/src/bin/t.rs"},"executable":"/p/target/debug/t"}
+{"reason":"build-finished","success":true}"#;
+        assert_eq!(cargo_executable(out, Path::new("/p/src/bin/t.rs")), Some(PathBuf::from("/p/target/debug/t")));
+        assert_eq!(cargo_executable(out, Path::new("/p/src/other.rs")), Some(PathBuf::from("/p/target/debug/p")));
+        assert_eq!(cargo_executable("", Path::new("/p/src/main.rs")), None);
+    }
+
+    #[core::prelude::v1::test]
+    fn plans_by_language() {
+        assert!(matches!(plan(Path::new("/x/a.md"), "markdown", None), Err(Missing::Unsupported(_))));
+        if lldb_dap().is_some() && find_tool("clang").is_some() {
+            let p = plan(Path::new("/x/a.c"), "c", None).unwrap();
+            assert_eq!(p.adapter_id, "lldb-dap");
+            assert!(matches!(p.build, Some(Build { kind: BuildKind::Single { .. }, .. })));
+        }
+    }
+}

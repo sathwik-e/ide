@@ -5,6 +5,8 @@ mod ai;
 mod assets;
 mod browser;
 mod cli;
+mod dap;
+mod debug;
 mod editing;
 mod explorer;
 mod ext;
@@ -21,6 +23,7 @@ mod search;
 mod settings;
 mod settings_view;
 mod symbols;
+mod sync;
 mod tasks;
 mod ui;
 mod terminal;
@@ -96,6 +99,16 @@ pub fn apply_theme(settings: &Settings, cx: &mut App) {
 }
 
 fn main() {
+    // Used when building the app bundle: the launcher shipped inside it.
+    if std::env::args().any(|a| a == "--print-bundled-launcher") {
+        use std::io::Write as _;
+        let mut out = std::io::stdout().lock();
+        if let Err(err) = out.write_all(cli::bundled_script().as_bytes()).and_then(|_| out.flush()) {
+            eprintln!("qstar: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // `qstar --install-shell-command`: install the terminal launcher and exit
     // (also used by scripted installs).
     if std::env::args().any(|a| a == "--install-shell-command") {
@@ -158,6 +171,7 @@ fn main() {
             let settings = Settings::load();
             apply_theme(&settings, cx);
             cx.set_global(settings);
+            sync::start(cx);
             // The workspace paints its own (possibly translucent) backdrop.
             cx.set_global(TransparentRoot(true));
 
@@ -165,21 +179,73 @@ fn main() {
             workspace::set_menus(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
+                    cx.set_global(opener::Quitting);
                     cx.quit();
+                } else {
+                    cx.defer(opener::Windows::save_layout);
                 }
             })
             .detach();
             cx.on_action(|_: &workspace::NewWindow, cx| {
                 open_workspace_window(workspace::Start::Empty, cx);
             });
+            cx.on_action(|_: &workspace::Quit, cx| {
+                // ⌘Q is handled inside the front window's update; save once
+                // that's over, so the front window is included.
+                cx.defer(|cx| {
+                    opener::Windows::save_layout(cx);
+                    cx.set_global(opener::Quitting);
+                    cx.quit();
+                });
+            });
+            // Quitting from the Dock or at logout: keep the windows as they are.
+            cx.on_app_quit(|cx| {
+                cx.set_global(opener::Quitting);
+                async {}
+            })
+            .detach();
             cx.activate(true);
-            open_workspace_window(workspace::Start::Restore, cx);
+            restore_windows(cx);
+            if std::env::args().any(|a| a == "--selftest-restore") {
+                selftest_restore(cx);
+            }
         });
+}
+
+/// Reopen the windows from last time (front window last, so it ends up in
+/// front), or one window when there's nothing to restore.
+fn restore_windows(cx: &mut App) {
+    let testing = std::env::args().any(|a| (a.starts_with("--selftest") && a != "--selftest-restore") || a == "--bench-tabs");
+    let session = settings::SharedSession::get(cx);
+    let (mut saved, last_folder) = {
+        let s = session.borrow();
+        (s.windows.iter().filter(|w| w.is_valid()).cloned().collect::<Vec<_>>(), s.last_folder.clone())
+    };
+    if testing {
+        saved.clear();
+    }
+    let front = saved.pop();
+    for w in saved {
+        let bounds = w.window_bounds(cx);
+        open_window_at(workspace::Start::Saved(w.folder), bounds, cx);
+    }
+    match front {
+        Some(w) => {
+            let bounds = w.window_bounds(cx);
+            open_window_at(workspace::Start::Restore(w.folder), bounds, cx);
+        }
+        // First launch after an update: the last folder, as before.
+        None => open_workspace_window(workspace::Start::Restore(last_folder), cx),
+    }
 }
 
 /// Open a QStar window with its own workspace. New windows cascade from the
 /// front one so they don't stack exactly on top of it.
 pub fn open_workspace_window(start: workspace::Start, cx: &mut App) {
+    open_window_at(start, None, cx);
+}
+
+fn open_window_at(start: workspace::Start, saved_bounds: Option<WindowBounds>, cx: &mut App) {
     let glass = Settings::get(cx).glass;
     let mut bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
     if let Some((front, _)) = opener::Windows::front(cx)
@@ -188,7 +254,7 @@ pub fn open_workspace_window(start: workspace::Start, cx: &mut App) {
         bounds = Bounds::new(front_bounds.origin + point(px(28.), px(28.)), front_bounds.size);
     }
     let mut options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(saved_bounds.unwrap_or(WindowBounds::Windowed(bounds))),
         window_min_size: Some(size(px(720.), px(480.))),
         window_background: if glass {
             WindowBackgroundAppearance::Blurred
@@ -213,7 +279,41 @@ pub fn open_workspace_window(start: workspace::Start, cx: &mut App) {
             cx.activate(true);
             let _ = handle.update(cx, |_, window, _| window.activate_window());
             log::info!("window opened ({} open)", opener::Windows::count(cx));
+            cx.defer(opener::Windows::save_layout);
         }
         Err(err) => log::error!("failed to open window: {err}"),
     }
+}
+
+/// `--selftest-restore`: check the windows from last time came back, close
+/// one, quit, and leave the result in a report (the session is checked
+/// after exit by the caller).
+fn selftest_restore(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        smol::Timer::after(std::time::Duration::from_secs(3)).await;
+        let report = cx.update(|cx| {
+            let windows = opener::Windows::all(cx);
+            let mut lines = vec![format!("open {}", windows.len())];
+            for (handle, ws) in &windows {
+                let folder = ws.upgrade().and_then(|w| w.read(cx).folder(cx));
+                let bounds = handle.update(cx, |_, window, _| window.window_bounds()).ok();
+                lines.push(format!("window {:?} {:?}", folder, bounds.map(|b| b.get_bounds())));
+            }
+            lines.join("\n")
+        });
+        let _ = std::fs::write(std::env::temp_dir().join("qstar-restore-report.txt"), report);
+        // Close the oldest window; the session should then list only the other.
+        let keep = std::env::var("QSTAR_TEST_KEEP_WINDOWS").is_ok();
+        let _ = cx.update(|cx| {
+            if keep {
+                return;
+            }
+            if let Some((handle, _)) = opener::Windows::all(cx).first().cloned() {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            }
+        });
+        smol::Timer::after(std::time::Duration::from_millis(800)).await;
+        let _ = cx.update(|cx| cx.dispatch_action(&workspace::Quit));
+    })
+    .detach();
 }
