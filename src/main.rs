@@ -199,20 +199,10 @@ fn main() {
                 open_workspace_window(workspace::Start::Empty, cx);
             });
             cx.on_action(|_: &workspace::Quit, cx| {
-                // ⌘Q is handled inside the front window's update; save once
-                // that's over, so the front window is included.
-                cx.defer(|cx| {
-                    opener::Windows::save_layout(cx);
-                    cx.set_global(opener::Quitting);
-                    // End debug sessions (the quit hooks don't run for a
-                    // quit that starts inside the app).
-                    for (_, ws) in opener::Windows::all(cx) {
-                        if let Some(ws) = ws.upgrade() {
-                            ws.update(cx, |ws, _| ws.end_debugging());
-                        }
-                    }
-                    cx.quit();
-                });
+                // ⌘Q is handled inside the front window's update; act once
+                // that's over, so the front window is included. Unsaved
+                // changes are asked about first.
+                cx.defer(workspace::request_quit);
             });
             // Quitting from the Dock or at logout: keep the windows as they are.
             cx.on_app_quit(|cx| {
@@ -226,6 +216,20 @@ fn main() {
                 selftest_restore(cx);
             }
         });
+}
+
+/// Quit now: remember the windows, end debug sessions (the quit hooks don't
+/// run for a quit that starts inside the app) and exit. Call it outside any
+/// window update.
+pub(crate) fn quit_now(cx: &mut App) {
+    opener::Windows::save_layout(cx);
+    cx.set_global(opener::Quitting);
+    for (_, ws) in opener::Windows::all(cx) {
+        if let Some(ws) = ws.upgrade() {
+            ws.update(cx, |ws, _| ws.end_debugging());
+        }
+    }
+    cx.quit();
 }
 
 /// A bare binary (`cargo run`, the self-tests) isn't inside QStar.app, so
@@ -313,6 +317,10 @@ fn open_window_at(start: workspace::Start, saved_bounds: Option<WindowBounds>, c
     match opened {
         Ok((handle, ws)) => {
             opener::Windows::register(cx, handle, ws.downgrade());
+            // The close button asks first when the window has unsaved files.
+            let _ = handle.update(cx, |_, window, cx| {
+                window.on_window_should_close(cx, move |_, cx| workspace::should_close(handle, cx));
+            });
             cx.activate(true);
             let _ = handle.update(cx, |_, window, _| window.activate_window());
             log::info!("window opened ({} open)", opener::Windows::count(cx));

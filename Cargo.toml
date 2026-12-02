@@ -35,6 +35,10 @@ http = "1"
 lsp-types = { version = "0.97", features = ["proposed"] }
 regex = "1"
 similar = "2"
+# Already built for HTTPS; Live Share uses it to encrypt sessions.
+ring = "0.17"
+# Already in the tree; process groups for extension timeouts.
+libc = "0.2"
 yrs = "0.25"
 base64 = "0.22"
 

@@ -79,6 +79,8 @@ pub struct RemoteState {
     pub pushing: usize,
     /// Projects already offered "Reopen in Container".
     offered: HashSet<PathBuf>,
+    /// devcontainer.json contents the user agreed to start this session.
+    approved: HashSet<String>,
 }
 
 impl Workspace {
@@ -288,13 +290,44 @@ impl Workspace {
             self.note(Notification::error("Docker isn't installed. Install Docker Desktop, OrbStack or Colima."), window, cx);
             return;
         };
-        let dc = match std::fs::read_to_string(&config).map_err(|e| e.to_string()).and_then(|t| devcontainer::parse(&t, &config, &root)) {
+        let text = match std::fs::read_to_string(&config) {
+            Ok(t) => t,
+            Err(e) => {
+                self.note(Notification::error(e.to_string()), window, cx);
+                return;
+            }
+        };
+        let dc = match devcontainer::parse(&text, &config, &root) {
             Ok(dc) => dc,
             Err(e) => {
                 self.note(Notification::error(e), window, cx);
                 return;
             }
         };
+        // The config comes with the project: say what it will do outside a
+        // plain container before doing it.
+        let asks = devcontainer::disclosures(&dc);
+        if !asks.is_empty() && !self.remote.approved.contains(&text) {
+            let ws = cx.weak_entity();
+            let n = Notification::warning(format!(
+                "This project's devcontainer.json will {}. Only start it if you trust this project.",
+                asks.join("; ")
+            ))
+            .action(move |_, _, _| {
+                let (ws, text) = (ws.clone(), text.clone());
+                Button::new("start-container").small().primary().label("Start Container").on_click(move |_, window, cx| {
+                    if let Some(ws) = ws.upgrade() {
+                        let text = text.clone();
+                        ws.update(cx, |this, cx| {
+                            this.remote.approved.insert(text);
+                            this.reopen_in_container(rebuild, window, cx);
+                        });
+                    }
+                })
+            });
+            self.note(n, window, cx);
+            return;
+        }
         self.remote.busy = Some(if rebuild { "Rebuilding container…".into() } else { "Starting container…".into() });
         cx.notify();
         let (d, dc2, r) = (docker.clone(), dc.clone(), root.clone());

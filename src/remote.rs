@@ -138,14 +138,33 @@ pub fn parse_destination(input: &str) -> Option<(String, Option<u16>)> {
     Some((s.trim_end_matches(':').to_string(), None))
 }
 
-/// Shared-connection options. The socket lives in /tmp because macOS limits
-/// socket paths to ~104 bytes.
+/// Where the shared connection's socket lives: a folder only you can open
+/// (in QStar's cache), unless that path has spaces (ssh splits options on
+/// them) or is too long for a socket (~104 bytes on macOS; `%C` adds 40).
+pub fn control_path() -> String {
+    static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        if let Some(dir) = dirs::cache_dir().map(|d| d.join("qstar").join("ssh")) {
+            let s = dir.to_string_lossy().to_string();
+            if !s.contains(char::is_whitespace) && s.len() + 41 <= 100 && std::fs::create_dir_all(&dir).is_ok() {
+                use std::os::unix::fs::PermissionsExt as _;
+                if std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).is_ok() {
+                    return format!("{s}/%C");
+                }
+            }
+        }
+        "/tmp/qstar-ssh-%C".into()
+    })
+    .clone()
+}
+
+/// Shared-connection options.
 pub fn control_opts() -> Vec<String> {
     vec![
         "-o".into(),
         "ControlMaster=auto".into(),
         "-o".into(),
-        "ControlPath=/tmp/qstar-ssh-%C".into(),
+        format!("ControlPath={}", control_path()),
         "-o".into(),
         "ControlPersist=30m".into(),
         "-o".into(),
@@ -599,6 +618,26 @@ mod tests {
         assert!(pending(&mirror).is_empty());
         assert!(!pending_file(&mirror).exists());
         let _ = std::fs::remove_dir_all(&mirror);
+    }
+
+    #[test]
+    fn connection_socket_is_private() {
+        let path = control_path();
+        assert!(path.ends_with("/%C") || path == "/tmp/qstar-ssh-%C", "{path}");
+        assert!(!path.contains(char::is_whitespace));
+        assert!(path.len() - 2 + 40 <= 104, "{path} is too long for a socket");
+        if let Some(dir) = path.strip_suffix("/%C") {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(std::fs::metadata(dir).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        // ssh accepts the options as QStar passes them (-G only prints the
+        // resulting config; nothing connects).
+        let out = Command::new(ssh_bin()).arg("-G").args(ssh_args("qstar-test-host", Some(2222), true)).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let cfg = String::from_utf8_lossy(&out.stdout).to_lowercase();
+        let dir = path.trim_end_matches("%C").to_lowercase();
+        assert!(cfg.lines().any(|l| l.starts_with("controlpath ") && l.contains(dir.trim_end_matches('/'))), "{cfg}");
+        assert!(cfg.contains("controlmaster auto") && cfg.contains("port 2222"), "{cfg}");
     }
 
     #[test]

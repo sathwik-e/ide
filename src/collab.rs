@@ -6,14 +6,16 @@
 //! every machine with no conflicts and no central lock. The host relays
 //! updates between guests and keeps the files on disk.
 //!
-//! Transport: plain TCP with one JSON message per line. The token in the
-//! invite is required to join. Traffic isn't encrypted, so use it on a
-//! trusted network (or over a VPN such as Tailscale).
+//! Transport: TCP, one message per line. After a two-line handshake (each
+//! side sends a random nonce) both derive a per-connection key from the
+//! invite token (HKDF-SHA256), and every further line is a ChaCha20-Poly1305
+//! sealed JSON message with a per-direction counter as nonce. The token
+//! itself never crosses the network; a wrong token can't open the first
+//! sealed line, and tampered, replayed or reordered lines fail to open.
 
 use std::{
     collections::{HashMap, HashSet},
-    hash::{BuildHasher, Hasher},
-    io::{self, BufRead, BufReader, Read as _, Write},
+    io::{self, BufRead, BufReader, Write},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
     path::{Component, Path, PathBuf},
     sync::{
@@ -25,21 +27,26 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use ring::{
+    aead, hkdf,
+    rand::{SecureRandom as _, SystemRandom},
+};
 use serde::{Deserialize, Serialize};
 use yrs::{
     Doc, GetString, OffsetKind, Options, ReadTxn, StateVector, Text, TextRef, Transact, Update,
     updates::decoder::Decode,
 };
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 pub const DEFAULT_PORT: u16 = 7531;
 /// Files listed to guests, at most.
 pub const MAX_FILES: usize = 20_000;
 /// Longest first line (the hello) a connection may send before it has
 /// shown the token.
 const MAX_HELLO: usize = 4096;
-/// Longest message after that (a shared file is at most 8 MB, ~11 MB in base64).
-pub const MAX_LINE: usize = 24 * 1024 * 1024;
+/// Longest message after that (a shared file is at most 8 MB: ~11 MB in
+/// base64, ~15 MB once sealed and encoded again).
+pub const MAX_LINE: usize = 32 * 1024 * 1024;
 /// How long a new connection has to show the token.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// Connections still waiting to show the token, at most.
@@ -142,7 +149,16 @@ impl SharedDoc {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Msg {
-    Hello { protocol: u32, token: String, name: String },
+    /// (guest → host, in the clear) Start of the handshake.
+    Hello {
+        protocol: u32,
+        #[serde(default)]
+        nonce: Option<String>,
+    },
+    /// (host → guest, in the clear) The host's half of the handshake.
+    Challenge { nonce: String },
+    /// (guest → host, the first sealed line) Who's joining.
+    Join { name: String },
     Welcome { you: u32, host: String, peers: Vec<String>, files: Vec<String> },
     Denied { reason: String },
     /// A guest opened a file and needs its contents.
@@ -237,10 +253,94 @@ pub fn read_line_limited<R: BufRead>(r: &mut R, buf: &mut String, max: usize) ->
     Ok(n)
 }
 
-/// Compare without stopping at the first difference.
-fn same_secret(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+// ---------------------------------------------------------------- encryption
+
+const KEY_INFO: &[u8] = b"qstar live share v2";
+const TO_HOST: u8 = 1;
+const TO_GUEST: u8 = 2;
+const NONCE_LEN: usize = 16;
+
+fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut b = [0u8; N];
+    SystemRandom::new().fill(&mut b).expect("the system's random source failed");
+    b
+}
+
+/// One direction of a session: seals or opens lines in order.
+pub struct Cipher {
+    key: aead::LessSafeKey,
+    dir: u8,
+    seq: u64,
+}
+
+impl Cipher {
+    fn new(token: &str, salt: &[u8], dir: u8) -> Self {
+        let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, salt).extract(token.as_bytes());
+        let okm = prk.expand(&[KEY_INFO], &aead::CHACHA20_POLY1305).expect("HKDF length");
+        Self { key: aead::LessSafeKey::new(aead::UnboundKey::from(okm)), dir, seq: 0 }
+    }
+
+    fn nonce(&self) -> aead::Nonce {
+        let mut n = [0u8; 12];
+        n[0] = self.dir;
+        n[4..].copy_from_slice(&self.seq.to_be_bytes());
+        aead::Nonce::assume_unique_for_key(n)
+    }
+
+    /// Seal one message (without its newline) into a line (without one).
+    pub fn seal(&mut self, plain: &[u8]) -> String {
+        let mut buf = plain.to_vec();
+        self.key.seal_in_place_append_tag(self.nonce(), aead::Aad::empty(), &mut buf).expect("seal");
+        self.seq += 1;
+        b64(&buf)
+    }
+
+    /// Open the next line, or fail when it was sealed with another key,
+    /// changed, replayed or skipped.
+    pub fn open(&mut self, line: &str) -> Result<Vec<u8>, String> {
+        let mut buf = unb64(line.trim())?;
+        let plain = self
+            .key
+            .open_in_place(self.nonce(), aead::Aad::empty(), &mut buf)
+            .map_err(|_| "a message failed its integrity check".to_string())?
+            .to_vec();
+        self.seq += 1;
+        Ok(plain)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Side {
+    Host,
+    Guest,
+}
+
+/// (sending, receiving) ciphers for one connection.
+pub fn session(token: &str, guest_nonce: &[u8], host_nonce: &[u8], side: Side) -> (Cipher, Cipher) {
+    let salt = [guest_nonce, host_nonce].concat();
+    let to_host = Cipher::new(token, &salt, TO_HOST);
+    let to_guest = Cipher::new(token, &salt, TO_GUEST);
+    match side {
+        Side::Guest => (to_host, to_guest),
+        Side::Host => (to_guest, to_host),
+    }
+}
+
+fn nonce_from(s: Option<&str>) -> Option<Vec<u8>> {
+    unb64(s?).ok().filter(|n| n.len() == NONCE_LEN)
+}
+
+/// Next sealed message: `Err` when the connection should end (closed, too
+/// long, or a line that doesn't open); `Ok(None)` for one that opens but
+/// isn't a message this version knows.
+fn read_sealed<R: BufRead>(r: &mut R, line: &mut String, recv: &mut Cipher) -> Result<Option<Msg>, String> {
+    match read_line_limited(r, line, MAX_LINE) {
+        Ok(0) => return Err("closed".into()),
+        Ok(_) => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    let plain = recv.open(line)?;
+    Ok(serde_json::from_slice::<Msg>(&plain).ok())
 }
 
 /// What the network threads report to the window.
@@ -266,24 +366,16 @@ type EventTx = smol::channel::Sender<Event>;
 
 pub fn new_token() -> String {
     const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
-    // 16 characters from the system's random source (~79 bits).
-    let mut raw = [0u8; 32];
-    if std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut raw)).is_ok() {
-        // Rejection sampling keeps every character equally likely.
-        let limit = 256 - 256 % ALPHABET.len();
-        let token: String = raw.iter().filter(|&&b| (b as usize) < limit).take(16).map(|&b| ALPHABET[b as usize % ALPHABET.len()] as char).collect();
-        if token.len() == 16 {
-            return token;
-        }
+    // 16 characters from the system's random source (~79 bits). Rejection
+    // sampling keeps every character equally likely.
+    let limit = 256 - 256 % ALPHABET.len();
+    let mut token = String::new();
+    while token.len() < 16 {
+        let raw: [u8; 32] = random_bytes();
+        token.extend(raw.iter().filter(|&&b| (b as usize) < limit).map(|&b| ALPHABET[b as usize % ALPHABET.len()] as char));
     }
-    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
-    h.write_u32(std::process::id());
-    let a = h.finish();
-    let mut h2 = std::collections::hash_map::RandomState::new().build_hasher();
-    h2.write_u64(a);
-    let n = (a as u128) << 64 | h2.finish() as u128;
-    (0..12).map(|i| ALPHABET[((n >> (i * 7)) % ALPHABET.len() as u128) as usize] as char).collect()
+    token.truncate(16);
+    token
 }
 
 /// This Mac's address on the local network (no packets are sent).
@@ -309,11 +401,14 @@ pub fn parse_invite(s: &str) -> Option<(String, String)> {
     (!addr.is_empty() && !token.is_empty() && addr.contains(':')).then(|| (addr.to_string(), token.to_string()))
 }
 
-fn spawn_writer(mut stream: TcpStream) -> mpsc::Sender<String> {
+/// A thread that seals and sends each message line given to it, in order.
+fn spawn_writer(mut stream: TcpStream, mut send: Cipher) -> mpsc::Sender<String> {
     let (tx, rx) = mpsc::channel::<String>();
     std::thread::spawn(move || {
         for line in rx {
-            if stream.write_all(line.as_bytes()).is_err() {
+            let mut sealed = send.seal(line.trim_end().as_bytes());
+            sealed.push('\n');
+            if stream.write_all(sealed.as_bytes()).is_err() {
                 break;
             }
         }
@@ -492,14 +587,32 @@ fn serve_guest(
         let _ = stream.shutdown(Shutdown::Both);
         release();
     };
-    let (name, given) = match serde_json::from_str::<Msg>(first.trim()) {
-        Ok(Msg::Hello { protocol, token, name }) if protocol == PROTOCOL => (name, token),
+    let guest_nonce = match serde_json::from_str::<Msg>(first.trim()) {
+        Ok(Msg::Hello { protocol, nonce }) if protocol == PROTOCOL => match nonce_from(nonce.as_deref()) {
+            Some(n) => n,
+            None => return deny("Not a QStar collaboration client."),
+        },
         Ok(Msg::Hello { .. }) => return deny("This QStar is a different version; update both and try again."),
         _ => return deny("Not a QStar collaboration client."),
     };
-    if !same_secret(&given, &token) {
-        return deny("The invite link is wrong or has expired.");
+    let host_nonce: [u8; NONCE_LEN] = random_bytes();
+    {
+        let mut s = &stream;
+        if s.write_all(Msg::Challenge { nonce: b64(&host_nonce) }.line().as_bytes()).is_err() {
+            return release();
+        }
     }
+    let (send, mut recv) = session(&token, &guest_nonce, &host_nonce, Side::Host);
+    // The first sealed line only opens with the right token.
+    let mut join = String::new();
+    if read_line_limited(&mut reader, &mut join, MAX_HELLO).is_err() {
+        let _ = stream.shutdown(Shutdown::Both);
+        return release();
+    }
+    let name = match recv.open(&join).ok().and_then(|p| serde_json::from_slice::<Msg>(&p).ok()) {
+        Some(Msg::Join { name }) => name,
+        _ => return deny("The invite link is wrong or has expired."),
+    };
     if peers.lock().map(|p| p.len()).unwrap_or(0) >= MAX_GUESTS {
         return deny("The session is full.");
     }
@@ -510,7 +623,7 @@ fn serve_guest(
     let name: String = name.trim().chars().take(40).collect();
     let name = if name.is_empty() { format!("Guest {id}") } else { name };
     let Ok(write_half) = stream.try_clone() else { return };
-    let tx = spawn_writer(write_half);
+    let tx = spawn_writer(write_half, send);
     let list = files.lock().map(|f| f.order.clone()).unwrap_or_default();
     let mut people = names(&peers);
     people.push(name.clone());
@@ -531,11 +644,11 @@ fn serve_guest(
     };
     let mut line = String::new();
     loop {
-        match read_line_limited(&mut reader, &mut line, MAX_LINE) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let Ok(msg) = serde_json::from_str::<Msg>(line.trim()) else { continue };
+        let msg = match read_sealed(&mut reader, &mut line, &mut recv) {
+            Ok(Some(msg)) => msg,
+            Ok(None) => continue,
+            Err(_) => break,
+        };
         match msg {
             Msg::Open { path } => {
                 if let Some(path) = shared(&path) {
@@ -587,16 +700,30 @@ impl Guest {
             .map_err(|e| format!("couldn't reach {addr}: {e}. Is the host still sharing, and on the same network?"))?;
         let _ = stream.set_nodelay(true);
         let mut w = stream.try_clone().map_err(|e| e.to_string())?;
-        w.write_all(Msg::Hello { protocol: PROTOCOL, token, name: name.into() }.line().as_bytes())
+        let guest_nonce: [u8; NONCE_LEN] = random_bytes();
+        w.write_all(Msg::Hello { protocol: PROTOCOL, nonce: Some(b64(&guest_nonce)) }.line().as_bytes())
             .map_err(|e| e.to_string())?;
         let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
         let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
-        let mut first = String::new();
-        read_line_limited(&mut reader, &mut first, MAX_LINE).map_err(|e| format!("no answer from the host: {e}"))?;
-        let welcome = match serde_json::from_str::<Msg>(first.trim()) {
-            Ok(Msg::Welcome { host, peers, files, .. }) => Event::Welcome { host, peers, files },
+        let mut line = String::new();
+        read_line_limited(&mut reader, &mut line, MAX_HELLO).map_err(|e| format!("no answer from the host: {e}"))?;
+        let host_nonce = match serde_json::from_str::<Msg>(line.trim()) {
+            Ok(Msg::Challenge { nonce }) => nonce_from(Some(&nonce)).ok_or("The host sent something unexpected")?,
             Ok(Msg::Denied { reason }) => return Err(reason),
-            _ => return Err("The host sent something unexpected".into()),
+            _ => return Err("The host sent something unexpected (is it an older QStar? Update both.)".into()),
+        };
+        let (mut send, mut recv) = session(&token, &guest_nonce, &host_nonce, Side::Guest);
+        let mut join = send.seal(Msg::Join { name: name.into() }.line().trim_end().as_bytes());
+        join.push('\n');
+        w.write_all(join.as_bytes()).map_err(|e| e.to_string())?;
+        read_line_limited(&mut reader, &mut line, MAX_LINE).map_err(|e| format!("no answer from the host: {e}"))?;
+        // A refusal comes in the clear; anything else must open with our key.
+        if let Ok(Msg::Denied { reason }) = serde_json::from_str::<Msg>(line.trim()) {
+            return Err(reason);
+        }
+        let welcome = match recv.open(&line).ok().and_then(|p| serde_json::from_slice::<Msg>(&p).ok()) {
+            Some(Msg::Welcome { host, peers, files, .. }) => Event::Welcome { host, peers, files },
+            _ => return Err("The host couldn't prove it has this invite link, so QStar didn't connect.".into()),
         };
         let _ = stream.set_read_timeout(None);
         let (etx, erx) = smol::channel::unbounded();
@@ -605,12 +732,18 @@ impl Guest {
         let closing2 = closing.clone();
         std::thread::spawn(move || {
             let mut line = String::new();
+            let mut ended = "The host ended the session or the connection dropped.".to_string();
             loop {
-                match read_line_limited(&mut reader, &mut line, MAX_LINE) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {}
-                }
-                let Ok(msg) = serde_json::from_str::<Msg>(line.trim()) else { continue };
+                let msg = match read_sealed(&mut reader, &mut line, &mut recv) {
+                    Ok(Some(msg)) => msg,
+                    Ok(None) => continue,
+                    Err(e) => {
+                        if e.contains("integrity") {
+                            ended = "The connection was tampered with, so QStar left the session.".into();
+                        }
+                        break;
+                    }
+                };
                 // The host is trusted with the files' contents, never with
                 // where they go: anything but a plain relative path is dropped.
                 let event = match msg {
@@ -627,10 +760,10 @@ impl Guest {
                 }
             }
             if !closing2.load(Ordering::SeqCst) {
-                let _ = etx.send_blocking(Event::Closed("The host ended the session or the connection dropped.".into()));
+                let _ = etx.send_blocking(Event::Closed(ended));
             }
         });
-        let tx = spawn_writer(w);
+        let tx = spawn_writer(w, send);
         Ok((Guest { addr, tx, stream, closing }, erx))
     }
 
@@ -751,7 +884,6 @@ mod tests {
         let t = new_token();
         assert_eq!(t.len(), 16);
         assert!(t.bytes().all(|b| b"abcdefghjkmnpqrstuvwxyz23456789".contains(&b)));
-        assert!(same_secret("abc", "abc") && !same_secret("abc", "abd") && !same_secret("abc", "abcd"));
     }
 
     #[test]
@@ -762,15 +894,12 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            let mut r = BufReader::new(stream.try_clone().unwrap());
-            let mut hello = String::new();
-            r.read_line(&mut hello).unwrap();
-            let mut w = stream;
+            let (mut send, mut w) = fake_host_handshake(&stream, "t");
             let state = b64(&SharedDoc::from_text("pwned").state());
-            let mut out = Msg::Welcome { you: 1, host: "evil".into(), peers: vec![], files: vec![] }.line();
+            let mut out = sealed(&mut send, &Msg::Welcome { you: 1, host: "evil".into(), peers: vec![], files: vec![] });
             for path in ["/tmp/qstar-evil", "../../.zshrc", "a/../../b", "ok.txt"] {
-                out.push_str(&Msg::Sync { path: path.into(), state: state.clone() }.line());
-                out.push_str(&Msg::Update { path: path.into(), update: state.clone(), from: 0 }.line());
+                out.push_str(&sealed(&mut send, &Msg::Sync { path: path.into(), state: state.clone() }));
+                out.push_str(&sealed(&mut send, &Msg::Update { path: path.into(), update: state.clone(), from: 0 }));
             }
             w.write_all(out.as_bytes()).unwrap();
             std::thread::sleep(Duration::from_millis(500));
@@ -837,6 +966,128 @@ mod tests {
         let (_g, ev) = Guest::connect(&link, "Ann").unwrap();
         assert!(matches!(next(&ev), Event::Welcome { .. }));
         assert!(matches!(next(&hev), Event::Joined(n) if n == "Ann"));
+    }
+
+    fn sealed(send: &mut Cipher, m: &Msg) -> String {
+        let mut l = send.seal(m.line().trim_end().as_bytes());
+        l.push('\n');
+        l
+    }
+
+    /// The host's side of the handshake, done by hand (for hostile hosts).
+    fn fake_host_handshake(stream: &TcpStream, token: &str) -> (Cipher, TcpStream) {
+        let mut r = BufReader::new(stream.try_clone().unwrap());
+        let mut w = stream.try_clone().unwrap();
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        let gn = match serde_json::from_str::<Msg>(line.trim()).unwrap() {
+            Msg::Hello { nonce, .. } => nonce_from(nonce.as_deref()).unwrap(),
+            m => panic!("{m:?}"),
+        };
+        let hn: [u8; NONCE_LEN] = random_bytes();
+        w.write_all(Msg::Challenge { nonce: b64(&hn) }.line().as_bytes()).unwrap();
+        let (send, mut recv) = session(token, &gn, &hn, Side::Host);
+        line.clear();
+        r.read_line(&mut line).unwrap();
+        assert!(matches!(serde_json::from_slice::<Msg>(&recv.open(&line).unwrap()).unwrap(), Msg::Join { .. }));
+        (send, w)
+    }
+
+    /// A TCP relay to `port` that records everything it carries, and can
+    /// change one character in the `tamper`-th line the host sends.
+    fn relay(port: u16, tamper: Option<usize>) -> (u16, Arc<Mutex<Vec<u8>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let relay_port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        std::thread::spawn(move || {
+            let (guest, _) = listener.accept().unwrap();
+            let host = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let pump = move |mut from: TcpStream, mut to: TcpStream, seen: Arc<Mutex<Vec<u8>>>, tamper: Option<usize>| {
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    let (mut lines, mut done) = (0usize, false);
+                    loop {
+                        let n = match std::io::Read::read(&mut from, &mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => n,
+                        };
+                        for b in &mut buf[..n] {
+                            if *b == b'\n' {
+                                lines += 1;
+                            } else if !done && Some(lines + 1) == tamper && b.is_ascii_alphanumeric() {
+                                *b = if *b == b'A' { b'B' } else { b'A' };
+                                done = true;
+                            }
+                        }
+                        seen.lock().unwrap().extend_from_slice(&buf[..n]);
+                        if to.write_all(&buf[..n]).is_err() {
+                            break;
+                        }
+                    }
+                    let _ = to.shutdown(Shutdown::Both);
+                });
+            };
+            pump(guest.try_clone().unwrap(), host.try_clone().unwrap(), seen2.clone(), None);
+            pump(host, guest, seen2, tamper);
+        });
+        (relay_port, seen)
+    }
+
+    #[test]
+    fn nothing_readable_crosses_the_wire() {
+        let (host, hev) = Host::start(0, "Host".into(), vec!["plans/notes.txt".into()]).unwrap();
+        let (port, seen) = relay(host.port, None);
+        let (g, ev) = Guest::connect(&invite("127.0.0.1", port, &host.token), "Ann").unwrap();
+        assert!(matches!(next(&ev), Event::Welcome { files, .. } if files == vec!["plans/notes.txt"]));
+        assert!(matches!(next(&hev), Event::Joined(_)));
+        assert!(matches!(next(&hev), Event::Peers(_)));
+        g.send(&Msg::Open { path: "plans/notes.txt".into() });
+        let peer = match next(&hev) {
+            Event::OpenRequest { peer, .. } => peer,
+            e => panic!("{e:?}"),
+        };
+        host.send_to(peer, &Msg::Sync { path: "plans/notes.txt".into(), state: b64(&SharedDoc::from_text("TOP SECRET PLANS").state()) });
+        match next(&ev) {
+            Event::Synced { state, .. } => assert_eq!(SharedDoc::from_state(&state).unwrap().text(), "TOP SECRET PLANS"),
+            e => panic!("{e:?}"),
+        }
+        let wire = String::from_utf8_lossy(&seen.lock().unwrap()).to_string();
+        for secret in ["TOP SECRET", "notes.txt", "Ann", host.token.as_str()] {
+            assert!(!wire.contains(secret), "{secret:?} was readable on the wire");
+        }
+        assert!(wire.contains("\"challenge\""), "the handshake is the only clear text");
+    }
+
+    #[test]
+    fn tampered_messages_end_the_session() {
+        let (host, hev) = Host::start(0, "Host".into(), vec!["a.txt".into()]).unwrap();
+        // Host lines: 1 challenge, 2 welcome, 3 the next message (tampered).
+        let (port, _) = relay(host.port, Some(3));
+        let (_g, ev) = Guest::connect(&invite("127.0.0.1", port, &host.token), "Ann").unwrap();
+        assert!(matches!(next(&ev), Event::Welcome { .. }));
+        assert!(matches!(next(&hev), Event::Joined(_)));
+        assert!(matches!(next(&hev), Event::Peers(_)));
+        host.broadcast(&Msg::Update { path: "a.txt".into(), update: b64(&SharedDoc::from_text("x").state()), from: 0 }, None);
+        match next(&ev) {
+            Event::Closed(reason) => assert!(reason.contains("tampered"), "{reason}"),
+            e => panic!("a changed message got through: {e:?}"),
+        }
+    }
+
+    #[test]
+    fn wrong_tokens_and_old_versions_are_refused() {
+        let (host, _hev) = Host::start(0, "Host".into(), vec![]).unwrap();
+        match Guest::connect(&invite("127.0.0.1", host.port, "abcdefghjkmnpqrs"), "x") {
+            Err(e) => assert!(e.contains("wrong"), "{e}"),
+            Ok(_) => panic!("a wrong token was accepted"),
+        }
+        // A protocol-1 QStar (token in the clear) is told to update.
+        let mut old = TcpStream::connect(("127.0.0.1", host.port)).unwrap();
+        old.write_all(b"{\"t\":\"hello\",\"protocol\":1,\"token\":\"x\",\"name\":\"y\"}\n").unwrap();
+        let mut reply = String::new();
+        BufReader::new(old).read_line(&mut reply).unwrap();
+        assert!(reply.contains("different version"), "{reply}");
     }
 
     fn next(events: &Events) -> Event {

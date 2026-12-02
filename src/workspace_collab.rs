@@ -101,7 +101,7 @@ impl Workspace {
                 self.listen(events, window, cx);
                 self.collab_note(
                     Notification::success(format!(
-                        "Sharing. The invite link is copied: {link}  Send it to people on your network; they open the palette and run \u{201c}Live Share: Join Session\u{201d}. Traffic isn't encrypted, so only share on a network you trust."
+                        "Sharing. The invite link is copied: {link}  Send it to people on your network; they open the palette and run \u{201c}Live Share: Join Session\u{201d}. The session is encrypted, but anyone with the link can join, so send it only to them."
                     )),
                     window,
                     cx,

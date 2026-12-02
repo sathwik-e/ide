@@ -15,7 +15,7 @@
 //! script is already a working tool.
 
 use std::{
-    io::{Read as _, Write as _},
+    io::Write as _,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -239,8 +239,23 @@ pub fn parse_output(stdout: &str) -> Result<Vec<Action>, String> {
 
 /// Run one shell line with `request` on stdin. Blocking: call it off the UI thread.
 pub fn invoke(plugin: &Plugin, run: &str, request: &Request) -> Result<Vec<Action>, String> {
+    invoke_with(plugin, run, request, TIMEOUT)
+}
+
+/// Kill the command and everything it started (it runs in its own group).
+fn kill_group(pid: u32) {
+    // SAFETY: plain syscall on a process group id we created.
+    unsafe {
+        libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+    }
+}
+
+fn invoke_with(plugin: &Plugin, run: &str, request: &Request, timeout: Duration) -> Result<Vec<Action>, String> {
+    use std::os::unix::process::CommandExt as _;
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
     let mut cmd = Command::new(&shell);
+    // Its own process group, so a timeout stops what it started too.
+    cmd.process_group(0);
     // A login shell so tools from Homebrew, nvm, pyenv… are on PATH even when
     // QStar was started from the Dock.
     cmd.arg("-lc").arg(run);
@@ -257,45 +272,52 @@ pub fn invoke(plugin: &Plugin, run: &str, request: &Request) -> Result<Vec<Actio
         cmd.env("QSTAR_FILE", file);
     }
     let mut child = cmd.spawn().map_err(|e| format!("couldn't start `{run}`: {e}"))?;
+    let pid = child.id();
     let input = serde_json::to_vec(request).unwrap_or_default();
-    let mut stdin = child.stdin.take();
-    let writer = std::thread::spawn(move || {
-        if let Some(stdin) = stdin.as_mut() {
+    // The writer isn't joined: a command that never reads stdin mustn't
+    // hold us up (the write fails once its group is gone).
+    if let Some(mut stdin) = child.stdin.take() {
+        std::thread::spawn(move || {
             let _ = stdin.write_all(&input);
-        }
-    });
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
-    let out_reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        if let Some(o) = stdout.as_mut() {
-            let _ = o.read_to_string(&mut s);
-        }
-        s
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        if let Some(e) = stderr.as_mut() {
-            let _ = e.read_to_string(&mut s);
-        }
-        s
-    });
+        });
+    }
+    let reader = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_string(&mut s);
+            }
+            let _ = tx.send(s);
+        });
+        rx
+    };
+    let out_rx = reader(child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
+    let err_rx = reader(child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() > TIMEOUT => {
-                let _ = child.kill();
+            Ok(None) if started.elapsed() > timeout => {
+                kill_group(pid);
                 let _ = child.wait();
-                return Err(format!("`{run}` took longer than {}s and was stopped", TIMEOUT.as_secs()));
+                return Err(format!("`{run}` took longer than {}s and was stopped", timeout.as_secs()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(15)),
             Err(e) => return Err(e.to_string()),
         }
     };
-    let _ = writer.join();
-    let out = out_reader.join().unwrap_or_default();
-    let err = err_reader.join().unwrap_or_default();
+    // Something it left running in the background may still hold the
+    // output open; give it a moment, then stop it.
+    let collect = |rx: &std::sync::mpsc::Receiver<String>| match rx.recv_timeout(Duration::from_secs(2)) {
+        Ok(s) => s,
+        Err(_) => {
+            kill_group(pid);
+            rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default()
+        }
+    };
+    let out = collect(&out_rx);
+    let err = collect(&err_rx);
     if !status.success() {
         let detail = err.trim();
         let detail = if detail.is_empty() { out.trim() } else { detail };
@@ -413,6 +435,9 @@ pub fn folder_for_git(url: &str) -> Option<String> {
 
 /// Clone an extension from git. Blocking.
 pub fn install_git(root: &Path, url: &str) -> Result<PathBuf, String> {
+    if url.trim().starts_with('-') {
+        return Err("That doesn't look like a git URL".into());
+    }
     let folder = folder_for_git(url).ok_or("That doesn't look like a git URL")?;
     let dest = root.join(&folder);
     if dest.exists() {
@@ -421,7 +446,7 @@ pub fn install_git(root: &Path, url: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let git = crate::formatter::find_tool("git").unwrap_or_else(|| PathBuf::from("git"));
     let out = Command::new(git)
-        .args(["clone", "--depth", "1", url.trim()])
+        .args(["clone", "--depth", "1", "--", url.trim()])
         .arg(&dest)
         .output()
         .map_err(|e| format!("couldn't run git: {e}"))?;
@@ -504,6 +529,22 @@ mod tests {
         assert!(err.contains("broken"), "{err}");
         let plain = invoke(&p, "cat >/dev/null; echo \"$QSTAR_EVENT\"", &req).unwrap();
         assert_eq!(plain, vec![Action::Notify { message: "command".into(), level: None, title: None }]);
+
+        // A timeout stops what the command started, not just the shell.
+        let marker = root.join("still-running");
+        let slow = format!("(sleep 3; touch '{}') & sleep 60", marker.display());
+        let t = Instant::now();
+        let err = invoke_with(&p, &slow, &req, Duration::from_secs(1)).unwrap_err();
+        assert!(err.contains("stopped"), "{err}");
+        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+        std::thread::sleep(Duration::from_secs(4));
+        assert!(!marker.exists(), "a background process outlived the timeout");
+        // A background process holding the output doesn't make us wait for it.
+        let t = Instant::now();
+        let quick = invoke_with(&p, "cat >/dev/null; (sleep 30) & echo done", &req, Duration::from_secs(20)).unwrap();
+        assert_eq!(quick, vec![Action::Notify { message: "done".into(), level: None, title: None }]);
+        assert!(t.elapsed() < Duration::from_secs(6), "waited {:?} for a background process", t.elapsed());
+        assert!(install_git(&root, "--upload-pack=touch /tmp/x").is_err());
 
         if Command::new("python3").arg("--version").output().is_ok() {
             let req = Request {

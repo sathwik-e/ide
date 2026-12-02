@@ -481,4 +481,92 @@ impl Workspace {
         })
         .detach();
     }
+
+    /// `qstar --selftest-misc`: extension replies with several edits, and
+    /// the unsaved-changes dialog on ⌘Q and on a window's close button. Ends
+    /// by pressing Enter (Save All), so QStar saves and quits; the caller
+    /// checks the file on disk.
+    pub(super) fn misc_selftest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::component::WindowExt as _;
+        let dir = std::env::temp_dir().join(format!("qstar-misc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let file = dir.join("draft.txt");
+        std::fs::write(&file, "abc\n").unwrap();
+        // This process only (nothing is written to settings.json): no
+        // auto-save, so the edit stays unsaved until the dialog saves it.
+        let mut settings = crate::settings::Settings::get(cx).clone();
+        settings.auto_save = false;
+        settings.format_on_save = false;
+        cx.set_global(settings);
+        self.set_root(Some(dir.clone()), window, cx);
+        self.open_path(file.clone(), window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let mut report: Vec<(bool, String)> = Vec::new();
+            let wait = |ms: u64| smol::Timer::after(Duration::from_millis(ms));
+            wait(500).await;
+            let (id, editor) = this.update(cx, |this, _| this.active_text()).unwrap().unwrap();
+
+            // An extension reply with two edits applies both.
+            let _ = this.update_in(cx, |this, window, cx| {
+                editor.update(cx, |e, cx| e.set_selected_range(1..2, cx));
+                let sent = Some(editor.read(cx).value().to_string());
+                let actions = vec![
+                    crate::plugins::Action::ReplaceSelection { text: "B".into() },
+                    crate::plugins::Action::Insert { text: "!".into() },
+                ];
+                this.apply_plugin_actions("Test", Some(id), sent, actions, window, cx);
+            });
+            wait(200).await;
+            let text = this.update(cx, |_, cx| editor.read(cx).value().to_string()).unwrap();
+            report.push((text == "aB!c\n", format!("an extension reply with two edits applies both ({text:?})")));
+
+            let dirty = this.update(cx, |this, _| this.unsaved().total()).unwrap();
+            let has_dialog = |cx: &mut AsyncWindowContext| cx.update(|window, cx| window.has_active_dialog(cx)).unwrap_or(false);
+            let key = |cx: &mut AsyncWindowContext, k: &'static str| {
+                let Ok(k) = Keystroke::parse(k) else { return };
+                let _ = cx.update(|window, cx| window.dispatch_keystroke(k, cx));
+            };
+
+            // ⌘Q with an unsaved file asks instead of quitting.
+            let _ = cx.update(|window, cx| window.dispatch_action(Box::new(super::Quit), cx));
+            wait(600).await;
+            let asking = has_dialog(cx);
+            let on_disk = std::fs::read_to_string(&file).unwrap_or_default();
+            report.push((dirty == 1 && asking && on_disk == "abc\n", format!("⌘Q with an unsaved file asks first (unsaved {dirty}, dialog {asking}, disk {on_disk:?})")));
+
+            // Esc keeps working: no quit, nothing saved or lost.
+            key(cx, "escape");
+            wait(600).await;
+            let still = this.update(cx, |this, _| this.unsaved().total()).unwrap();
+            let closed = !has_dialog(cx);
+            report.push((closed && still == 1, format!("Esc closes the dialog and keeps the change (dialog closed {closed}, unsaved {still})")));
+
+            // The close button asks the same way.
+            let handle = cx.update(|window, _| window.window_handle()).unwrap();
+            let may_close = cx.update(|_, cx| super::should_close(handle, cx)).unwrap();
+            wait(600).await;
+            let asking = has_dialog(cx);
+            report.push((!may_close && asking, format!("closing the window with an unsaved file asks first (closed {may_close}, dialog {asking})")));
+            key(cx, "escape");
+            wait(600).await;
+
+            let failed = report.iter().filter(|(ok, _)| !ok).count();
+            let mut out = String::new();
+            for (ok, line) in &report {
+                let line = format!("{} {line}", if *ok { "PASS" } else { "FAIL" });
+                log::info!("selftest: {line}");
+                out.push_str(&line);
+                out.push('\n');
+            }
+            out.push_str(&format!("{} passed, {failed} failed\n", report.len() - failed));
+            let _ = std::fs::write(std::env::temp_dir().join("qstar-misc-report.txt"), out);
+            // ⌘Q again and Enter (Save All): QStar saves draft.txt and quits.
+            let _ = cx.update(|window, cx| window.dispatch_action(Box::new(super::Quit), cx));
+            wait(600).await;
+            key(cx, "enter");
+        })
+        .detach();
+    }
 }

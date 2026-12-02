@@ -241,11 +241,11 @@ impl Workspace {
         .detach();
     }
 
-    fn apply_plugin_actions(
+    pub(super) fn apply_plugin_actions(
         &mut self,
         label: &str,
         id: Option<u64>,
-        sent: Option<String>,
+        mut sent: Option<String>,
         actions: Vec<PluginAction>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -277,6 +277,8 @@ impl Workspace {
                         e.replace_text_in_ranges(&[(range.clone(), text)], window, cx);
                         e.set_selected_range(range.start..end, cx);
                     });
+                    // Later edits in the same reply build on this one.
+                    sent = Some(editor.read(cx).value().to_string());
                 }
                 PluginAction::Insert { text } => {
                     let Some(editor) = &editor else { continue };
@@ -289,6 +291,7 @@ impl Workspace {
                         e.replace_text_in_ranges(&[(at..at, text.clone())], window, cx);
                         e.set_selected_range(at + text.len()..at + text.len(), cx);
                     });
+                    sent = Some(editor.read(cx).value().to_string());
                 }
                 PluginAction::ReplaceDocument { text } => {
                     let Some(id) = id.filter(|_| editor.is_some()) else { continue };
@@ -297,6 +300,7 @@ impl Workspace {
                         continue;
                     }
                     self.ext_replace_text(id, text, window, cx);
+                    sent = editor.as_ref().map(|e| e.read(cx).value().to_string());
                 }
                 PluginAction::Notify { message, level, title } => {
                     let note = match level.as_deref() {

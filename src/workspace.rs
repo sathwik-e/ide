@@ -31,6 +31,9 @@ mod split_glue;
 mod debug_glue;
 #[path = "workspace_selftest.rs"]
 mod selftest_glue;
+#[path = "workspace_quit.rs"]
+mod quit_glue;
+pub use quit_glue::{request_quit, should_close};
 #[path = "workspace_prompt.rs"]
 mod prompt_glue;
 #[path = "workspace_plugins.rs"]
@@ -754,6 +757,10 @@ impl Workspace {
                 this.ext_start(cx);
                 this.spawn_terminal(None, false, window, cx);
                 this.features_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-misc") {
+                this.misc_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-update") {
