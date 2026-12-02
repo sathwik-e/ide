@@ -11,13 +11,14 @@
 //! trusted network (or over a VPN such as Tailscale).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     hash::{BuildHasher, Hasher},
-    io::{BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read as _, Write},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
+    path::{Component, Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
         mpsc,
     },
     time::Duration,
@@ -34,6 +35,17 @@ pub const PROTOCOL: u32 = 1;
 pub const DEFAULT_PORT: u16 = 7531;
 /// Files listed to guests, at most.
 pub const MAX_FILES: usize = 20_000;
+/// Longest first line (the hello) a connection may send before it has
+/// shown the token.
+const MAX_HELLO: usize = 4096;
+/// Longest message after that (a shared file is at most 8 MB, ~11 MB in base64).
+pub const MAX_LINE: usize = 24 * 1024 * 1024;
+/// How long a new connection has to show the token.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+/// Connections still waiting to show the token, at most.
+const MAX_PENDING: usize = 16;
+/// People in one session (besides the host), at most.
+pub const MAX_GUESTS: usize = 32;
 
 // --------------------------------------------------------------------- text
 
@@ -172,6 +184,65 @@ pub fn safe_rel(path: &str) -> Option<String> {
     ok.then_some(p)
 }
 
+/// `rel` inside `root`, or `None` when it isn't a plain relative path or a
+/// symlink on the way leads out of `root`. Parts that don't exist yet are
+/// fine (they'll be created as ordinary folders and files).
+pub fn resolve_in(root: &Path, rel: &str) -> Option<PathBuf> {
+    let rel = safe_rel(rel)?;
+    let root = root.canonicalize().ok()?;
+    let mut at = root.clone();
+    for part in Path::new(&rel).components() {
+        let Component::Normal(name) = part else { return None };
+        at.push(name);
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                // Dangling, or pointing outside: refuse.
+                let real = at.canonicalize().ok()?;
+                if !real.starts_with(&root) {
+                    return None;
+                }
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    Some(root.join(rel))
+}
+
+/// Read one line of at most `max` bytes into `buf` (cleared first).
+/// Longer lines are an error, so a peer can't make us buffer without end.
+pub fn read_line_limited<R: BufRead>(r: &mut R, buf: &mut String, max: usize) -> io::Result<usize> {
+    buf.clear();
+    let mut bytes = Vec::new();
+    loop {
+        let available = r.fill_buf()?;
+        if available.is_empty() {
+            break;
+        }
+        let (take, done) = match available.iter().position(|&b| b == b'\n') {
+            Some(i) => (i + 1, true),
+            None => (available.len(), false),
+        };
+        if bytes.len() + take > max {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "message too long"));
+        }
+        bytes.extend_from_slice(&available[..take]);
+        r.consume(take);
+        if done {
+            break;
+        }
+    }
+    let n = bytes.len();
+    buf.push_str(&String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not UTF-8"))?);
+    Ok(n)
+}
+
+/// Compare without stopping at the first difference.
+fn same_secret(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
 /// What the network threads report to the window.
 #[derive(Debug)]
 pub enum Event {
@@ -194,6 +265,17 @@ pub type Events = smol::channel::Receiver<Event>;
 type EventTx = smol::channel::Sender<Event>;
 
 pub fn new_token() -> String {
+    const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
+    // 16 characters from the system's random source (~79 bits).
+    let mut raw = [0u8; 32];
+    if std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut raw)).is_ok() {
+        // Rejection sampling keeps every character equally likely.
+        let limit = 256 - 256 % ALPHABET.len();
+        let token: String = raw.iter().filter(|&&b| (b as usize) < limit).take(16).map(|&b| ALPHABET[b as usize % ALPHABET.len()] as char).collect();
+        if token.len() == 16 {
+            return token;
+        }
+    }
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
     h.write_u32(std::process::id());
@@ -201,7 +283,6 @@ pub fn new_token() -> String {
     let mut h2 = std::collections::hash_map::RandomState::new().build_hasher();
     h2.write_u64(a);
     let n = (a as u128) << 64 | h2.finish() as u128;
-    const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
     (0..12).map(|i| ALPHABET[((n >> (i * 7)) % ALPHABET.len() as u128) as usize] as char).collect()
 }
 
@@ -249,11 +330,25 @@ struct Peer {
     stream: TcpStream,
 }
 
+/// The files the host shares: guests may open, edit and save only these.
+#[derive(Default)]
+struct FileList {
+    order: Vec<String>,
+    set: HashSet<String>,
+}
+
+impl FileList {
+    fn new(files: Vec<String>) -> Self {
+        let set = files.iter().cloned().collect();
+        Self { order: files, set }
+    }
+}
+
 pub struct Host {
     pub port: u16,
     pub token: String,
     peers: Arc<Mutex<HashMap<u32, Peer>>>,
-    files: Arc<Mutex<Vec<String>>>,
+    files: Arc<Mutex<FileList>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -270,20 +365,28 @@ impl Host {
             port,
             token: token.clone(),
             peers: Arc::default(),
-            files: Arc::new(Mutex::new(files)),
+            files: Arc::new(Mutex::new(FileList::new(files))),
             stop: Arc::default(),
         };
         let (peers, files, stop) = (host.peers.clone(), host.files.clone(), host.stop.clone());
         let next = Arc::new(AtomicU32::new(1));
+        let pending = Arc::new(AtomicUsize::new(0));
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 if stop.load(Ordering::SeqCst) {
                     break;
                 }
                 let Ok(stream) = stream else { continue };
-                let (peers, files, etx, token, name, next) =
-                    (peers.clone(), files.clone(), etx.clone(), token.clone(), name.clone(), next.clone());
-                std::thread::spawn(move || serve_guest(stream, peers, files, etx, token, name, next));
+                // Too many connections that haven't shown the token yet:
+                // drop new ones instead of piling up threads.
+                if pending.fetch_add(1, Ordering::SeqCst) >= MAX_PENDING {
+                    pending.fetch_sub(1, Ordering::SeqCst);
+                    let _ = stream.shutdown(Shutdown::Both);
+                    continue;
+                }
+                let (peers, files, etx, token, name, next, pending) =
+                    (peers.clone(), files.clone(), etx.clone(), token.clone(), name.clone(), next.clone(), pending.clone());
+                std::thread::spawn(move || serve_guest(stream, peers, files, etx, token, name, next, pending));
             }
         });
         Ok((host, erx))
@@ -291,7 +394,7 @@ impl Host {
 
     pub fn set_files(&self, files: Vec<String>) {
         if let Ok(mut f) = self.files.lock() {
-            *f = files;
+            *f = FileList::new(files);
         }
     }
 
@@ -342,82 +445,118 @@ fn names(peers: &Mutex<HashMap<u32, Peer>>) -> Vec<String> {
     v
 }
 
+#[allow(clippy::too_many_arguments)]
 fn serve_guest(
     stream: TcpStream,
     peers: Arc<Mutex<HashMap<u32, Peer>>>,
-    files: Arc<Mutex<Vec<String>>>,
+    files: Arc<Mutex<FileList>>,
     etx: EventTx,
     token: String,
     host_name: String,
     next: Arc<AtomicU32>,
+    pending: Arc<AtomicUsize>,
 ) {
+    // Until the token checks out this connection counts as pending, and it
+    // gets HELLO_TIMEOUT in total (not per read) to show it.
+    let authed = Arc::new(AtomicBool::new(false));
+    let release = {
+        let pending = pending.clone();
+        let released = Arc::new(AtomicBool::new(false));
+        move || {
+            if !released.swap(true, Ordering::SeqCst) {
+                pending.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+    };
+    if let Ok(watch) = stream.try_clone() {
+        let authed = authed.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(HELLO_TIMEOUT);
+            if !authed.load(Ordering::SeqCst) {
+                let _ = watch.shutdown(Shutdown::Both);
+            }
+        });
+    }
     let _ = stream.set_nodelay(true);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let Ok(read_half) = stream.try_clone() else { return };
+    let _ = stream.set_read_timeout(Some(HELLO_TIMEOUT));
+    let Ok(read_half) = stream.try_clone() else { return release() };
     let mut reader = BufReader::new(read_half);
     let mut first = String::new();
-    if reader.read_line(&mut first).is_err() {
-        return;
+    if read_line_limited(&mut reader, &mut first, MAX_HELLO).is_err() {
+        let _ = stream.shutdown(Shutdown::Both);
+        return release();
     }
     let deny = |reason: &str| {
         let mut s = &stream;
         let _ = s.write_all(Msg::Denied { reason: reason.into() }.line().as_bytes());
         let _ = stream.shutdown(Shutdown::Both);
+        release();
     };
     let (name, given) = match serde_json::from_str::<Msg>(first.trim()) {
         Ok(Msg::Hello { protocol, token, name }) if protocol == PROTOCOL => (name, token),
         Ok(Msg::Hello { .. }) => return deny("This QStar is a different version; update both and try again."),
         _ => return deny("Not a QStar collaboration client."),
     };
-    if given != token {
+    if !same_secret(&given, &token) {
         return deny("The invite link is wrong or has expired.");
     }
+    if peers.lock().map(|p| p.len()).unwrap_or(0) >= MAX_GUESTS {
+        return deny("The session is full.");
+    }
+    authed.store(true, Ordering::SeqCst);
+    release();
     let _ = stream.set_read_timeout(None);
     let id = next.fetch_add(1, Ordering::SeqCst);
     let name: String = name.trim().chars().take(40).collect();
     let name = if name.is_empty() { format!("Guest {id}") } else { name };
     let Ok(write_half) = stream.try_clone() else { return };
     let tx = spawn_writer(write_half);
-    let list = files.lock().map(|f| f.clone()).unwrap_or_default();
+    let list = files.lock().map(|f| f.order.clone()).unwrap_or_default();
     let mut people = names(&peers);
     people.push(name.clone());
     people.sort();
     let _ = tx.send(Msg::Welcome { you: id, host: host_name.clone(), peers: people, files: list }.line());
+    let Ok(peer_stream) = stream.try_clone() else { return };
     if let Ok(mut p) = peers.lock() {
-        p.insert(id, Peer { name: name.clone(), tx, stream: stream.try_clone().unwrap_or(stream) });
+        p.insert(id, Peer { name: name.clone(), tx, stream: peer_stream });
     }
     broadcast(&peers, &Msg::Peers { names: names(&peers) }, Some(id));
     let _ = etx.send_blocking(Event::Joined(name.clone()));
     let _ = etx.send_blocking(Event::Peers(names(&peers)));
 
+    // Only the files the host lists can be opened, edited or saved.
+    let shared = |path: &str| -> Option<String> {
+        let path = safe_rel(path)?;
+        files.lock().ok()?.set.contains(&path).then_some(path)
+    };
     let mut line = String::new();
     loop {
-        line.clear();
-        match reader.read_line(&mut line) {
+        match read_line_limited(&mut reader, &mut line, MAX_LINE) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
         let Ok(msg) = serde_json::from_str::<Msg>(line.trim()) else { continue };
         match msg {
             Msg::Open { path } => {
-                if let Some(path) = safe_rel(&path) {
+                if let Some(path) = shared(&path) {
                     let _ = etx.send_blocking(Event::OpenRequest { peer: id, path });
                 }
             }
             Msg::Update { path, update, .. } => {
-                let Some(path) = safe_rel(&path) else { continue };
+                let Some(path) = shared(&path) else { continue };
                 let Ok(bytes) = unb64(&update) else { continue };
                 broadcast(&peers, &Msg::Update { path: path.clone(), update, from: id }, Some(id));
                 let _ = etx.send_blocking(Event::Remote { path, update: bytes });
             }
             Msg::Save { path } => {
-                if let Some(path) = safe_rel(&path) {
+                if let Some(path) = shared(&path) {
                     let _ = etx.send_blocking(Event::SaveRequest { path });
                 }
             }
             _ => {}
         }
     }
+    let _ = stream.shutdown(Shutdown::Both);
     let removed = peers.lock().ok().and_then(|mut p| p.remove(&id));
     if removed.is_some() {
         broadcast(&peers, &Msg::Peers { names: names(&peers) }, None);
@@ -453,7 +592,7 @@ impl Guest {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
         let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
         let mut first = String::new();
-        reader.read_line(&mut first).map_err(|e| format!("no answer from the host: {e}"))?;
+        read_line_limited(&mut reader, &mut first, MAX_LINE).map_err(|e| format!("no answer from the host: {e}"))?;
         let welcome = match serde_json::from_str::<Msg>(first.trim()) {
             Ok(Msg::Welcome { host, peers, files, .. }) => Event::Welcome { host, peers, files },
             Ok(Msg::Denied { reason }) => return Err(reason),
@@ -467,17 +606,18 @@ impl Guest {
         std::thread::spawn(move || {
             let mut line = String::new();
             loop {
-                line.clear();
-                match reader.read_line(&mut line) {
+                match read_line_limited(&mut reader, &mut line, MAX_LINE) {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {}
                 }
                 let Ok(msg) = serde_json::from_str::<Msg>(line.trim()) else { continue };
+                // The host is trusted with the files' contents, never with
+                // where they go: anything but a plain relative path is dropped.
                 let event = match msg {
-                    Msg::Sync { path, state } => unb64(&state).ok().map(|state| Event::Synced { path, state }),
-                    Msg::Update { path, update, .. } => unb64(&update).ok().map(|update| Event::Remote { path, update }),
+                    Msg::Sync { path, state } => safe_rel(&path).zip(unb64(&state).ok()).map(|(path, state)| Event::Synced { path, state }),
+                    Msg::Update { path, update, .. } => safe_rel(&path).zip(unb64(&update).ok()).map(|(path, update)| Event::Remote { path, update }),
                     Msg::Peers { names } => Some(Event::Peers(names)),
-                    Msg::Error { path, message } => Some(Event::ShareError { path, message }),
+                    Msg::Error { path, message } => safe_rel(&path).map(|path| Event::ShareError { path, message }),
                     _ => None,
                 };
                 if let Some(e) = event {
@@ -563,12 +703,140 @@ mod tests {
             assert!(safe_rel(bad).is_none(), "{bad}");
         }
         let t = new_token();
-        assert_eq!(t.len(), 12);
+        assert_eq!(t.len(), 16);
         assert_ne!(t, new_token());
         let link = invite("192.168.1.4", 7531, &t);
         assert_eq!(parse_invite(&link), Some(("192.168.1.4:7531".into(), t)));
         assert_eq!(parse_invite("http://x"), None);
         assert_eq!(parse_invite("qstar://nohost/tok"), None);
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("qstar-collab-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn resolve_stays_inside_the_folder() {
+        let base = scratch("resolve");
+        let root = base.join("root");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("out")).unwrap();
+        std::os::unix::fs::symlink(root.join("src"), root.join("inside")).unwrap();
+        std::os::unix::fs::symlink(base.join("missing"), root.join("dangling")).unwrap();
+        assert_eq!(resolve_in(&root, "src/a.rs"), Some(root.join("src/a.rs")));
+        assert_eq!(resolve_in(&root, "new/dir/b.txt"), Some(root.join("new/dir/b.txt")), "not-yet-existing paths are fine");
+        assert_eq!(resolve_in(&root, "inside/a.rs"), Some(root.join("inside/a.rs")), "a symlink that stays inside is fine");
+        for bad in ["/etc/passwd", "../outside/x", "out/x", "out", "dangling", "dangling/x", "a/../../x"] {
+            assert_eq!(resolve_in(&root, bad), None, "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn long_lines_are_refused() {
+        let mut buf = String::new();
+        let mut r = BufReader::new(&b"hello\nworld"[..]);
+        assert_eq!(read_line_limited(&mut r, &mut buf, 16).unwrap(), 6);
+        assert_eq!(buf, "hello\n");
+        assert_eq!(read_line_limited(&mut r, &mut buf, 16).unwrap(), 5);
+        assert_eq!(buf, "world");
+        let big = vec![b'x'; 100];
+        let mut r = BufReader::with_capacity(8, &big[..]);
+        assert!(read_line_limited(&mut r, &mut buf, 50).is_err());
+        let t = new_token();
+        assert_eq!(t.len(), 16);
+        assert!(t.bytes().all(|b| b"abcdefghjkmnpqrstuvwxyz23456789".contains(&b)));
+        assert!(same_secret("abc", "abc") && !same_secret("abc", "abd") && !same_secret("abc", "abcd"));
+    }
+
+    #[test]
+    fn a_host_cannot_send_files_outside_the_mirror() {
+        // A hostile "host" that welcomes the guest and then pushes files to
+        // absolute and parent paths, plus one honest file.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut r = BufReader::new(stream.try_clone().unwrap());
+            let mut hello = String::new();
+            r.read_line(&mut hello).unwrap();
+            let mut w = stream;
+            let state = b64(&SharedDoc::from_text("pwned").state());
+            let mut out = Msg::Welcome { you: 1, host: "evil".into(), peers: vec![], files: vec![] }.line();
+            for path in ["/tmp/qstar-evil", "../../.zshrc", "a/../../b", "ok.txt"] {
+                out.push_str(&Msg::Sync { path: path.into(), state: state.clone() }.line());
+                out.push_str(&Msg::Update { path: path.into(), update: state.clone(), from: 0 }.line());
+            }
+            w.write_all(out.as_bytes()).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+        });
+        let (_g, events) = Guest::connect(&invite("127.0.0.1", port, "t"), "me").unwrap();
+        assert!(matches!(next(&events), Event::Welcome { .. }));
+        let mut paths = Vec::new();
+        loop {
+            match next(&events) {
+                Event::Synced { path, .. } | Event::Remote { path, .. } => paths.push(path),
+                Event::Closed(_) => break,
+                e => panic!("{e:?}"),
+            }
+        }
+        assert_eq!(paths, vec!["ok.txt", "ok.txt"]);
+    }
+
+    #[test]
+    fn guests_only_reach_listed_files() {
+        let (host, hev) = Host::start(0, "Host".into(), vec!["src/a.rs".into()]).unwrap();
+        let link = invite("127.0.0.1", host.port, &host.token);
+        let (g, ev) = Guest::connect(&link, "Ann").unwrap();
+        assert!(matches!(next(&ev), Event::Welcome { .. }));
+        assert!(matches!(next(&hev), Event::Joined(_)));
+        assert!(matches!(next(&hev), Event::Peers(_)));
+        let u = b64(&SharedDoc::from_text("x").state());
+        for path in [".env", ".git/config", "src/b.rs"] {
+            g.send(&Msg::Open { path: path.into() });
+            g.send(&Msg::Update { path: path.into(), update: u.clone(), from: 0 });
+            g.send(&Msg::Save { path: path.into() });
+        }
+        g.send(&Msg::Open { path: "src/a.rs".into() });
+        // The first thing the host hears about is the listed file.
+        assert!(matches!(next(&hev), Event::OpenRequest { path, .. } if path == "src/a.rs"));
+        // A file the host adds to the list later becomes reachable.
+        host.set_files(vec!["src/a.rs".into(), "src/b.rs".into()]);
+        g.send(&Msg::Save { path: "src/b.rs".into() });
+        assert!(matches!(next(&hev), Event::SaveRequest { path } if path == "src/b.rs"));
+    }
+
+    #[test]
+    fn floods_before_the_token_dont_take_the_host_down() {
+        let (host, hev) = Host::start(0, "Host".into(), vec![]).unwrap();
+        let addr = SocketAddr::from(([127, 0, 0, 1], host.port));
+        // An endless first line is cut off at MAX_HELLO.
+        let mut big = TcpStream::connect(addr).unwrap();
+        let chunk = vec![b'x'; 64 * 1024];
+        let mut sent = 0;
+        while sent < 4 * 1024 * 1024 {
+            if big.write_all(&chunk).is_err() {
+                break;
+            }
+            sent += chunk.len();
+        }
+        assert!(sent < 4 * 1024 * 1024, "the host kept reading a {sent}-byte line");
+        // Idle connections fill the pending slots; one more is turned away…
+        let idle: Vec<TcpStream> = (0..MAX_PENDING).map(|_| TcpStream::connect(addr).unwrap()).collect();
+        std::thread::sleep(Duration::from_millis(200));
+        let link = invite("127.0.0.1", host.port, &host.token);
+        assert!(Guest::connect(&link, "late").is_err(), "a 17th waiting connection should be dropped");
+        // …and once they go away, a real guest gets in.
+        drop(idle);
+        std::thread::sleep(Duration::from_millis(300));
+        let (_g, ev) = Guest::connect(&link, "Ann").unwrap();
+        assert!(matches!(next(&ev), Event::Welcome { .. }));
+        assert!(matches!(next(&hev), Event::Joined(n) if n == "Ann"));
     }
 
     fn next(events: &Events) -> Event {

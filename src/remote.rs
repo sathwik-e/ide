@@ -12,6 +12,7 @@ use std::{
     io::Write as _,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::Mutex,
 };
 
 /// A connected remote folder.
@@ -256,9 +257,57 @@ impl SshTarget {
         }
     }
 
-    /// Copy the server folder into the mirror. Blocking.
+    fn rel(&self, local: &Path) -> Option<String> {
+        let rel = local.strip_prefix(&self.mirror).ok()?.to_string_lossy().replace('\\', "/");
+        (!rel.is_empty()).then_some(rel)
+    }
+
+    /// Upload a saved file, remembering it when the upload fails so the next
+    /// pull can't overwrite it. Blocking.
+    pub fn upload_saved(&self, local: &Path) -> Result<(), String> {
+        let rel = self.rel(local);
+        let result = self.push_file(local);
+        if let Some(rel) = rel {
+            edit_pending(&self.mirror, |list| match &result {
+                Ok(()) => list.retain(|r| *r != rel),
+                Err(_) => list.push(rel.clone()),
+            });
+        }
+        result
+    }
+
+    /// Upload every save that failed before, using `upload`. Files deleted
+    /// locally since are dropped from the list. Fails (listing what's left)
+    /// unless everything got through.
+    pub fn flush_pending_with(&self, upload: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
+        let list = pending(&self.mirror);
+        let mut left: Vec<(String, String)> = Vec::new();
+        for rel in &list {
+            let local = self.mirror.join(rel);
+            if !local.is_file() {
+                edit_pending(&self.mirror, |l| l.retain(|r| r != rel));
+                continue;
+            }
+            match upload(&local) {
+                Ok(()) => edit_pending(&self.mirror, |l| l.retain(|r| r != rel)),
+                Err(e) => left.push((rel.clone(), e)),
+            }
+        }
+        match left.first() {
+            None => Ok(()),
+            Some((rel, e)) => Err(format!(
+                "{} saved file{} still couldn't be uploaded ({rel}: {e}), so nothing was pulled over them",
+                left.len(),
+                if left.len() == 1 { "" } else { "s" }
+            )),
+        }
+    }
+
+    /// Copy the server folder into the mirror, after uploading any saves
+    /// that didn't make it. Blocking.
     pub fn pull(&self, exclude: &[String]) -> Result<(), String> {
         std::fs::create_dir_all(&self.mirror).map_err(|e| e.to_string())?;
+        self.flush_pending_with(|p| self.push_file(p))?;
         // rsync 3.2.4+ escapes remote paths itself while older versions (and
         // openrsync) hand them to the remote shell, so only use it for paths
         // that need no quoting either way.
@@ -308,9 +357,9 @@ impl SshTarget {
     /// Upload one saved file. Blocking.
     pub fn push_file(&self, local: &Path) -> Result<(), String> {
         let remote = self.remote_path(local).ok_or("the file isn't in the remote folder")?;
-        let parent = remote.rsplit_once('/').map(|(p, _)| p).filter(|p| !p.is_empty()).unwrap_or("/");
-        let script = format!("mkdir -p {} && cat > {}", sh_quote(parent), sh_quote(&remote));
         let data = std::fs::read(local).map_err(|e| e.to_string())?;
+        // Through sh, whatever the login shell is (fish can't run it).
+        let script = format!("sh -c {}", sh_quote(&upload_script(&remote, data.len())));
         let mut child = Command::new(ssh_bin())
             .args(ssh_args(&self.host, self.port, true))
             .arg(script)
@@ -330,8 +379,15 @@ impl SshTarget {
         }
     }
 
-    /// Upload everything changed locally (never deletes on the server). Blocking.
+    /// Upload everything changed locally (never deletes on the server),
+    /// including saves that failed earlier. Blocking.
     pub fn push_all(&self, exclude: &[String]) -> Result<(), String> {
+        self.push_tree(exclude)?;
+        // Saves inside excluded folders aren't in the bulk copy.
+        self.flush_pending_with(|p| self.push_file(p))
+    }
+
+    fn push_tree(&self, exclude: &[String]) -> Result<(), String> {
         if let Some(rsync) = crate::formatter::find_tool("rsync").filter(|_| self.simple_path()) {
             let mut cmd = Command::new(rsync);
             cmd.args(["-az", "-e", &rsync_shell(self.port)]);
@@ -393,6 +449,63 @@ impl SshTarget {
     }
 }
 
+/// The server-side script for one upload: the data goes to a temporary file
+/// next to the target, is checked to be complete (`len` bytes), and only
+/// then copied over the target, so a dropped connection can't leave a
+/// truncated file. Copying (not renaming) keeps the target's permissions.
+pub fn upload_script(remote: &str, len: usize) -> String {
+    let parent = remote.rsplit_once('/').map(|(p, _)| p).filter(|p| !p.is_empty()).unwrap_or("/");
+    let tmp = format!("{}/.qstar-upload-$$", parent.trim_end_matches('/'));
+    format!(
+        "set -e; mkdir -p {p}; t={t}; trap 'rm -f \"$t\"' EXIT; cat > \"$t\"; \
+         n=$(wc -c < \"$t\" | tr -d ' '); [ \"$n\" = {len} ] || {{ echo \"upload incomplete ($n of {len} bytes)\" >&2; exit 1; }}; \
+         cat \"$t\" > {f}",
+        p = sh_quote(parent),
+        t = sh_quote_keep_dollar(&tmp),
+        f = sh_quote(remote),
+    )
+}
+
+/// Like `sh_quote`, but leaves a trailing `$$` for the shell to expand.
+fn sh_quote_keep_dollar(s: &str) -> String {
+    match s.strip_suffix("$$") {
+        Some(base) => format!("{}$$", sh_quote(base)),
+        None => sh_quote(s),
+    }
+}
+
+// ----------------------------------------------------------- pending uploads
+//
+// Saves that couldn't be uploaded are listed next to the mirror, so they
+// survive a restart and are uploaded before anything is pulled over them.
+
+static PENDING_LOCK: Mutex<()> = Mutex::new(());
+
+fn pending_file(mirror: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.pending.json", mirror.display()))
+}
+
+pub fn pending(mirror: &Path) -> Vec<String> {
+    std::fs::read_to_string(pending_file(mirror))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
+        .unwrap_or_default()
+}
+
+fn edit_pending(mirror: &Path, f: impl FnOnce(&mut Vec<String>)) {
+    let _guard = PENDING_LOCK.lock();
+    let mut list = pending(mirror);
+    f(&mut list);
+    list.sort();
+    list.dedup();
+    let file = pending_file(mirror);
+    if list.is_empty() {
+        let _ = std::fs::remove_file(file);
+    } else if let Ok(text) = serde_json::to_string_pretty(&list) {
+        let _ = std::fs::write(file, text);
+    }
+}
+
 fn looks_like_missing_rsync(err: &str) -> bool {
     let e = err.to_ascii_lowercase();
     e.contains("rsync: command not found")
@@ -404,6 +517,89 @@ fn looks_like_missing_rsync(err: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs the upload exactly as the server's login shell would.
+    fn run_upload(shell: &str, remote: &Path, data: &[u8], claimed: usize) -> std::process::Output {
+        let script = format!("sh -c {}", sh_quote(&upload_script(&remote.to_string_lossy(), claimed)));
+        let mut child = Command::new(shell)
+            .arg("-c")
+            .arg(script)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(data).unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    #[test]
+    fn uploads_replace_files_only_when_complete() {
+        let dir = std::env::temp_dir().join(format!("qstar remote upload {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("it's a script.sh");
+        std::fs::write(&target, "old\n").unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut shells = vec!["/bin/sh", "/bin/zsh", "/bin/bash"];
+        for fish in ["/opt/homebrew/bin/fish", "/usr/local/bin/fish"] {
+            if Path::new(fish).exists() {
+                shells.push(fish);
+            }
+        }
+        for shell in shells {
+            // A cut-off upload (fewer bytes than announced) leaves the file alone.
+            let out = run_upload(shell, &target, b"new contents but trunc", 30);
+            assert!(!out.status.success(), "{shell}: incomplete upload was accepted");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("upload incomplete"), "{shell}: {}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "old\n", "{shell}");
+            // A complete one replaces it and keeps its permissions.
+            let data = format!("new from {shell}\n");
+            let out = run_upload(shell, &target, data.as_bytes(), data.len());
+            assert!(out.status.success(), "{shell}: {}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), data, "{shell}");
+            assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755, "{shell}");
+            std::fs::write(&target, "old\n").unwrap();
+            // New folders are created.
+            let fresh = dir.join(format!("new dir {}", shell.replace('/', "_"))).join("f.txt");
+            assert!(run_upload(shell, &fresh, b"hi", 2).status.success(), "{shell}");
+            assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "hi");
+        }
+        let leftovers: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(".qstar-upload")).collect();
+        assert!(leftovers.is_empty(), "temporary files left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_saves_are_uploaded_before_a_pull() {
+        let mirror = std::env::temp_dir().join(format!("qstar-pending-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&mirror);
+        let _ = std::fs::remove_file(pending_file(&mirror));
+        std::fs::create_dir_all(mirror.join("src")).unwrap();
+        std::fs::write(mirror.join("src/a.py"), "edited offline\n").unwrap();
+        std::fs::write(mirror.join("b.txt"), "also\n").unwrap();
+        let t = SshTarget { host: "h".into(), port: None, remote_dir: "/srv/app".into(), mirror: mirror.clone() };
+        edit_pending(&mirror, |l| l.extend(["src/a.py".to_string(), "b.txt".to_string(), "gone.txt".to_string()]));
+        assert_eq!(pending(&mirror), vec!["b.txt", "gone.txt", "src/a.py"]);
+
+        // Still offline: the pull must stop, and the list stays (minus the deleted file).
+        let err = t.flush_pending_with(|_| Err("no route to host".into())).unwrap_err();
+        assert!(err.contains("2 saved files") && err.contains("nothing was pulled"), "{err}");
+        assert_eq!(pending(&mirror), vec!["b.txt", "src/a.py"]);
+
+        // Back online: everything goes up, in the server's paths, and the list empties.
+        let sent = std::cell::RefCell::new(Vec::new());
+        t.flush_pending_with(|p| {
+            sent.borrow_mut().push(t.remote_path(p).unwrap());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(*sent.borrow(), vec!["/srv/app/b.txt", "/srv/app/src/a.py"]);
+        assert!(pending(&mirror).is_empty());
+        assert!(!pending_file(&mirror).exists());
+        let _ = std::fs::remove_dir_all(&mirror);
+    }
 
     #[test]
     fn quoting() {

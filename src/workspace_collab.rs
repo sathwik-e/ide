@@ -2,7 +2,7 @@
 //! and keep every open editor in step with the shared CRDT documents. The
 //! network and CRDT parts live in `crate::collab`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName as Lucide;
@@ -43,6 +43,9 @@ pub struct CollabState {
     docs: HashMap<String, SharedDoc>,
     /// The text each tracked editor had after the last sync, by buffer id.
     last: HashMap<u64, String>,
+    /// (guest) Files asked for and not received yet; the host's file
+    /// contents are only accepted for these.
+    requested: HashSet<String>,
     peers: Vec<String>,
     invite: Option<String>,
     _events: Option<Task<()>>,
@@ -98,7 +101,7 @@ impl Workspace {
                 self.listen(events, window, cx);
                 self.collab_note(
                     Notification::success(format!(
-                        "Sharing. The invite link is copied: {link}  Send it to people on your network; they open the palette and run \u{201c}Live Share: Join Session\u{201d}."
+                        "Sharing. The invite link is copied: {link}  Send it to people on your network; they open the palette and run \u{201c}Live Share: Join Session\u{201d}. Traffic isn't encrypted, so only share on a network you trust."
                     )),
                     window,
                     cx,
@@ -188,11 +191,15 @@ impl Workspace {
                 }
             }
             Event::Synced { path, state } => {
+                // Only files this guest asked for, written only inside its mirror.
+                if !matches!(self.collab.role, Some(Role::Guest(_))) || !self.collab.requested.remove(&path) {
+                    return;
+                }
                 let Ok(doc) = SharedDoc::from_state(&state) else { return };
                 let text = doc.text();
                 self.collab.docs.insert(path.clone(), doc);
-                if let Some(root) = &self.collab.root {
-                    let _ = std::fs::write(root.join(&path), &text);
+                if let Some(file) = self.collab.root.as_deref().and_then(|r| collab::resolve_in(r, &path)) {
+                    let _ = std::fs::write(file, &text);
                 }
                 if let Some(ix) = self.buffer_for_rel(&path) {
                     let id = self.buffers[ix].id;
@@ -220,8 +227,8 @@ impl Workspace {
                     }
                     _ => {
                         // Nobody has it open here: keep the file on disk current.
-                        if let Some(root) = &self.collab.root {
-                            let _ = std::fs::write(root.join(&path), &text);
+                        if let Some(file) = self.collab.root.as_deref().and_then(|r| collab::resolve_in(r, &path)) {
+                            let _ = std::fs::write(file, &text);
                         }
                     }
                 }
@@ -229,8 +236,10 @@ impl Workspace {
             Event::SaveRequest { path } => {
                 if let Some(ix) = self.buffer_for_rel(&path) {
                     self.save_buffer(ix, false, window, cx);
-                } else if let (Some(doc), Some(root)) = (self.collab.docs.get(&path), &self.collab.root) {
-                    let _ = std::fs::write(root.join(&path), doc.text());
+                } else if let (Some(doc), Some(file)) =
+                    (self.collab.docs.get(&path), self.collab.root.as_deref().and_then(|r| collab::resolve_in(r, &path)))
+                {
+                    let _ = std::fs::write(file, doc.text());
                 }
             }
             Event::ShareError { path, message } => {
@@ -257,7 +266,8 @@ impl Workspace {
         }
         if !self.collab.docs.contains_key(rel) {
             let root = self.collab.root.clone().ok_or("not sharing")?;
-            let bytes = std::fs::read(root.join(rel)).map_err(|e| format!("couldn't read it: {e}"))?;
+            let file = collab::resolve_in(&root, rel).ok_or("it isn't inside the shared folder")?;
+            let bytes = std::fs::read(file).map_err(|e| format!("couldn't read it: {e}"))?;
             if bytes.len() > 8 * 1024 * 1024 {
                 return Err("it's too large to share (over 8 MB)".into());
             }
@@ -297,7 +307,8 @@ impl Workspace {
                     self.collab.last.insert(id, text.clone());
                     self.set_editor_text(id, &text, window, cx);
                 } else {
-                    g.send(&Msg::Open { path: rel });
+                    g.send(&Msg::Open { path: rel.clone() });
+                    self.collab.requested.insert(rel);
                 }
             }
             None => {}
@@ -379,6 +390,7 @@ impl Workspace {
         };
         self.collab.docs.clear();
         self.collab.last.clear();
+        self.collab.requested.clear();
         self.collab.peers.clear();
         self.collab.invite = None;
         self.collab.root = None;

@@ -186,6 +186,10 @@ impl Workspace {
             self.note(Notification::warning("Save your open changes first, so pulling doesn't overwrite them"), window, cx);
             return;
         }
+        if self.remote.pushing > 0 {
+            self.note(Notification::info("Wait for your saves to finish uploading, then pull"), window, cx);
+            return;
+        }
         let t = t.clone();
         let exclude = Settings::get(cx).remote_exclude.clone();
         self.remote.busy = Some("Pulling…".into());
@@ -241,7 +245,7 @@ impl Workspace {
         }
         let (t, path) = (t.clone(), path.to_path_buf());
         self.remote.pushing += 1;
-        let task = cx.background_spawn(async move { t.push_file(&path).map_err(|e| format!("{}: {e}", path.display())) });
+        let task = cx.background_spawn(async move { t.upload_saved(&path).map_err(|e| format!("{}: {e}", path.display())) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -251,7 +255,7 @@ impl Workspace {
                     if let Some(window) = cx.active_window() {
                         let _ = window.update(cx, |_, window, cx| {
                             window.push_notification(
-                                Notification::error(format!("Couldn't upload the save. {err}. Your file is safe locally; try Remote-SSH: Push All Changes."))
+                                Notification::error(format!("Couldn't upload the save. {err}. Your file is safe locally, and QStar uploads it before pulling anything from the server (or now with Remote-SSH: Push All Changes)."))
                                     .title("Remote")
                                     .id::<RemoteNotice>(),
                                 cx,
