@@ -11,7 +11,7 @@ cask "qstar" do
   homepage "https://github.com/sathwik-e/ide"
 
   depends_on arch: :arm64
-  depends_on macos: ">= :monterey"
+  depends_on macos: :monterey
 
   app "QStar.app"
   # The `qstar` terminal command.
