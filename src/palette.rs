@@ -28,7 +28,20 @@ pub enum PaletteEvent {
     Run(Box<dyn Action>),
     GoToLine(u32, u32),
     RunTask(String),
+    /// Free text typed into a prompt (see [`Prompt`]) and confirmed with Enter.
+    Submit(String),
     Dismiss,
+}
+
+/// Turns the task list into a general picker / text prompt. Items are
+/// `ProjectTask`s whose `command` is an opaque value handed back through
+/// `PaletteEvent::RunTask`; with `free_text`, Enter on an empty list (or with
+/// nothing matching) hands back what was typed through `PaletteEvent::Submit`.
+#[derive(Clone, Default)]
+pub struct Prompt {
+    pub placeholder: String,
+    pub empty_hint: String,
+    pub free_text: bool,
 }
 
 impl EventEmitter<PaletteEvent> for Palette {}
@@ -40,6 +53,8 @@ enum Item {
     Line { line: u32, col: u32 },
     Symbol { ix: usize },
     Task { ix: usize },
+    /// Use the typed text (free-text prompts).
+    Typed,
 }
 
 pub struct Palette {
@@ -49,6 +64,7 @@ pub struct Palette {
     commands: Vec<CommandEntry>,
     symbols: Vec<Symbol>,
     tasks: Option<Vec<ProjectTask>>,
+    prompt: Option<Prompt>,
     items: Vec<Item>,
     selected: usize,
     scroll: UniformListScrollHandle,
@@ -93,6 +109,7 @@ impl Palette {
             commands,
             symbols,
             tasks,
+            prompt: None,
             items: Vec::new(),
             selected: 0,
             scroll: UniformListScrollHandle::new(),
@@ -101,6 +118,15 @@ impl Palette {
         };
         this.refresh(cx);
         this
+    }
+
+    /// Use the palette as a picker or text prompt (needs a task list, even an
+    /// empty one).
+    pub fn set_prompt(&mut self, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder = prompt.placeholder.clone();
+        self.input.update(cx, |i, cx| i.set_placeholder(placeholder, window, cx));
+        self.prompt = Some(prompt);
+        cx.notify();
     }
 
     pub fn input(&self) -> Entity<InputState> {
@@ -119,6 +145,10 @@ impl Palette {
                 matched.sort_by(|a, b| b.1.cmp(&a.1));
             }
             self.items = matched.into_iter().map(|(l, _)| Item::Task { ix: l.0 }).collect();
+            let free = self.prompt.as_ref().is_some_and(|p| p.free_text);
+            if free && !q.is_empty() && !tasks.iter().any(|t| t.label == q) {
+                self.items.push(Item::Typed);
+            }
         } else if let Some(rest) = query.strip_prefix('@') {
             let q = rest.trim();
             let pattern = Pattern::parse(q, CaseMatching::Smart, Normalization::Smart);
@@ -181,6 +211,10 @@ impl Palette {
 
     fn confirm(&mut self, cx: &mut Context<Self>) {
         let Some(item) = self.items.get(self.selected).cloned() else {
+            if self.prompt.as_ref().is_some_and(|p| p.free_text) {
+                let text = self.input.read(cx).value().trim().to_string();
+                cx.emit(PaletteEvent::Submit(text));
+            }
             return;
         };
         match item {
@@ -199,6 +233,10 @@ impl Palette {
                 if let Some(t) = self.tasks.as_ref().and_then(|t| t.get(ix)) {
                     cx.emit(PaletteEvent::RunTask(t.command.clone()));
                 }
+            }
+            Item::Typed => {
+                let text = self.input.read(cx).value().trim().to_string();
+                cx.emit(PaletteEvent::Submit(text));
             }
         }
     }
@@ -228,14 +266,20 @@ impl Render for Palette {
         let view = cx.entity();
         let count = self.items.len();
         let q = self.input.read(cx).value().to_string();
-        let empty_hint = if self.tasks.is_some() {
-            "No tasks found in this folder (package.json, Cargo.toml, Makefile, justfile, go.mod…)"
+        let empty_hint: SharedString = if let Some(p) = &self.prompt {
+            if p.free_text && !q.trim().is_empty() {
+                format!("Press Enter to use \u{201c}{}\u{201d}", q.trim()).into()
+            } else {
+                p.empty_hint.clone().into()
+            }
+        } else if self.tasks.is_some() {
+            "No tasks found in this folder (package.json, Cargo.toml, Makefile, justfile, go.mod…)".into()
         } else if q.starts_with(':') {
-            "Type a line number, e.g. :42 or :42:8"
+            "Type a line number, e.g. :42 or :42:8".into()
         } else if q.starts_with('@') {
-            "No symbols in this file"
+            "No symbols in this file".into()
         } else {
-            "No matches"
+            "No matches".into()
         };
 
         v_flex()
@@ -362,6 +406,13 @@ impl Render for Palette {
                                         )
                                         .child(label)
                                     }
+                                    Item::Typed => row
+                                        .child(
+                                            gpui_kit::component::Icon::new(gpui_kit::assets::IconName::ChevronRight)
+                                                .size(px(12.))
+                                                .text_color(theme.muted_foreground),
+                                        )
+                                        .child(format!("Use \u{201c}{}\u{201d}", q.trim())),
                                 };
                                 let view = view.clone();
                                 row.on_click(move |_, _, cx| {
