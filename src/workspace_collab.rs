@@ -1,0 +1,445 @@
+//! Live collaboration in the window: share this folder, join someone else's,
+//! and keep every open editor in step with the shared CRDT documents. The
+//! network and CRDT parts live in `crate::collab`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::{WindowExt as _, notification::Notification};
+use gpui_kit::*;
+
+use super::{Workspace, prompt_glue::Answer};
+use crate::{
+    collab::{self, Event, Guest, Host, Msg, SharedDoc},
+    editing,
+    settings::Settings,
+};
+
+actions!(collab, [StartSharing, JoinSession, StopSession, CopyInvite, ShowCollabMenu]);
+
+pub fn commands() -> Vec<(&'static str, Option<&'static str>, Box<dyn Action>)> {
+    vec![
+        ("Live Share: Share This Folder", None, Box::new(StartSharing)),
+        ("Live Share: Join Session…", None, Box::new(JoinSession)),
+        ("Live Share: Copy Invite Link", None, Box::new(CopyInvite)),
+        ("Live Share: End / Leave Session", None, Box::new(StopSession)),
+    ]
+}
+
+struct CollabNotice;
+
+pub enum Role {
+    Host(Host),
+    Guest(Guest),
+}
+
+#[derive(Default)]
+pub struct CollabState {
+    pub role: Option<Role>,
+    /// The shared folder (host's project, or the guest's local mirror).
+    root: Option<PathBuf>,
+    /// Shared documents by relative path.
+    docs: HashMap<String, SharedDoc>,
+    /// The text each tracked editor had after the last sync, by buffer id.
+    last: HashMap<u64, String>,
+    peers: Vec<String>,
+    invite: Option<String>,
+    _events: Option<Task<()>>,
+}
+
+fn display_name(cx: &App) -> String {
+    let n = Settings::get(cx).collab_name.trim().to_string();
+    if !n.is_empty() {
+        return n;
+    }
+    std::env::var("USER").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| "Someone".into())
+}
+
+impl Workspace {
+    fn collab_note(&self, n: Notification, window: &mut Window, cx: &mut App) {
+        window.push_notification(n.title("Live Share").id::<CollabNotice>(), cx);
+    }
+
+    fn collab_rel(&self, path: &Path) -> Option<String> {
+        let rel = path.strip_prefix(self.collab.root.as_ref()?).ok()?;
+        collab::safe_rel(&rel.to_string_lossy())
+    }
+
+    fn buffer_for_rel(&self, rel: &str) -> Option<usize> {
+        let root = self.collab.root.as_ref()?;
+        let path = root.join(rel);
+        self.buffers.iter().position(|b| b.path.as_ref() == Some(&path))
+    }
+
+    fn start_sharing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.collab.role.is_some() {
+            self.copy_invite(window, cx);
+            return;
+        }
+        let Some(root) = self.root(cx) else {
+            self.collab_note(Notification::info("Open a folder to share it"), window, cx);
+            return;
+        };
+        let files: Vec<String> = self.files_index.iter().take(collab::MAX_FILES).cloned().collect();
+        match Host::start(collab::DEFAULT_PORT, display_name(cx), files) {
+            Ok((host, events)) => {
+                let link = collab::invite(&collab::lan_ip(), host.port, &host.token);
+                cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                self.collab.root = Some(root);
+                self.collab.role = Some(Role::Host(host));
+                self.collab.invite = Some(link.clone());
+                self.collab.peers.clear();
+                // Every open file in the folder is shared from its current text.
+                let ids: Vec<u64> = self.buffers.iter().map(|b| b.id).collect();
+                for id in ids {
+                    self.collab_track_host(id, cx);
+                }
+                self.listen(events, window, cx);
+                self.collab_note(
+                    Notification::success(format!(
+                        "Sharing. The invite link is copied: {link}  Send it to people on your network; they open the palette and run \u{201c}Live Share: Join Session\u{201d}."
+                    )),
+                    window,
+                    cx,
+                );
+            }
+            Err(e) => self.collab_note(Notification::error(e), window, cx),
+        }
+        cx.notify();
+    }
+
+    fn join_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.collab.role.is_some() {
+            self.collab_note(Notification::info("Leave the current session first"), window, cx);
+            return;
+        }
+        self.ask_text(
+            "Paste the invite link (qstar://…)",
+            |_, link, window, cx| {
+                let name = display_name(cx);
+                let task = cx.background_spawn(async move { Guest::connect(&link, &name) });
+                cx.spawn_in(window, async move |this, cx| {
+                    let result = task.await;
+                    let _ = this.update_in(cx, |this, window, cx| match result {
+                        Ok((guest, events)) => {
+                            let mirror = dirs::cache_dir()
+                                .unwrap_or_else(std::env::temp_dir)
+                                .join("qstar")
+                                .join("live")
+                                .join(guest.addr.replace([':', '.'], "_"));
+                            this.collab.role = Some(Role::Guest(guest));
+                            this.collab.root = Some(mirror);
+                            this.listen(events, window, cx);
+                        }
+                        Err(e) => this.collab_note(Notification::error(format!("Couldn't join: {e}")), window, cx),
+                    });
+                })
+                .detach();
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn listen(&mut self, events: collab::Events, window: &mut Window, cx: &mut Context<Self>) {
+        self.collab._events = Some(cx.spawn_in(window, async move |this, cx| {
+            while let Ok(event) = events.recv().await {
+                if this.update_in(cx, |this, window, cx| this.on_collab_event(event, window, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn on_collab_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            Event::Welcome { host, peers, files } => {
+                let Some(mirror) = self.collab.root.clone() else { return };
+                // A fresh mirror with an empty placeholder per shared file, so
+                // the explorer and quick open show the whole project.
+                let _ = std::fs::remove_dir_all(&mirror);
+                let _ = std::fs::create_dir_all(&mirror);
+                for f in files.iter().filter_map(|f| collab::safe_rel(f)).take(collab::MAX_FILES) {
+                    let p = mirror.join(&f);
+                    if let Some(parent) = p.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    let _ = std::fs::write(&p, "");
+                }
+                let mirror = mirror.canonicalize().unwrap_or(mirror);
+                self.collab.root = Some(mirror.clone());
+                self.collab.peers = peers;
+                self.set_root(Some(mirror), window, cx);
+                self.collab_note(
+                    Notification::success(format!("Joined {host}'s session. Open any file to edit it together.")),
+                    window,
+                    cx,
+                );
+            }
+            Event::OpenRequest { peer, path } => {
+                let Some(Role::Host(_)) = &self.collab.role else { return };
+                let reply = match self.host_doc(&path, cx) {
+                    Ok(doc) => Msg::Sync { path: path.clone(), state: collab::b64(&doc.state()) },
+                    Err(message) => Msg::Error { path: path.clone(), message },
+                };
+                if let Some(Role::Host(h)) = &self.collab.role {
+                    h.send_to(peer, &reply);
+                }
+            }
+            Event::Synced { path, state } => {
+                let Ok(doc) = SharedDoc::from_state(&state) else { return };
+                let text = doc.text();
+                self.collab.docs.insert(path.clone(), doc);
+                if let Some(root) = &self.collab.root {
+                    let _ = std::fs::write(root.join(&path), &text);
+                }
+                if let Some(ix) = self.buffer_for_rel(&path) {
+                    let id = self.buffers[ix].id;
+                    self.set_editor_text(id, &text, window, cx);
+                    self.collab.last.insert(id, text);
+                    self.buffers[ix].dirty = false;
+                    self.buffers[ix].mtime = self.buffers[ix].path.as_ref().and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+                }
+            }
+            Event::Remote { path, update } => {
+                let Some(doc) = self.collab.docs.get(&path) else { return };
+                if doc.apply(&update).is_err() {
+                    return;
+                }
+                let text = doc.text();
+                match self.buffer_for_rel(&path) {
+                    Some(ix) if self.collab.last.contains_key(&self.buffers[ix].id) => {
+                        let id = self.buffers[ix].id;
+                        self.collab.last.insert(id, text.clone());
+                        self.set_editor_text(id, &text, window, cx);
+                        if matches!(self.collab.role, Some(Role::Guest(_))) {
+                            // The host owns the file; a guest's tab only shows it.
+                            self.buffers[ix].dirty = false;
+                        }
+                    }
+                    _ => {
+                        // Nobody has it open here: keep the file on disk current.
+                        if let Some(root) = &self.collab.root {
+                            let _ = std::fs::write(root.join(&path), &text);
+                        }
+                    }
+                }
+            }
+            Event::SaveRequest { path } => {
+                if let Some(ix) = self.buffer_for_rel(&path) {
+                    self.save_buffer(ix, false, window, cx);
+                } else if let (Some(doc), Some(root)) = (self.collab.docs.get(&path), &self.collab.root) {
+                    let _ = std::fs::write(root.join(&path), doc.text());
+                }
+            }
+            Event::ShareError { path, message } => {
+                self.collab_note(Notification::warning(format!("{path}: {message}")), window, cx);
+            }
+            Event::Peers(names) => self.collab.peers = names,
+            Event::Joined(name) => self.collab_note(Notification::info(format!("{name} joined")), window, cx),
+            Event::Left(name) => self.collab_note(Notification::info(format!("{name} left")), window, cx),
+            Event::Closed(reason) => {
+                self.end_session(false, window, cx);
+                self.collab_note(Notification::warning(reason), window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The host's document for `rel`, made from the open editor or the file.
+    fn host_doc(&mut self, rel: &str, cx: &mut Context<Self>) -> Result<&SharedDoc, String> {
+        if !self.collab.docs.contains_key(rel) {
+            if let Some(ix) = self.buffer_for_rel(rel) {
+                let id = self.buffers[ix].id;
+                self.collab_track_host(id, cx);
+            }
+        }
+        if !self.collab.docs.contains_key(rel) {
+            let root = self.collab.root.clone().ok_or("not sharing")?;
+            let bytes = std::fs::read(root.join(rel)).map_err(|e| format!("couldn't read it: {e}"))?;
+            if bytes.len() > 8 * 1024 * 1024 {
+                return Err("it's too large to share (over 8 MB)".into());
+            }
+            let text = String::from_utf8(bytes).map_err(|_| "only text files can be edited together".to_string())?;
+            self.collab.docs.insert(rel.to_string(), SharedDoc::from_text(&text));
+        }
+        self.collab.docs.get(rel).ok_or_else(|| "unavailable".into())
+    }
+
+    /// Host: start tracking an open editor in the shared folder.
+    fn collab_track_host(&mut self, id: u64, cx: &App) {
+        let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
+        let (Some(path), Some(editor)) = (b.path.clone(), b.editor().cloned()) else { return };
+        let Some(rel) = self.collab_rel(&path) else { return };
+        let text = editor.read(cx).value().to_string();
+        let doc = self.collab.docs.entry(rel).or_insert_with(|| SharedDoc::from_text(&text));
+        // If guests already changed it, the doc wins over the stale editor.
+        let shared = doc.text();
+        self.collab.last.insert(id, if shared == text { text } else { shared });
+    }
+
+    /// A tab was opened while in a session.
+    pub(super) fn collab_on_open(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.buffers.iter().find(|b| b.id == id).and_then(|b| b.path.clone()) else { return };
+        let Some(rel) = self.collab_rel(&path) else { return };
+        match &self.collab.role {
+            Some(Role::Host(_)) => {
+                self.collab_track_host(id, cx);
+                // Pull in edits guests made while it was closed here.
+                if let Some(text) = self.collab.last.get(&id).cloned() {
+                    self.set_editor_text(id, &text, window, cx);
+                }
+            }
+            Some(Role::Guest(g)) => {
+                if let Some(doc) = self.collab.docs.get(&rel) {
+                    let text = doc.text();
+                    self.collab.last.insert(id, text.clone());
+                    self.set_editor_text(id, &text, window, cx);
+                } else {
+                    g.send(&Msg::Open { path: rel });
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// An editor changed: share the edit (unless it came from the session).
+    pub(super) fn collab_on_change(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(old) = self.collab.last.get(&id) else { return };
+        let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
+        let (Some(path), Some(editor)) = (b.path.clone(), b.editor().cloned()) else { return };
+        let new = editor.read(cx).value().to_string();
+        if *old == new {
+            return;
+        }
+        let Some(rel) = self.collab_rel(&path) else { return };
+        let Some(doc) = self.collab.docs.get(&rel) else { return };
+        let Some(update) = doc.local_edit(old, &new) else { return };
+        self.collab.last.insert(id, new);
+        let msg = Msg::Update { path: rel, update: collab::b64(&update), from: 0 };
+        match &self.collab.role {
+            Some(Role::Host(h)) => h.broadcast(&msg, None),
+            Some(Role::Guest(g)) => g.send(&msg),
+            None => {}
+        }
+    }
+
+    /// The host's file list was rebuilt: new guests see the new files.
+    pub(super) fn collab_files_changed(&self) {
+        if let Some(Role::Host(h)) = &self.collab.role {
+            h.set_files(self.files_index.iter().take(collab::MAX_FILES).cloned().collect());
+        }
+    }
+
+    /// A guest saved a shared file: ask the host to write it.
+    pub(super) fn collab_on_saved(&mut self, path: &Path) {
+        let Some(Role::Guest(g)) = &self.collab.role else { return };
+        if let Some(rel) = self.collab_rel(path) {
+            g.send(&Msg::Save { path: rel });
+        }
+    }
+
+    /// Replace an editor's text with the smallest edit, keeping the cursor.
+    fn set_editor_text(&mut self, id: u64, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.buffers.iter().find(|b| b.id == id).and_then(|b| b.editor().cloned()) else { return };
+        let current = editor.read(cx).value().to_string();
+        let Some((start, removed, inserted)) = collab::diff(&current, text) else { return };
+        let edits = vec![(start..start + removed, inserted)];
+        editor.update(cx, |e, cx| {
+            let sel = e.selected_range();
+            e.replace_text_in_ranges(&edits, window, cx);
+            let a = editing::shift_offset(sel.start, &edits).min(text.len());
+            let b = editing::shift_offset(sel.end, &edits).min(text.len());
+            e.set_selected_range(a..b, cx);
+        });
+    }
+
+    fn copy_invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.collab.invite {
+            Some(link) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                self.collab_note(Notification::success(format!("Invite link copied: {link}")), window, cx);
+            }
+            None => self.collab_note(Notification::info("You aren't sharing a folder"), window, cx),
+        }
+    }
+
+    fn end_session(&mut self, announce: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let was = match self.collab.role.take() {
+            Some(Role::Host(h)) => {
+                h.stop();
+                Some("Stopped sharing")
+            }
+            Some(Role::Guest(g)) => {
+                g.leave();
+                Some("Left the session. The files stay open here as a local copy.")
+            }
+            None => None,
+        };
+        self.collab.docs.clear();
+        self.collab.last.clear();
+        self.collab.peers.clear();
+        self.collab.invite = None;
+        self.collab.root = None;
+        self.collab._events = None;
+        if let (true, Some(msg)) = (announce, was) {
+            self.collab_note(Notification::info(msg), window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn collab_status(&self) -> Vec<(&'static str, String, Lucide, Box<dyn Action>)> {
+        let Some(role) = &self.collab.role else { return Vec::new() };
+        let others = self.collab.peers.len();
+        let label = match role {
+            Role::Host(_) => format!("Sharing · {others} guest{}", if others == 1 { "" } else { "s" }),
+            Role::Guest(_) => format!("Live · {} here", others + 1),
+        };
+        vec![("sb-collab", label, Lucide::RadioTower, Box::new(ShowCollabMenu))]
+    }
+
+    fn collab_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut items: Vec<(String, String)> = Vec::new();
+        match &self.collab.role {
+            Some(Role::Host(_)) => {
+                items.push(("Copy Invite Link".into(), "copy".into()));
+                items.push(("Stop Sharing".into(), "stop".into()));
+            }
+            Some(Role::Guest(_)) => items.push(("Leave Session".into(), "stop".into())),
+            None => {
+                items.push(("Share This Folder".into(), "share".into()));
+                items.push(("Join Session…".into(), "join".into()));
+            }
+        }
+        for p in &self.collab.peers {
+            items.push((format!("● {p}"), String::new()));
+        }
+        self.ask(
+            "Live Share",
+            "",
+            items,
+            false,
+            |this, answer, window, cx| {
+                let Answer::Picked(v) = answer else { return };
+                match v.as_str() {
+                    "copy" => this.copy_invite(window, cx),
+                    "stop" => this.end_session(true, window, cx),
+                    "share" => this.start_sharing(window, cx),
+                    "join" => this.join_session(window, cx),
+                    _ => {}
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn collab_actions(&self, root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        root.on_action(cx.listener(|this, _: &StartSharing, window, cx| this.start_sharing(window, cx)))
+            .on_action(cx.listener(|this, _: &JoinSession, window, cx| this.join_session(window, cx)))
+            .on_action(cx.listener(|this, _: &StopSession, window, cx| this.end_session(true, window, cx)))
+            .on_action(cx.listener(|this, _: &CopyInvite, window, cx| this.copy_invite(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowCollabMenu, window, cx| this.collab_menu(window, cx)))
+    }
+}

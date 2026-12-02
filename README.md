@@ -47,6 +47,10 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | **Command palette / quick open** | `⌘P` for files (fuzzy), `>` for commands, `@` for symbols, `:` to go to a line. `⇧⌘P` opens directly into commands. |
 | **Find in files** | `⇧⌘F`. Respects `.gitignore`. |
 | **Themes & customization** | 18 built-in themes (Orion, Nebula, Aurora, Midnight, Supernova, Andromeda, Event Horizon, Mars, Saturn, Neptune, Pulsar, Titan, Galaxy, Comet, Lunar, Polaris, Cosmic Latte, Solstice), a **Custom theme** editor with color pickers for every UI and syntax color, drop-in JSON themes, accent colors, Glass/Solid window with Clear/Frosted/Tinted strength, fonts and sizes. All in Settings (gear in the title bar, or `⌘,`), applied instantly. |
+| **Your own extensions** | Write tools in any language (Python, Node, shell, Rust…) and they appear in the palette, on keys, and on save/open. *Extensions: Create New Extension…* scaffolds a working one; *Install from Git URL…* adds someone else's. See [Extensions](#extensions-make-your-own-tools). |
+| **Remote SSH** | *Remote-SSH: Connect to Host…* picks a host from `~/.ssh/config` (or `user@host:port`) and a folder. The folder is mirrored locally so editing, search, git and language servers run at full speed; every save uploads immediately, and terminals and **Run** execute on the server. One shared SSH connection, so you sign in once. |
+| **Dev Containers** | Projects with `.devcontainer/devcontainer.json` offer **Reopen in Container**. QStar builds or pulls the image, starts the container with your folder mounted, forwards ports, runs `postCreateCommand` / `postStartCommand`, and terminals and **Run** then execute inside it. Rebuild and Stop from the palette. |
+| **Live Share** | *Live Share: Share This Folder* copies an invite link (`qstar://ip:port/token`); others run *Live Share: Join Session…* and edit the same files with you in real time. Edits merge conflict-free with CRDTs (Yjs). |
 | **Built-in extensions** | Native versions of the most popular VS Code extensions, each switchable in Settings → Extensions (see below). |
 | **Word wrap** | One click on **Wrap** in the status bar, `⌥Z`, or the Settings switch. |
 
@@ -68,6 +72,67 @@ These are part of the editor, not plugins, so they start instantly and never nee
 | **Bookmarks** | `⌥⌘K` toggles a bookmark, `⌥⌘L` / `⌥⌘J` jump to the next / previous one. They show in the gutter, on the scrollbar and in the Inspector, follow your edits, and are remembered per file. |
 | **EditorConfig** | `.editorconfig` files set indentation (`indent_style`, `indent_size`, `tab_width`), `trim_trailing_whitespace` and `insert_final_newline`, with full glob support. |
 | **Text tools** | From the palette: sort lines (natural order), reverse lines, remove duplicate lines, and convert to UPPERCASE, lowercase, Title Case, camelCase, PascalCase, snake_case, kebab-case or CONSTANT_CASE. |
+
+## Extensions (make your own tools)
+
+An extension is a folder in `~/Library/Application Support/qstar/extensions/` with an `extension.json`:
+
+```json
+{
+  "name": "word-count",
+  "display_name": "Word Count",
+  "version": "0.1.0",
+  "description": "Counts words in the file or selection",
+  "commands": [
+    { "id": "count", "title": "Word Count: Count Words", "run": "python3 main.py", "key": "cmd-alt-w" }
+  ],
+  "hooks": { "on_save": "python3 main.py --save", "on_open": null },
+  "languages": []
+}
+```
+
+`run` is a shell line, run in the extension's folder, so a tool can be written in anything. QStar sends a JSON request on stdin:
+
+```json
+{ "event": "command", "command": "count", "root": "/path/to/project", "file": "/path/to/file.py",
+  "language": "python", "text": "…whole file…", "selection": { "start": 10, "end": 42, "text": "…" },
+  "line": 3, "column": 5 }
+```
+
+and reads actions from stdout:
+
+```json
+{ "actions": [
+  { "type": "replace_selection", "text": "…" },
+  { "type": "notify", "message": "142 words", "level": "info" }
+] }
+```
+
+| Action | Does |
+| --- | --- |
+| `replace_selection` `{text}` | Replaces the selection (inserts at the cursor if nothing is selected) |
+| `insert` `{text}` | Inserts at the cursor |
+| `replace_document` `{text}` | Replaces the whole file |
+| `notify` `{message, level?, title?}` | Notification; level `info`, `success`, `warning` or `error` |
+| `open_file` `{path, line?}` | Opens a file (relative to the project) |
+| `show_output` `{text, language?}` | Opens the text in a new tab |
+| `run_in_terminal` `{command}` | Runs a command in a new terminal |
+| `open_url` `{url, external?}` | Opens the built-in browser (or your default browser) |
+| `copy` `{text}` | Copies to the clipboard |
+
+Printing plain text instead of JSON shows it as a notification, so `echo "hello"` is already a working tool. Edits are skipped if the file changed while the tool ran. Commands time out after 30 seconds. Hooks (`on_save`, `on_open`) run quietly; their errors go to the log. `languages` limits hooks to some languages.
+
+Palette commands: **Create New Extension…** (a working starter you can edit), **Install from Git URL…**, **Run Extension Command…**, **Enable / Disable…**, **Uninstall…** (to the Trash), **Reload** (after editing `extension.json`), **Open Extensions Folder**.
+
+Extensions run with your permissions, like any program you install: only install ones you trust.
+
+## Remote SSH, Dev Containers and Live Share
+
+**Remote SSH.** The server needs `sh` and `tar` (`rsync` is used when available). QStar connects with your SSH keys and agent. If the server needs a password or passphrase, the error notification has **Sign In in Terminal**: sign in once there, and QStar reuses that connection (ControlMaster) for 30 minutes after it's last used. The status bar shows `SSH: host`; click it for New Terminal, Pull, Push All and Disconnect. Large generated folders (`node_modules`, `target`, `.venv`…) aren't mirrored; change the list with `"remote_exclude"` in settings.json. Files deleted or renamed in the explorer aren't removed on the server. Use a terminal on the server for that.
+
+**Dev Containers.** Needs Docker Desktop, OrbStack or Colima. Supported `devcontainer.json` fields: `image`, `build` (`dockerfile`, `context`, `args`, `target`), `workspaceFolder`, `forwardPorts`, `postCreateCommand`, `postStartCommand`, `remoteUser` / `containerUser`, `containerEnv`, `mounts`, `runArgs`, `privileged`, `capAdd`, and the `${localWorkspaceFolder}`-style variables. Docker Compose configs and Dev Container *Features* aren't supported yet. Containers are named `qstar-<project>-<hash>` and kept between sessions; **Rebuild Container** recreates it.
+
+**Live Share.** Works on the same network (or across a VPN such as Tailscale). The invite token is required to join, but traffic isn't encrypted, so don't share over public Wi-Fi. Text files are shared; guests see the host's project tree, and each file syncs when opened. A guest's save asks the host to write the file. Set your display name with `"collab_name"` in settings.json.
 
 ## Keyboard
 
@@ -114,6 +179,9 @@ These are part of the editor, not plugins, so they start instantly and never nee
   },
   "sync": false,                   // share settings and themes through iCloud Drive
   "check_for_updates": true,       // look for new releases (install only when you choose)
+  "disabled_user_extensions": [],  // your extensions that are installed but off
+  "remote_exclude": ["node_modules", "target", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".cache"],
+  "collab_name": "",               // name shown in Live Share (defaults to your login name)
   "runner_clear_before_run": true,
   "runner_save_before_run": true,
   "runner_executor_map": { "py": "uv run $file" },   // $file $dir $fileName $fileNameWithoutExt
@@ -207,6 +275,14 @@ src/
   browser.rs       embedded WebView with device emulation
   http_client.rs   HTTP client panel
   ai.rs            optional Claude / ChatGPT / Gemini chat
+  plugins.rs       user extensions: manifests, stdin/stdout protocol, scaffold, git install
+  remote.rs        Remote SSH: ssh_config hosts, mirror pull/push, remote terminal and Run lines
+  devcontainer.rs  devcontainer.json parsing, docker build/run/exec
+  collab.rs        Live Share: CRDT documents (yrs) and the TCP host/guest protocol
+  workspace_prompt.rs  pickers and text prompts in the palette
+  workspace_plugins.rs user extensions in the window (palette, keys, hooks, actions)
+  workspace_remote.rs  SSH and dev container sessions (terminals, Run, status bar)
+  workspace_collab.rs  Live Share sessions (sharing, joining, syncing editors)
   icons.rs         file icons and language detection
   themes.rs        theme engine: palettes → full themes, custom + user themes
   settings.rs      settings and session persistence

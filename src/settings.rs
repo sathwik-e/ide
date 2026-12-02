@@ -56,6 +56,12 @@ pub struct Settings {
     pub check_for_updates: bool,
     /// Optional AI assistant. Off unless you enable it.
     pub ai: AiSettings,
+    /// User extensions (by name) that are installed but switched off.
+    pub disabled_user_extensions: Vec<String>,
+    /// Folders left out when mirroring a remote SSH folder.
+    pub remote_exclude: Vec<String>,
+    /// Name shown to others in live collaboration (defaults to your login name).
+    pub collab_name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -149,6 +155,12 @@ impl Default for Settings {
             sync: false,
             check_for_updates: true,
             ai: AiSettings::default(),
+            disabled_user_extensions: Vec::new(),
+            remote_exclude: ["node_modules", "target", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".cache"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            collab_name: String::new(),
         }
     }
 }
