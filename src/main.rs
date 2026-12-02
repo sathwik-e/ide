@@ -156,6 +156,8 @@ fn main() {
     });
     app.run(move |cx| {
             gpui_kit::init(cx);
+            #[cfg(target_os = "macos")]
+            set_dock_icon_if_unbundled();
             cx.set_global(incoming.clone());
             cx.spawn(async move |cx| {
                 while wake_rx.recv().await.is_ok() {
@@ -195,6 +197,13 @@ fn main() {
                 cx.defer(|cx| {
                     opener::Windows::save_layout(cx);
                     cx.set_global(opener::Quitting);
+                    // End debug sessions (the quit hooks don't run for a
+                    // quit that starts inside the app).
+                    for (_, ws) in opener::Windows::all(cx) {
+                        if let Some(ws) = ws.upgrade() {
+                            ws.update(cx, |ws, _| ws.end_debugging());
+                        }
+                    }
                     cx.quit();
                 });
             });
@@ -210,6 +219,27 @@ fn main() {
                 selftest_restore(cx);
             }
         });
+}
+
+/// A bare binary (`cargo run`, the self-tests) isn't inside QStar.app, so
+/// macOS would show a generic executable icon in the Dock. Set ours.
+#[cfg(target_os = "macos")]
+fn set_dock_icon_if_unbundled() {
+    use objc2::{AllocAnyThread as _, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+    let bundled = std::env::current_exe()
+        .ok()
+        .is_some_and(|exe| exe.ancestors().any(|p| p.extension().is_some_and(|e| e == "app")));
+    if bundled {
+        return;
+    }
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let data = NSData::with_bytes(include_bytes!("../assets/icon.png"));
+    let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else { return };
+    let app = NSApplication::sharedApplication(mtm);
+    unsafe { app.setApplicationIconImage(Some(&image)) };
+    log::info!("dock icon set (running outside QStar.app)");
 }
 
 /// Reopen the windows from last time (front window last, so it ends up in

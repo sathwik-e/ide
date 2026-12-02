@@ -369,6 +369,16 @@ impl Workspace {
             let saved_windows = this.update(cx, |this, _| this.session.borrow().windows.clone()).unwrap();
             report.push((saved_windows.iter().any(|w| w.folder.as_deref() == Some(dir.as_path()) && w.bounds.is_some()), format!("the window and its folder are saved ({} window(s))", saved_windows.len())));
 
+            // Quit with a paused session: nothing may keep running (checked
+            // after exit by the caller with pgrep).
+            let js = dir.join("app.js");
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.open_path(js.clone(), window, cx);
+                this.dbg_start(window, cx);
+            });
+            let paused = wait_for(&this, cx, 60, |this| paused_at(this).is_some()).await;
+            report.push((paused, "a JavaScript session is paused before quitting".into()));
+
             let failed = report.iter().filter(|(ok, _)| !ok).count();
             let mut out = String::new();
             for (ok, line) in &report {
@@ -381,7 +391,8 @@ impl Workspace {
             log::info!("selftest: {} passed, {failed} failed", report.len() - failed);
             let _ = std::fs::write(std::env::temp_dir().join("qstar-features-report.txt"), out);
             let _ = std::fs::remove_dir_all(&dir);
-            let _ = cx.update(|_, cx| cx.quit());
+            // Quit the way ⌘Q does.
+            let _ = cx.update(|window, cx| window.dispatch_action(Box::new(super::Quit), cx));
         })
         .detach();
     }

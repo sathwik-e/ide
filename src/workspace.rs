@@ -600,6 +600,11 @@ impl Workspace {
             }),
         ];
         subs.push(cx.observe_global_in::<Settings>(window, |this, window, cx| this.apply_settings(window, cx)));
+        // Don't leave a debugged program (or its adapter) running after quit.
+        subs.push(cx.on_app_quit(|this, _| {
+            this.dbg_shutdown();
+            async {}
+        }));
         // Files from Finder or `qstar` go to the window you used last.
         subs.push(cx.observe_window_activation(window, |_, window, cx| {
             if window.is_window_active() {
@@ -2373,6 +2378,11 @@ impl Workspace {
     }
 
     /// No folder and no tabs: a window a new folder can take over.
+    /// End this window's debug session, if any (QStar is quitting).
+    pub fn end_debugging(&mut self) {
+        self.dbg_shutdown();
+    }
+
     /// The project folder this window shows.
     pub fn folder(&self, cx: &App) -> Option<PathBuf> {
         self.root(cx)

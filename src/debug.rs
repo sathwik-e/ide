@@ -251,7 +251,15 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
                 adapter_id: "pwa-node",
                 adapter: Adapter::Server {
                     program: node.clone(),
-                    args: vec![server.to_string_lossy().to_string(), "{port}".into(), "127.0.0.1".into()],
+                    // Run the server, but exit when QStar closes our stdin
+                    // (QStar quit or crashed), so it never lingers.
+                    args: vec![
+                        "-e".into(),
+                        "process.stdin.on('end',()=>process.exit(0));process.stdin.resume();require(process.argv[1])".into(),
+                        server.to_string_lossy().to_string(),
+                        "{port}".into(),
+                        "127.0.0.1".into(),
+                    ],
                 },
                 config: json!({
                     "name": "QStar: Node.js",
