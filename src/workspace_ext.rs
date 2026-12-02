@@ -115,6 +115,12 @@ impl Workspace {
     pub(super) fn ext_setup(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.buffers.iter().position(|b| b.id == id) else { return };
         let Some(editor) = self.buffers[ix].editor().cloned() else { return };
+        // Breakpoints and gutter clicks (debugger, change peek).
+        if !self.debug.marks.contains_key(&id) {
+            let language = self.buffers[ix].language.clone();
+            let path = self.buffers[ix].path.clone();
+            self.dbg_attach(id, &editor, &language, path.as_deref(), cx);
+        }
         let settings = Settings::get(cx).extensions.clone();
         let path = self.buffers[ix].path.clone();
         self.ext_set_completions(id, cx);
@@ -168,6 +174,9 @@ impl Workspace {
 
     pub(super) fn ext_detach(&mut self, id: u64) {
         self.ext.remove(&id);
+        if self.peek.as_ref().is_some_and(|p| p.buffer == id) {
+            self.peek = None;
+        }
     }
 
     /// React to an edit. Runs Auto Rename Tag / Auto Close Tag, then
@@ -552,7 +561,7 @@ impl Workspace {
         }
     }
 
-    fn active_text(&self) -> Option<(u64, Entity<EditorState>)> {
+    pub(super) fn active_text(&self) -> Option<(u64, Entity<EditorState>)> {
         let b = self.active.and_then(|ix| self.buffers.get(ix))?;
         Some((b.id, b.editor()?.clone()))
     }

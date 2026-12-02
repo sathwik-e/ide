@@ -1,0 +1,49 @@
+# Push a tag like v0.5.0 to build QStar.app, attach it to a GitHub release
+# and point the Homebrew cask at it.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check the tag matches Cargo.toml
+        run: |
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          test "v$VERSION" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME but Cargo.toml says $VERSION"; exit 1; }
+
+      - name: Build
+        run: script/release-macos.sh
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --title "QStar $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/*.zip dist/*.sha256 --clobber
+
+      - name: Update the Homebrew cask on main
+        run: |
+          cp Casks/qstar.rb "$RUNNER_TEMP/qstar.rb"
+          git fetch origin main
+          git checkout -B cask-update origin/main
+          cp "$RUNNER_TEMP/qstar.rb" Casks/qstar.rb
+          if git diff --quiet Casks/qstar.rb; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/qstar.rb
+          git commit -m "Cask: QStar $GITHUB_REF_NAME"
+          git push origin HEAD:main

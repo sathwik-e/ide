@@ -1892,6 +1892,10 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
     /// Bars and boundary pills for gutter decorations, in the strip at `origin_x`
     /// before the line numbers. Rows below `ghost_rows.0` move down by the
     /// inline completion's ghost lines, `ghost_rows.1` tall, as line numbers do.
+    ///
+    /// QStar patch: a strip wider than a bar keeps bars at its right edge and
+    /// draws dot decorations (breakpoints) to their left, plus a faint dot
+    /// under the pointer when the editor asks for one.
     fn layout_gutter_decorations(
         &self,
         origin_x: Pixels,
@@ -1899,13 +1903,19 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         viewport: &Bounds<Pixels>,
         last_layout: &LastLayout,
         ghost_rows: Option<(usize, Pixels)>,
+        window: &Window,
         cx: &App,
-    ) -> Vec<PaintQuad> {
+    ) -> (Vec<PaintQuad>, Option<GutterHover>) {
         let state = self.state.read(cx);
         let Some(width) = state.extras.gutter_decorations_width() else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
+        let bar_width = crate::input::GUTTER_BAR_WIDTH.min(width);
+        let split = width >= bar_width + px(6.);
+        let bar_x = if split { origin_x + width - bar_width } else { origin_x };
+        let lane_width = if split { width - bar_width - px(2.) } else { width };
         let line_height = last_layout.line_height;
+        let dot_size = lane_width.min(line_height - px(4.)).min(px(10.)).max(px(4.));
         let span = visible_buffer_span(&state.text, &state.display_map, &last_layout.visible_range);
         let top = |row: usize| {
             let ghost = ghost_rows
@@ -1917,15 +1927,36 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             let bottom = top(rows.end.saturating_sub(1).max(rows.start)) + line_height;
             fill(
                 Bounds::from_corners(
-                    point(origin_x, top(rows.start)),
-                    point(origin_x + width, bottom),
+                    point(bar_x, top(rows.start)),
+                    point(bar_x + bar_width, bottom),
                 ),
                 color,
             )
         };
+        let dot = |row: usize, color: Hsla, ring: bool| {
+            let b = Bounds::new(
+                point(
+                    origin_x + (lane_width - dot_size).half(),
+                    top(row) + (line_height - dot_size).half(),
+                ),
+                size(dot_size, dot_size),
+            );
+            if ring {
+                gpui::quad(
+                    b,
+                    dot_size.half(),
+                    gpui::transparent_black(),
+                    px(1.5),
+                    color,
+                    gpui::BorderStyle::Solid,
+                )
+            } else {
+                fill(b, color).corner_radii(dot_size.half())
+            }
+        };
 
         let foreground = state.editor_style.foreground;
-        state
+        let mut marks: Vec<PaintQuad> = state
             .extras
             // One past the end, so a boundary below the last visible line is found.
             .gutter_decorations(span.start..span.end + 1)
@@ -1933,7 +1964,16 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             .flat_map(|decoration| {
                 let color = decoration.color().unwrap_or(foreground);
                 let mut marks = SmallVec::<[PaintQuad; 2]>::new();
-                match decoration_rows(&state.text, &state.display_map, decoration.range()) {
+                let rows = decoration_rows(&state.text, &state.display_map, decoration.range());
+                if decoration.is_dot() {
+                    let row = match rows {
+                        DecorationRows::Lines { rows, .. } => rows.start,
+                        DecorationRows::Boundary(row) => row,
+                    };
+                    marks.push(dot(row, color, decoration.is_ring()));
+                    return marks;
+                }
+                match rows {
                     DecorationRows::Lines {
                         rows,
                         folded_start: false,
@@ -1953,12 +1993,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     DecorationRows::Boundary(row) => marks.push(
                         fill(
                             Bounds::new(
-                                point(origin_x, top(row) - GUTTER_BOUNDARY_MARK_HEIGHT.half()),
-                                size(width, GUTTER_BOUNDARY_MARK_HEIGHT),
+                                point(bar_x, top(row) - GUTTER_BOUNDARY_MARK_HEIGHT.half()),
+                                size(bar_width, GUTTER_BOUNDARY_MARK_HEIGHT),
                             ),
                             color,
                         )
-                        .corner_radii(width.half()),
+                        .corner_radii(bar_width.half()),
                     ),
                 }
                 marks
@@ -1966,7 +2006,39 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             .filter(|mark| {
                 mark.bounds.bottom() >= viewport.top() && mark.bounds.top() <= viewport.bottom()
             })
-            .collect()
+            .collect();
+
+        // The faint dot under the pointer, at the first row of its line.
+        let hover = state.extras.gutter_hover_dot().filter(|_| split).map(|color| {
+            let lane = Bounds::new(
+                point(origin_x, viewport.top()),
+                size(lane_width + px(2.), viewport.size.height),
+            );
+            let mut hover = GutterHover {
+                lane,
+                origin_y: bounds.origin.y,
+                visible_top: last_layout.visible_top,
+                line_height,
+                anchor_display_row: last_layout.anchor_display_row,
+                display_rows: state.display_map.display_row_count(),
+                row: None,
+            };
+            hover.row = hover.row_at(window.mouse_position());
+            if let Some(row) = hover.row {
+                let line = state.display_map.display_row_to_buffer_line(row);
+                let first = state.display_map.buffer_line_to_display_row(line);
+                let has_dot = state
+                    .extras
+                    .gutter_decorations(state.text.line_start_offset(line)..state.text.line_end_offset(line))
+                    .iter()
+                    .any(|d| d.is_dot());
+                if !has_dot {
+                    marks.push(dot(first, color, false));
+                }
+            }
+            hover
+        });
+        (marks, hover)
     }
 
     fn layout_fold_icons(
@@ -3159,6 +3231,31 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
     }
 }
 
+/// QStar patch: the gutter's dot lane geometry, to find the row under the pointer.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GutterHover {
+    lane: Bounds<Pixels>,
+    origin_y: Pixels,
+    visible_top: Pixels,
+    line_height: Pixels,
+    anchor_display_row: usize,
+    display_rows: usize,
+    /// The display row the dot was painted on.
+    row: Option<usize>,
+}
+
+impl GutterHover {
+    fn row_at(&self, position: Point<Pixels>) -> Option<usize> {
+        if !self.lane.contains(&position) || self.line_height <= px(0.) {
+            return None;
+        }
+        let y = position.y - self.origin_y - self.visible_top;
+        let delta = (f32::from(y) / f32::from(self.line_height)).floor() as isize;
+        let row = self.anchor_display_row as isize + delta;
+        (row >= 0 && (row as usize) < self.display_rows).then_some(row as usize)
+    }
+}
+
 /// Layout data for a single caret, produced by [`TextElement::layout_cursors`].
 #[derive(Clone, Debug)]
 struct CursorRenderInfo {
@@ -3192,6 +3289,8 @@ pub(super) struct PrepaintState {
     range_decoration_fills: Vec<(Path, Hsla)>,
     range_decoration_frames: Vec<(Path, Hsla)>,
     gutter_decorations: Vec<PaintQuad>,
+    /// QStar patch: where the hover dot is, to repaint when the pointer moves rows.
+    gutter_hover: Option<GutterHover>,
     hover_definition_hitbox: Option<Hitbox>,
     indent_guides_path: Option<Vec<(Path, Hsla)>>,
     /// The whole input, for deciding whether a long press started in it.
@@ -3973,12 +4072,13 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 .unwrap_or_default();
             (rows.end.saturating_sub(1), ghost_lines_height)
         });
-        let gutter_decorations = self.layout_gutter_decorations(
+        let (gutter_decorations, gutter_hover) = self.layout_gutter_decorations(
             original_x,
             &bounds,
             &input_bounds,
             &last_layout,
             ghost_rows,
+            window,
             cx,
         );
         let hitbox = window.insert_hitbox(input_bounds, HitboxBehavior::Normal);
@@ -4081,6 +4181,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             range_decoration_fills,
             range_decoration_frames,
             gutter_decorations,
+            gutter_hover,
             indent_guides_path,
             fold_icon_layout,
             folded_lines,
@@ -4460,6 +4561,14 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
 
         for mark in std::mem::take(&mut prepaint.gutter_decorations) {
             window.paint_quad(mark);
+        }
+        if let Some(hover) = prepaint.gutter_hover.take() {
+            let entity_id = self.state.entity_id();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase.bubble() && hover.row_at(event.position) != hover.row {
+                    cx.notify(entity_id);
+                }
+            });
         }
 
         // Paint fold icons (only visible on hover or for current line)

@@ -2842,6 +2842,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         (row, display_point.column + point.columns_past_line_end)
     }
 
+    /// QStar patch: end a press that the mode handled itself, so moving the
+    /// pointer doesn't start a selection.
+    pub(crate) fn stop_selecting(&mut self) {
+        self.selecting = false;
+    }
+
     pub(super) fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,

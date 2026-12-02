@@ -10,6 +10,12 @@ rm -rf "$APP" target/release/bundle/IDE.app target/release/bundle/Eclipse.app ta
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/qstar "$APP/Contents/MacOS/qstar"
 [ -f assets/AppIcon.icns ] && cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# The `qstar` terminal command, as shipped (Homebrew links it into PATH).
+LAUNCHER="$(mktemp)"
+"$APP/Contents/MacOS/qstar" --print-bundled-launcher > "$LAUNCHER" </dev/null
+grep -q "QStar command line launcher" "$LAUNCHER"
+mv "$LAUNCHER" "$APP/Contents/Resources/qstar"
+chmod 755 "$APP/Contents/Resources/qstar"
 
 VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 cat > "$APP/Contents/Info.plist" <<PLIST

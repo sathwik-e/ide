@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Build the release zip for GitHub and point the Homebrew cask at it.
+#   script/release-macos.sh            → dist/QStar-<version>-macos-arm64.zip (+ .sha256)
+# The cask (Casks/qstar.rb) is updated with the version and checksum.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+script/bundle-macos.sh
+VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+NAME="QStar-${VERSION}-macos-arm64.zip"
+mkdir -p dist
+rm -f "dist/$NAME" "dist/$NAME.sha256"
+# ditto keeps the bundle's symlinks, permissions and signature intact.
+ditto -c -k --sequesterRsrc --keepParent target/release/bundle/QStar.app "dist/$NAME"
+SHA=$(shasum -a 256 "dist/$NAME" | cut -d' ' -f1)
+echo "$SHA  $NAME" > "dist/$NAME.sha256"
+
+sed -i '' -E \
+  -e "s/^  version \".*\"/  version \"${VERSION}\"/" \
+  -e "s/^  sha256 \".*\"/  sha256 \"${SHA}\"/" \
+  Casks/qstar.rb
+echo "Built dist/$NAME"
+echo "sha256 $SHA"

@@ -193,6 +193,28 @@ impl InputModeKind for EditorMode {
         window: &mut Window,
         cx: &mut gpui::Context<InputBaseState<Self>>,
     ) -> bool {
+        // QStar patch: a click on the gutter's decoration strip goes to the
+        // application (breakpoints, change peeks) instead of the caret.
+        if event.button == gpui::MouseButton::Left
+            && let Some(handler) = state.extras.gutter_click.clone()
+            && let Some(width) = super::InputExtras::gutter_decorations_width(&state.extras)
+        {
+            let x = event.position.x - state.input_bounds().origin.x;
+            if x >= gpui::px(0.) && x < width + gpui::px(4.) {
+                let bar = super::decorations::GUTTER_BAR_WIDTH.min(width);
+                let lane = if width >= bar + gpui::px(6.) && x < width - bar - gpui::px(1.) {
+                    super::decorations::GutterLane::Dots
+                } else {
+                    super::decorations::GutterLane::Bars
+                };
+                let line = crate::input::RopeExt::offset_to_point(state.text(), offset).row;
+                state.stop_selecting();
+                window.defer(cx, move |window, cx| {
+                    handler(super::decorations::GutterClick { line, lane }, window, cx)
+                });
+                return true;
+            }
+        }
         state.handle_click_hover_definition(event, offset, window, cx)
     }
 
@@ -388,6 +410,10 @@ impl crate::input::InputExtras for super::EditorExtras {
 
     fn gutter_decorations(&self, range: std::ops::Range<usize>) -> Vec<&super::GutterDecoration> {
         self.gutter_decorations.intersecting(&[range])
+    }
+
+    fn gutter_hover_dot(&self) -> Option<gpui::Hsla> {
+        self.gutter_hover_dot
     }
 
     fn overview_ruler_decorations(&self) -> Vec<&super::OverviewRulerDecoration> {

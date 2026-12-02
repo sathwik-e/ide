@@ -9,6 +9,16 @@ const MARKER: &str = "QStar command line launcher";
 const SCRIPT: &str = r#"#!/bin/sh
 # QStar command line launcher (installed by QStar; safe to delete).
 APP="@APP@"
+if [ "$APP" = "@BUNDLE@" ]; then
+  # Inside QStar.app/Contents/Resources (linked by Homebrew): find the app
+  # from this script's real location.
+  self="$0"
+  while [ -L "$self" ]; do
+    target="$(readlink "$self")"
+    case "$target" in /*) self="$target" ;; *) self="$(dirname "$self")/$target" ;; esac
+  done
+  APP="$(cd "$(dirname "$self")/../.." 2>/dev/null && pwd -P)"
+fi
 if [ ! -d "$APP" ]; then
   APP="$(mdfind 'kMDItemCFBundleIdentifier == "dev.qstar.app"' 2>/dev/null | head -n 1)"
 fi
@@ -84,6 +94,12 @@ exec open -a "$APP" "${url%&}"
 /// The script with the app's location filled in.
 pub fn script(app: &Path) -> String {
     SCRIPT.replace("@APP@", &app.to_string_lossy().replace('"', "\\\""))
+}
+
+/// The copy shipped inside the app (Contents/Resources/qstar), which finds
+/// the app from its own location, so a symlink to it works from anywhere.
+pub fn bundled_script() -> String {
+    SCRIPT.replace("@APP@", "@BUNDLE@")
 }
 
 /// The .app bundle we're running from, or the installed one.
@@ -234,6 +250,22 @@ mod tests {
         assert_eq!(run(&["main.rs:7", "new file&x=1.md"]).0, format!("-a\n{a}\nqstar://open?g=7:1&p={e}/main.rs&p={e}/new%20file%26x%3D1.md\n"));
         assert_eq!(run(&["--bogus"]).1, Some(2));
         assert!(run(&["--help"]).0.contains("Usage: qstar"));
+
+        // The copy inside the bundle, run through a symlink (as Homebrew links it).
+        let res = app.join("Contents/Resources");
+        std::fs::create_dir_all(&res).unwrap();
+        std::fs::write(res.join("qstar"), bundled_script()).unwrap();
+        std::fs::set_permissions(res.join("qstar"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let link = dir.join("bin/qstar-linked");
+        std::os::unix::fs::symlink(res.join("qstar"), &link).unwrap();
+        let out = std::process::Command::new(&link)
+            .arg(".")
+            .current_dir(&work)
+            .env("PATH", format!("{}:/usr/bin:/bin", stub.display()))
+            .output()
+            .unwrap();
+        let real_app = app.canonicalize().unwrap().display().to_string();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), format!("-a\n{real_app}\nqstar://open?p={e}\n"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

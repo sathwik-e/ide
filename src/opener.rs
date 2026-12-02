@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use gpui_kit::{AnyWindowHandle, App, Global, WeakEntity};
+use gpui_kit::{AnyWindowHandle, App, Bounds, Global, WeakEntity, WindowBounds, point, px, size};
 
 use crate::workspace::Workspace;
 
@@ -110,6 +110,98 @@ impl Windows {
         let windows = cx.default_global::<Windows>();
         windows.0.retain(|(_, ws)| ws.upgrade().is_some());
         windows.0.len()
+    }
+
+    /// Open windows, least recently used first.
+    pub fn all(cx: &mut App) -> Vec<(AnyWindowHandle, WeakEntity<Workspace>)> {
+        let open: Vec<AnyWindowHandle> = cx.windows();
+        let windows = cx.default_global::<Windows>();
+        windows.0.retain(|(w, ws)| ws.upgrade().is_some() && open.contains(w));
+        windows.0.clone()
+    }
+
+    /// Remember the open windows (folder and position) for the next launch.
+    /// Call it outside any workspace update (e.g. from `cx.defer`).
+    pub fn save_layout(cx: &mut App) {
+        if cx.has_global::<Quitting>() {
+            return;
+        }
+        let mut saved = Vec::new();
+        for (handle, ws) in Self::all(cx) {
+            let Some(ws) = ws.upgrade() else { continue };
+            let folder = ws.read(cx).folder(cx);
+            match handle.update(cx, |_, window, _| window.window_bounds()) {
+                Ok(bounds) => saved.push(SavedWindow::new(folder, bounds)),
+                // The window is busy (we're inside its update): keep it, at
+                // its last known position.
+                Err(_) => {
+                    let session = crate::settings::SharedSession::get(cx);
+                    let previous = session.borrow().windows.iter().find(|w| w.folder == folder).cloned();
+                    saved.push(previous.unwrap_or(SavedWindow { folder, ..Default::default() }));
+                }
+            }
+        }
+        // Closing the last window quits: keep it, so it comes back.
+        if saved.is_empty() {
+            return;
+        }
+        let session = crate::settings::SharedSession::get(cx);
+        let mut session = session.borrow_mut();
+        if session.windows != saved {
+            session.windows = saved;
+            session.save();
+        }
+    }
+}
+
+/// Set while QStar quits, so windows closing on the way out aren't
+/// forgotten.
+pub struct Quitting;
+impl Global for Quitting {}
+
+use crate::settings::SavedWindow;
+
+impl SavedWindow {
+    pub fn new(folder: Option<PathBuf>, bounds: WindowBounds) -> Self {
+        let (b, maximized, fullscreen) = match bounds {
+            WindowBounds::Windowed(b) => (b, false, false),
+            WindowBounds::Maximized(b) => (b, true, false),
+            WindowBounds::Fullscreen(b) => (b, false, true),
+        };
+        Self {
+            folder,
+            bounds: Some([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]),
+            maximized,
+            fullscreen,
+        }
+    }
+
+    /// The saved position, if it still fits on a connected display.
+    pub fn window_bounds(&self, cx: &App) -> Option<WindowBounds> {
+        let [x, y, w, h] = self.bounds?;
+        if !(w >= 300. && h >= 200.) {
+            return None;
+        }
+        let b = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        let visible = cx.displays().iter().any(|d| {
+            let i = d.bounds().intersect(&b);
+            i.size.width >= px(120.) && i.size.height >= px(80.)
+        });
+        if !visible {
+            return None;
+        }
+        Some(if self.fullscreen {
+            WindowBounds::Fullscreen(b)
+        } else if self.maximized {
+            WindowBounds::Maximized(b)
+        } else {
+            WindowBounds::Windowed(b)
+        })
+    }
+
+    /// Worth reopening: no folder (a welcome window) or a folder that exists.
+    pub fn is_valid(&self) -> bool {
+        self.folder.as_ref().is_none_or(|f| f.is_dir())
     }
 }
 
@@ -233,6 +325,10 @@ pub fn deliver(cx: &mut App) {
             here.insert(0, first);
         }
         for folder in folders {
+            if let Some((w, _)) = window_showing(&folder.path, cx) {
+                let _ = w.update(cx, |_, window, _| window.activate_window());
+                continue;
+            }
             crate::open_workspace_window(crate::workspace::Start::Paths(vec![folder]), cx);
         }
         if !here.is_empty() {
@@ -244,6 +340,14 @@ pub fn deliver(cx: &mut App) {
             });
         }
     }
+}
+
+/// The window whose project is `folder`, if one is open.
+fn window_showing(folder: &std::path::Path, cx: &mut App) -> Option<(AnyWindowHandle, WeakEntity<Workspace>)> {
+    let folder = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+    Windows::all(cx).into_iter().rev().find(|(_, ws)| {
+        ws.upgrade().and_then(|ws| ws.read(cx).folder(cx)).as_deref() == Some(folder.as_path())
+    })
 }
 
 /// Decode file bytes as text, or `None` if they're binary.

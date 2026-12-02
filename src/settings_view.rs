@@ -496,6 +496,23 @@ impl Render for SettingsView {
                             .child(row("Clear terminal before running", "Start each run with a clean screen", toggle("set-run-clear", s.runner_clear_before_run, |s, v| s.runner_clear_before_run = v), cx)),
                     )
                     .child(
+                        section("Sync", cx).child(row(
+                            "Sync settings across your Macs",
+                            "Settings and custom themes, through iCloud Drive. API keys stay on each Mac.",
+                            Switch::new("set-sync").checked(s.sync).on_click(|value: &bool, _, cx| {
+                                let on = *value;
+                                Settings::update(cx, |s| s.sync = on);
+                                if on {
+                                    crate::sync::enable(cx);
+                                }
+                            }),
+                            cx,
+                        ))
+                        .when(s.sync, |d| {
+                            d.child(div().pt_1().text_xs().text_color(cx.theme().muted_foreground).child(crate::sync::status()))
+                        }),
+                    )
+                    .child(
                         section("Assistant", cx).child(row(
                             "Enable AI assistant",
                             "Optional. Claude, ChatGPT or Gemini with your own key  ⌘I",

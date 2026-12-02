@@ -50,6 +50,8 @@ pub struct Settings {
     pub runner_executor_map: BTreeMap<String, String>,
     /// Built-in extensions, each on by default.
     pub extensions: Extensions,
+    /// Share settings and custom themes with your other Macs through iCloud Drive.
+    pub sync: bool,
     /// Optional AI assistant. Off unless you enable it.
     pub ai: AiSettings,
 }
@@ -142,6 +144,7 @@ impl Default for Settings {
             runner_save_before_run: true,
             runner_executor_map: BTreeMap::new(),
             extensions: Extensions::default(),
+            sync: false,
             ai: AiSettings::default(),
         }
     }
@@ -211,7 +214,14 @@ impl Settings {
         }
     }
 
+    /// Write settings.json, and share the change with other Macs when sync is on.
     pub fn save(&self) {
+        self.save_local();
+        crate::sync::push(self);
+    }
+
+    /// Write settings.json only.
+    pub fn save_local(&self) {
         let path = Self::path();
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -292,6 +302,23 @@ pub struct Session {
     /// Bookmarked lines (1-based) per file.
     #[serde(default)]
     pub bookmarks: std::collections::BTreeMap<PathBuf, Vec<u32>>,
+    /// Debugger breakpoints (1-based lines) per file.
+    #[serde(default)]
+    pub breakpoints: std::collections::BTreeMap<PathBuf, Vec<u32>>,
+    /// The windows open when QStar last quit, front window last.
+    #[serde(default)]
+    pub windows: Vec<SavedWindow>,
+}
+
+/// One window to reopen at launch.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedWindow {
+    pub folder: Option<PathBuf>,
+    /// x, y, width, height in points.
+    pub bounds: Option<[f32; 4]>,
+    pub maximized: bool,
+    pub fullscreen: bool,
 }
 
 impl Session {
