@@ -513,6 +513,14 @@ impl Render for SettingsView {
                         }),
                     )
                     .child(
+                        section("Updates", cx).child(row(
+                            "Check for updates automatically",
+                            concat!("You have QStar ", env!("CARGO_PKG_VERSION"), ". Updates install only when you choose."),
+                            toggle("set-updates", s.check_for_updates, |s, v| s.check_for_updates = v),
+                            cx,
+                        )),
+                    )
+                    .child(
                         section("Assistant", cx).child(row(
                             "Enable AI assistant",
                             "Optional. Claude, ChatGPT or Gemini with your own key  ⌘I",

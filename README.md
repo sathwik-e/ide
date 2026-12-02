@@ -41,6 +41,7 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | **Split editor** | `⌘\` puts the current tab on the other side (with one tab, the right side opens empty and the next file goes there). Drag tabs between sides or along a tab bar to reorder. `⌘1` / `⌘2` focus a side, `⌃Tab` cycles the focused side's tabs, and closing a side's last tab closes the split. |
 | **Debugger** | `F5` debugs the current file: **Python** (debugpy), **JavaScript/TypeScript** (js-debug) and **Rust, C, C++** (lldb-dap from the Xcode tools; Rust builds with Cargo first and shows `Vec`, `String`, `Option`… as values). Click left of a line number or press `F9` for a breakpoint. `F10` step over, `F11` step into, `⇧F11` step out, `F5` continue, `F6` pause, `⇧F5` stop, `⇧⌘F5` restart. The **Debug** panel shows the call stack, breakpoints, variables (expandable) and a debug console that evaluates expressions in the selected frame. Breakpoints follow your edits and are remembered. If an adapter is missing, the panel offers to install it into QStar's own folder. |
 | **Inline git changes** | Click a change marker in the gutter (or `⌥F5` / `⇧⌥F5` for the next / previous change) to see what the last commit had there, with **Revert** to put it back (one undo step). |
+| **Updates** | QStar looks for a new release 10 seconds after launch and every 6 hours. When there is one, a notice and the status bar offer **Update**: a Homebrew install updates through `brew upgrade`, any other copy downloads the release and checks its SHA-256 before replacing itself. **Restart** reopens your windows as they were (it waits while files have unsaved changes). QStar → Check for Updates… checks now; Settings → Updates turns automatic checks off. |
 | **Settings Sync** | Settings → Sync. Settings and custom themes follow you to every Mac signed in to your iCloud account (through iCloud Drive). API keys stay on each Mac. |
 | **`qstar` terminal command** | QStar menu → *Install 'qstar' Command in PATH* (or the palette). Then `qstar .` opens the current folder, `qstar file.py:12:5` opens at a line and column, `qstar -n` opens a new window, `qstar notes.md` opens a tab for a file that doesn't exist yet, `qstar --help` lists everything. Installs to `/usr/local/bin` (macOS asks for your password) and never overwrites someone else's `qstar`. |
 | **Command palette / quick open** | `⌘P` for files (fuzzy), `>` for commands, `@` for symbols, `:` to go to a line. `⇧⌘P` opens directly into commands. |
@@ -112,6 +113,7 @@ These are part of the editor, not plugins, so they start instantly and never nee
     "path_intellisense": true, "editorconfig": true
   },
   "sync": false,                   // share settings and themes through iCloud Drive
+  "check_for_updates": true,       // look for new releases (install only when you choose)
   "runner_clear_before_run": true,
   "runner_save_before_run": true,
   "runner_executor_map": { "py": "uv run $file" },   // $file $dir $fileName $fileNameWithoutExt
@@ -147,7 +149,7 @@ brew trust --cask sathwik-e/qstar/qstar
 brew install --cask qstar
 ```
 
-That installs QStar.app and the `qstar` terminal command. `brew upgrade --cask qstar` updates it. Releases are built by GitHub Actions when a `v*` tag is pushed (`.github/workflows/release.yml`), which also updates `Casks/qstar.rb`.
+That installs QStar.app and the `qstar` terminal command. QStar offers new versions itself (see Updates above); `brew upgrade --cask qstar` also works. Releases are built by GitHub Actions when a `v*` tag is pushed (`.github/workflows/release.yml`), which also updates `Casks/qstar.rb`.
 
 ## Build
 
@@ -192,6 +194,7 @@ src/
   dap.rs           Debug Adapter Protocol client (stdio or TCP)
   debug.rs         picks and installs debug adapters, builds before debugging
   sync.rs          Settings Sync through iCloud Drive
+  update.rs        Update checks and installs (GitHub releases, Homebrew)
   ext/             built-in extensions: lexer, brackets, todos, colors, tags,
                    paths, editorconfig, git_lines (blame, gutter), text_tools
   workspace_ext.rs wires the extensions into editors; in-app self-test
