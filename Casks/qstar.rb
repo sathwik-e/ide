@@ -21,12 +21,11 @@ cask "qstar" do
   # downloaded app.
   postflight_steps do
     run "/usr/bin/xattr",
-        args:           ["-dr", "com.apple.quarantine", "#{appdir}/QStar.app"],
+        args:           ["-dr", "com.apple.quarantine", "{{appdir}}/QStar.app"],
         must_succeed:   false,
-        writable_paths: ["#{appdir}/QStar.app"]
+        writable_paths: ["QStar.app"],
+        writable_base:  :appdir
   end
 
-  zap trash: [
-    "~/Library/Application Support/qstar",
-  ]
+  zap trash: "~/Library/Application Support/qstar"
 end
