@@ -248,7 +248,7 @@ Files QStar writes keep working in later versions. That covers:
 - **Extensions**: `extension.json` and the stdin/stdout protocol (every request field and action type). An extension that asks for an action this version doesn't have gets that one action skipped, not its whole reply.
 - **Themes**: JSON theme files, and the names of the built-in themes (a renamed theme keeps answering to its old name).
 
-`compat/<version>/` holds sample files in each release's formats, with values changed from the defaults so a setting that silently resets can't pass, and `cargo test` (run by CI on every push, and before every release) loads all of them, writes them back out and fails if any key or value was lost. A release's folder is never edited once it ships. For a new release, add its folder:
+`compat/<version>/` holds sample files in each release's formats, with values changed from the defaults so a setting that silently resets can't pass, and `cargo test` (run by CI on every push, and before every release) loads all of them, writes them back out and fails if any key or value was lost. A folder is never edited once its release ships. When a release adds or changes anything in these files, add a folder for it:
 
 ```bash
 QSTAR_COMPAT_OUT=compat/v0.7.0 cargo test write_compat_fixtures -- --ignored
