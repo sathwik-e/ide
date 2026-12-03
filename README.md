@@ -6,7 +6,7 @@
 
 <p align="center">A fast, quiet, native code editor written in Rust. No built-in AI, no clutter, and every tool you reach for is already inside it.</p>
 
-<p align="center"><sub>macOS 12+ on Apple silicon · <a href="#not-notarized">not notarized by Apple</a></sub></p>
+<p align="center"><sub>macOS 12+ · Apple silicon and Intel · <a href="#not-notarized">not notarized by Apple</a></sub></p>
 
 ---
 
@@ -19,6 +19,7 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | Feature | How you use it |
 | --- | --- |
 | **Editor** with syntax highlighting for ~200 languages | Tree-sitter grammars for 35 common languages (with folding), plus Sublime grammars for everything else. Any text file opens and edits. |
+| **Minimal code colors** | Settings → Theme → *Code colors* → **Minimal** (or *Toggle Minimal Code Colors* in the palette). Only comments, strings and constants get color; keywords, names, types and operators use the text color, so color points at what you scan for. Comments are lifted from the usual dim grey so they read as text. Works with every theme. |
 | **Rainbow indent guides** | On by default. Each indent depth gets its own color. Toggle from the palette. |
 | **File badges** | Small colored type tags (`RS`, `PY`, `TS`…) in the explorer, tabs and quick open, or classic file-icon artwork (Settings → File badges). |
 | **Inspector** | `⌥⌘I`. File details (language, lines, size, indentation, git status), a clickable outline and the file's problems. |
@@ -204,7 +205,7 @@ Pick **Custom** in Settings and set any color, or click *Start from …* to copy
 
 ## Install
 
-QStar runs on **Apple silicon Macs (M1 or later) with macOS 12 Monterey or later**. There is no Intel build.
+QStar runs on **macOS 12 Monterey or later**, natively on both **Apple silicon and Intel** Macs: the app is universal. Windows and Linux versions are planned.
 
 With [Homebrew](https://brew.sh):
 
@@ -224,7 +225,7 @@ brew install --cask qstar
 
 That installs QStar.app and the `qstar` terminal command. QStar offers new versions itself (see Updates above); `brew upgrade --cask qstar` also works. Releases are built by GitHub Actions when a `v*` tag is pushed (`.github/workflows/release.yml`), which also updates `Casks/qstar.rb`.
 
-Or download `QStar-<version>-macos-arm64.zip` from [Releases](https://github.com/sathwik-e/ide/releases). Read the next section first: macOS will block it.
+Or download `QStar-<version>-macos-universal.zip` from [Releases](https://github.com/sathwik-e/ide/releases). Read the next section first: macOS will block it.
 
 ## Not notarized
 
@@ -263,7 +264,7 @@ cargo run --release -- /path/to/project
 ```
 
 ```bash
-./script/bundle-macos.sh        # builds target/release/bundle/QStar.app
+./script/bundle-macos.sh        # builds target/release/bundle/QStar.app (universal; QSTAR_NATIVE=1 for this Mac only)
 ```
 
 ```bash

@@ -17,6 +17,8 @@ jobs:
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
 
       - name: Check the tag matches Cargo.toml
@@ -40,7 +42,7 @@ jobs:
           # Builds aren't reproducible: a re-run must not replace a zip people
           # may already have (and a cask may already pin). Keep the uploaded
           # one and point the cask at its checksum instead.
-          NAME=$(basename dist/*.zip)
+          NAME=$(basename dist/*-macos-universal.zip)
           if gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep -qx "$NAME"; then
             echo "$NAME is already on the release; keeping it."
             rm -f "dist/$NAME.sha256"

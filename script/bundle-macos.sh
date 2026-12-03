@@ -1,14 +1,28 @@
 #!/usr/bin/env bash
-# Build QStar.app (release) into target/release/bundle/.
+# Build QStar.app (release) into target/release/bundle/: a universal app that
+# runs natively on Apple silicon and Intel Macs.
+#   QSTAR_NATIVE=1 script/bundle-macos.sh   only this Mac's architecture (faster)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-
-cargo build --release
 
 APP="target/release/bundle/QStar.app"
 rm -rf "$APP" target/release/bundle/IDE.app target/release/bundle/Eclipse.app target/release/bundle/Orion.app
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp target/release/qstar "$APP/Contents/MacOS/qstar"
+if [ "${QSTAR_NATIVE:-}" = 1 ]; then
+  cargo build --release
+  cp target/release/qstar "$APP/Contents/MacOS/qstar"
+else
+  for target in aarch64-apple-darwin x86_64-apple-darwin; do
+    rustup target list --installed | grep -qx "$target" || rustup target add "$target"
+    cargo build --release --target "$target"
+  done
+  lipo -create -output "$APP/Contents/MacOS/qstar" \
+    target/aarch64-apple-darwin/release/qstar target/x86_64-apple-darwin/release/qstar
+  ARCHS=$(lipo -archs "$APP/Contents/MacOS/qstar")
+  for arch in arm64 x86_64; do
+    [[ " $ARCHS " == *" $arch "* ]] || { echo "universal binary is missing $arch ($ARCHS)"; exit 1; }
+  done
+fi
 [ -f assets/AppIcon.icns ] && cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # The `qstar` terminal command, as shipped (Homebrew links it into PATH).
 LAUNCHER="$(mktemp)"

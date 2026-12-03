@@ -6,4 +6,4 @@
 >
 > Compare the zip with the `.sha256` file below (`shasum -a 256 QStar-*.zip`), or build QStar from source. Details: [Not notarized](https://github.com/sathwik-e/ide#not-notarized).
 >
-> Apple silicon (M1 or later) and macOS 12 or later only. There is no Intel build.
+> Runs on macOS 12 or later, natively on both Apple silicon and Intel Macs (one universal app). The `-macos-arm64.zip` is the same file under its old name, for copies of QStar before 0.7.3 to update from.

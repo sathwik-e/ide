@@ -5,12 +5,11 @@ cask "qstar" do
   version "0.6.2"
   sha256 "45a4a78845d54d93eb090ee02e233311e31fdbd3eb98325a20ec7a005c9d943b"
 
-  url "https://github.com/sathwik-e/ide/releases/download/v#{version}/QStar-#{version}-macos-arm64.zip"
+  url "https://github.com/sathwik-e/ide/releases/download/v#{version}/QStar-#{version}-macos-universal.zip"
   name "QStar"
   desc "Fast, native code editor written in Rust"
   homepage "https://github.com/sathwik-e/ide"
 
-  depends_on arch: :arm64
   depends_on macos: :monterey
 
   app "QStar.app"

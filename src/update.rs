@@ -91,21 +91,33 @@ pub fn release_from_json(v: &Value) -> Result<Release, String> {
     let tag = v["tag_name"].as_str().ok_or("The release has no version tag.")?;
     let version = tag.trim_start_matches('v').to_string();
     parse(&version).ok_or_else(|| format!("Unexpected release version {tag}"))?;
-    let asset = |suffix: &str| -> Result<String, String> {
-        let name = format!("QStar-{version}-macos-arm64{suffix}");
+    let url = |name: &str| -> Option<String> {
         v["assets"]
-            .as_array()
-            .and_then(|a| a.iter().find(|x| x["name"].as_str() == Some(name.as_str())))
-            .and_then(|x| x["browser_download_url"].as_str())
+            .as_array()?
+            .iter()
+            .find(|x| x["name"].as_str() == Some(name))?["browser_download_url"]
+            .as_str()
             .map(String::from)
-            .ok_or(format!("The release has no {name}."))
     };
-    Ok(Release {
-        page: v["html_url"].as_str().unwrap_or("https://github.com/sathwik-e/ide/releases/latest").to_string(),
-        zip: asset(".zip")?,
-        sha: asset(".zip.sha256")?,
-        version,
-    })
+    // Releases from 0.7.3 on are universal (Apple silicon and Intel); they
+    // also carry the zip under its old arm64 name, for copies before 0.7.3.
+    // Older releases only have the arm64 zip, which an Intel Mac can't run.
+    let mut builds = vec!["universal"];
+    if cfg!(target_arch = "aarch64") {
+        builds.push("arm64");
+    }
+    for build in builds {
+        let name = format!("QStar-{version}-macos-{build}.zip");
+        if let (Some(zip), Some(sha)) = (url(&name), url(&format!("{name}.sha256"))) {
+            return Ok(Release {
+                page: v["html_url"].as_str().unwrap_or("https://github.com/sathwik-e/ide/releases/latest").to_string(),
+                zip,
+                sha,
+                version,
+            });
+        }
+    }
+    Err(format!("The release has no QStar-{version}-macos-universal.zip."))
 }
 
 fn agent(secs: u64) -> ureq::Agent {
@@ -489,6 +501,28 @@ mod tests {
         assert_eq!(r, Release { version: "0.6.0".into(), page: "https://github.com/sathwik-e/ide/releases/tag/v0.6.0".into(), zip: "https://x/zip".into(), sha: "https://x/sha".into() });
         let missing = serde_json::json!({"tag_name": "v0.6.0", "assets": []});
         assert!(release_from_json(&missing).is_err());
+    }
+
+    #[test]
+    fn prefers_the_universal_build() {
+        // 0.7.3 on: a universal zip, plus the same zip under the old arm64 name.
+        let v = serde_json::json!({
+            "tag_name": "v0.7.3",
+            "assets": [
+                {"name": "QStar-0.7.3-macos-arm64.zip", "browser_download_url": "https://x/arm-zip"},
+                {"name": "QStar-0.7.3-macos-arm64.zip.sha256", "browser_download_url": "https://x/arm-sha"},
+                {"name": "QStar-0.7.3-macos-universal.zip", "browser_download_url": "https://x/uni-zip"},
+                {"name": "QStar-0.7.3-macos-universal.zip.sha256", "browser_download_url": "https://x/uni-sha"}
+            ]
+        });
+        let r = release_from_json(&v).unwrap();
+        assert_eq!((r.zip.as_str(), r.sha.as_str()), ("https://x/uni-zip", "https://x/uni-sha"));
+        // A zip without its checksum file doesn't count.
+        let no_sum = serde_json::json!({
+            "tag_name": "v0.7.3",
+            "assets": [{"name": "QStar-0.7.3-macos-universal.zip", "browser_download_url": "https://x/uni-zip"}]
+        });
+        assert!(release_from_json(&no_sum).is_err());
     }
 
     /// A fake QStar.app at `dir` with the given version, ad-hoc signed.
