@@ -87,6 +87,10 @@ pub fn builtin() -> Vec<Palette> {
           ["#c792ea", "#5ee2ff", "#c3e88d", "#f78c6c", "#ffcb6b", "#545d85", "#ff6e99", "#82aaff", "#89ddff"]),
         p("Event Horizon", true, ["#000000", "#000000", "#e6e6e6", "#6e6e6e", "#ffffff"],
           ["#d0a2ff", "#9ccaff", "#b9e3a2", "#ffb072", "#ffd88a", "#4e4e4e", "#ff8f8f", "#a8d3ff", "#8fe3f5"]),
+        // QStar's own look: black and white like the app icon. Syntax is all
+        // greys; brightness carries the structure.
+        p("Quasar", true, ["#000000", "#050505", "#e8e8e8", "#7a7a7a", "#ffffff"],
+          ["#ffffff", "#f2f2f2", "#a8a8a8", "#c8c8c8", "#dcdcdc", "#5c5c5c", "#ffffff", "#bdbdbd", "#8f8f8f"]),
         p("Mars", true, ["#150d0c", "#100908", "#ead9d4", "#8c6f68", "#ff5e3a"],
           ["#ff8a65", "#ffb74d", "#c5e1a5", "#ff5e3a", "#ffcc80", "#6a4f49", "#ef5350", "#ffab91", "#ffd180"]),
         p("Saturn", true, ["#13110c", "#0e0c08", "#ece3cf", "#8d8268", "#e8c26e"],
@@ -105,6 +109,8 @@ pub fn builtin() -> Vec<Palette> {
           ["#8b3fd9", "#2f5bea", "#2f8a3a", "#c2541b", "#b5780b", "#9aa0ad", "#d0364b", "#1f6fb2", "#0f8fa8"]),
         p("Polaris", false, ["#f7f9fc", "#eef2f8", "#17202e", "#7d8899", "#1f7aff"],
           ["#7c3aed", "#0b63d6", "#1a7f37", "#c4511b", "#9a6700", "#8c95a3", "#cf222e", "#0969a8", "#0a7b8c"]),
+        p("Quasar Light", false, ["#ffffff", "#f6f6f6", "#111111", "#8a8a8a", "#000000"],
+          ["#000000", "#111111", "#5e5e5e", "#3a3a3a", "#262626", "#a3a3a3", "#000000", "#474747", "#6e6e6e"]),
         p("Cosmic Latte", false, ["#fbf7ef", "#f3ecdf", "#2b2620", "#8f8473", "#c27c2c"],
           ["#9a4fb5", "#2b6cb0", "#4c7a2a", "#c25e1b", "#a0670c", "#a39885", "#c2402e", "#356f9c", "#2f8577"]),
         p("Solstice", false, ["#fdf8f7", "#f7eeec", "#2d2224", "#937f82", "#e5566b"],

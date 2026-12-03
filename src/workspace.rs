@@ -2578,7 +2578,7 @@ impl Workspace {
                             .child(
                                 h_flex()
                                     .gap_1p5()
-                                    .child(img("brand/blackhole.svg").size(px(15.)))
+                                    .child(svg().path("brand/qstar.svg").size(px(14.)).flex_none().text_color(theme.foreground))
                                     .child(
                                         div()
                                             .text_sm()
@@ -2951,7 +2951,7 @@ impl Workspace {
             .items_center()
             .justify_center()
             .gap_6()
-            .child(img("brand/blackhole.svg").size(px(72.)).opacity(0.55))
+            .child(svg().path("brand/qstar.svg").size(px(64.)).text_color(theme.foreground.opacity(0.22)))
             .when(!has_root, |d| {
                 d.child(
                     h_flex()
