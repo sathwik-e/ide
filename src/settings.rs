@@ -39,6 +39,9 @@ pub struct Settings {
     pub sleep_after_minutes: f32,
     pub insert_final_newline: bool,
     pub rainbow_indent: bool,
+    /// Code colors: "full" (every kind of token) or "minimal" (only comments,
+    /// strings and constants; the rest in the text color).
+    pub syntax_colors: String,
     /// Port Live Server listens on (falls back to the next free port).
     pub live_server_port: u16,
     /// Where Live Server opens pages: "built-in" (QStar's browser) or "external".
@@ -164,6 +167,7 @@ impl Default for Settings {
             sleep_after_minutes: 5.0,
             insert_final_newline: true,
             rainbow_indent: true,
+            syntax_colors: "full".into(),
             live_server_port: 5500,
             live_server_browser: "built-in".into(),
             runner_clear_before_run: true,
@@ -305,6 +309,10 @@ impl Settings {
             "tinted" => 0.86,
             _ => 0.68,
         }
+    }
+
+    pub fn minimal_syntax(&self) -> bool {
+        self.syntax_colors == "minimal"
     }
 
     pub fn ai_ready(&self) -> bool {

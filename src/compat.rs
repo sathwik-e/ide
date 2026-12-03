@@ -299,6 +299,7 @@ fn sample_settings() -> Value {
     s.sleep_after_minutes = 12.0;
     s.insert_final_newline = false;
     s.rainbow_indent = false;
+    s.syntax_colors = "minimal".into();
     s.live_server_port = 5600;
     s.live_server_browser = "external".into();
     s.runner_clear_before_run = false;
@@ -382,7 +383,7 @@ fn write_compat_fixtures() {
     let palettes: Vec<_> = themes::builtin().into_iter().filter(|p| p.name.starts_with("Quasar")).collect();
     let theme_set = json!({
         "name": "Fixture themes",
-        "themes": palettes.iter().map(|p| themes::build(p, 0.68)).collect::<Vec<_>>(),
+        "themes": palettes.iter().map(|p| themes::build(p, 0.68, false)).collect::<Vec<_>>(),
     });
     let names: Vec<String> = themes::builtin().into_iter().map(|p| p.name).collect();
     let files = [

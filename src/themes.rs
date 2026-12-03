@@ -153,8 +153,10 @@ fn alpha(h: &str, a: f32) -> String {
     format!("{base}{:02x}", (a * 255.).round().clamp(0., 255.) as u8)
 }
 
-/// Turn a palette into a full theme definition.
-pub fn build(pal: &Palette, glass_tint: f32) -> Value {
+/// Turn a palette into a full theme definition. With `minimal`, code is
+/// colored only where color helps you read it: comments, strings and
+/// constants. Keywords, names, types and operators use the text color.
+pub fn build(pal: &Palette, glass_tint: f32, minimal: bool) -> Value {
     let dark = pal.dark;
     let (bg, panel, fg, muted, acc) = (&pal.background, &pal.sidebar, &pal.text, &pal.muted, &pal.accent);
     let on_acc = if dark { "#0b0c10" } else { "#ffffff" };
@@ -166,6 +168,18 @@ pub fn build(pal: &Palette, glass_tint: f32) -> Value {
     let tint = alpha(panel, glass_tint);
     let syn = |c: &str| json!({ "color": c });
     let italic = |c: &str| json!({ "color": c, "font_style": "italic" });
+    // In minimal mode everything not listed below reads as plain text.
+    let plain = fg.to_string();
+    let (keyword, function, types, tag, property, operator) = if minimal {
+        (&plain, &plain, &plain, &plain, &plain, &plain)
+    } else {
+        (&pal.keyword, &pal.function, &pal.types, &pal.tag, &pal.property, &pal.operator)
+    };
+    // Comments are for people: in minimal mode they're lifted from the dim
+    // grey most themes use, so they read as text rather than as noise.
+    // Escapes and regexes are part of their string.
+    let in_string = if minimal { &pal.string } else { &pal.operator };
+    let comment = if minimal { mix(&pal.comment, fg, 0.45) } else { pal.comment.clone() };
     json!({
         "name": pal.name,
         "mode": if dark { "dark" } else { "light" },
@@ -221,20 +235,20 @@ pub fn build(pal: &Palette, glass_tint: f32) -> Value {
             "created": "#7fd19b", "deleted": "#f2727f", "error": "#f2727f", "hint": "#6fd3e6",
             "info": "#7c9cff", "modified": "#e5c07b", "success": "#7fd19b", "warning": "#e5c07b",
             "syntax": {
-                "attribute": syn(&pal.types), "boolean": syn(&pal.number),
-                "comment": italic(&pal.comment), "comment_doc": italic(&mix(&pal.comment, fg, 0.15)),
-                "constant": syn(&pal.number), "constructor": syn(&pal.types), "embedded": syn(fg),
-                "function": syn(&pal.function), "keyword": syn(&pal.keyword),
-                "link_text": syn(&pal.function), "link_uri": syn(&pal.operator),
-                "number": syn(&pal.number), "operator": syn(&pal.operator),
+                "attribute": syn(types), "boolean": syn(&pal.number),
+                "comment": italic(&comment), "comment_doc": italic(&mix(&comment, fg, 0.15)),
+                "constant": syn(&pal.number), "constructor": syn(types), "embedded": syn(fg),
+                "function": syn(function), "keyword": syn(keyword),
+                "link_text": syn(function), "link_uri": syn(operator),
+                "number": syn(&pal.number), "operator": syn(operator),
                 "punctuation": syn(&mix(fg, bg, 0.35)), "punctuation.bracket": syn(&mix(fg, bg, 0.3)),
-                "punctuation.delimiter": syn(&mix(fg, bg, 0.35)), "property": syn(&pal.property),
-                "string": syn(&pal.string), "string.escape": syn(&pal.operator),
-                "string.regex": syn(&pal.operator), "string.special": syn(&pal.operator),
-                "string.special.symbol": syn(&pal.number), "tag": syn(&pal.tag),
+                "punctuation.delimiter": syn(&mix(fg, bg, 0.35)), "property": syn(property),
+                "string": syn(&pal.string), "string.escape": syn(in_string),
+                "string.regex": syn(in_string), "string.special": syn(in_string),
+                "string.special.symbol": syn(&pal.number), "tag": syn(tag),
                 "text.literal": syn(&pal.string),
-                "title": { "color": pal.function, "font_weight": 700 },
-                "type": syn(&pal.types), "variable": syn(fg), "variable.special": syn(&pal.tag)
+                "title": { "color": function, "font_weight": 700 },
+                "type": syn(types), "variable": syn(fg), "variable.special": syn(tag)
             }
         }
     })
@@ -250,7 +264,7 @@ pub fn register_all(settings: &Settings, cx: &mut App) {
     let mut palettes = builtin();
     palettes.push(settings.custom_theme.clone().renamed("Custom"));
     for pal in &palettes {
-        match serde_json::from_value::<ThemeConfig>(build(pal, tint)) {
+        match serde_json::from_value::<ThemeConfig>(build(pal, tint, settings.minimal_syntax())) {
             Ok(config) => ThemeRegistry::global_mut(cx).upsert_theme(config),
             Err(err) => log::warn!("theme {} failed to build: {err}", pal.name),
         }
@@ -348,11 +362,29 @@ mod tests {
         let mut names = std::collections::HashSet::new();
         for pal in &all {
             assert!(names.insert(pal.name.clone()), "duplicate theme {}", pal.name);
-            let config: ThemeConfig = serde_json::from_value(build(pal, 0.68))
+            let config: ThemeConfig = serde_json::from_value(build(pal, 0.68, false))
                 .unwrap_or_else(|e| panic!("{} invalid: {e}", pal.name));
             assert_eq!(config.name.as_ref(), pal.name);
             assert!(config.colors.background.is_some() && config.highlight.is_some());
         }
+    }
+
+    #[test]
+    fn minimal_syntax_colors_only_comments_strings_and_constants() {
+        let pal = builtin().into_iter().find(|p| p.name == "Orion").unwrap();
+        let theme = build(&pal, 0.68, true);
+        let color = |k: &str| theme["highlight"]["syntax"][k]["color"].as_str().unwrap().to_string();
+        for plain in ["keyword", "function", "type", "property", "operator", "tag", "constructor"] {
+            assert_eq!(color(plain), pal.text, "{plain} should be plain text in minimal mode");
+        }
+        assert_eq!(color("string"), pal.string);
+        assert_eq!(color("string.escape"), pal.string);
+        assert_eq!(color("number"), pal.number);
+        assert_eq!(color("constant"), pal.number);
+        assert_ne!(color("comment"), pal.text);
+        assert_ne!(color("comment"), pal.comment, "comments are lifted from the theme's dim grey");
+        let full = build(&pal, 0.68, false);
+        assert_eq!(full["highlight"]["syntax"]["keyword"]["color"], pal.keyword.as_str());
     }
 
     #[test]

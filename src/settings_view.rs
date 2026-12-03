@@ -387,6 +387,17 @@ impl Render for SettingsView {
                             .child(div().pb_3().child(cards))
                             .child(row("Accent color", "Overrides the theme's accent", accents, cx))
                             .child(row(
+                                "Code colors",
+                                "Minimal colors only comments, strings and constants",
+                                segmented(
+                                    "syntax-colors",
+                                    &[(false, "Full"), (true, "Minimal")],
+                                    s.minimal_syntax(),
+                                    |s, v| s.syntax_colors = if v { "minimal" } else { "full" }.to_string(),
+                                ),
+                                cx,
+                            ))
+                            .child(row(
                                 "Window",
                                 "Translucent glass or a solid background",
                                 segmented("material", &[(true, "Glass"), (false, "Solid")], s.glass, |s, v| s.glass = v),

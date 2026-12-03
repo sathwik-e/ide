@@ -98,6 +98,7 @@ actions!(
         ToggleTheme,
         ToggleSoftWrap,
         ToggleRainbowIndent,
+        ToggleMinimalSyntax,
         SetupAi,
         CloseFolder,
         Quit,
@@ -296,6 +297,7 @@ pub fn set_menus(cx: &mut App) {
                 MenuItem::separator(),
                 MenuItem::action("Toggle Word Wrap", ToggleSoftWrap),
                 MenuItem::action("Toggle Rainbow Indent", ToggleRainbowIndent),
+                MenuItem::action("Toggle Minimal Code Colors", ToggleMinimalSyntax),
                 MenuItem::action("Keyboard Shortcuts", ShowShortcuts),
             ],
             disabled: false,
@@ -2337,6 +2339,7 @@ impl Workspace {
             ("Toggle Sidebar", Some("cmd-b"), Box::new(ToggleSidebar)),
             ("Toggle Word Wrap", Some("alt-z"), Box::new(ToggleSoftWrap)),
             ("Toggle Rainbow Indent", None, Box::new(ToggleRainbowIndent)),
+            ("Toggle Minimal Code Colors", None, Box::new(ToggleMinimalSyntax)),
             ("Theme: Toggle Light / Dark", None, Box::new(ToggleTheme)),
             ("Run Task…", Some("cmd-alt-r"), Box::new(RunTask)),
             ("Go to Symbol in File", Some("cmd-shift-o"), Box::new(GoToSymbol)),
@@ -4146,6 +4149,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|_, _: &ToggleRainbowIndent, _, cx| {
                 Settings::update(cx, |s| s.rainbow_indent = !s.rainbow_indent);
+            }))
+            .on_action(cx.listener(|_, _: &ToggleMinimalSyntax, _, cx| {
+                Settings::update(cx, |s| s.syntax_colors = if s.minimal_syntax() { "full" } else { "minimal" }.to_string());
             }))
                         .on_action(cx.listener(|this, _: &ToggleComment, window, cx| {
                 this.edit_active(window, cx, |e, lang, window, cx| editing::toggle_comment(e, lang, window, cx))
