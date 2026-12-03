@@ -33,7 +33,20 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --title "QStar $GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" dist/*.zip dist/*.sha256 --clobber
+          # Builds aren't reproducible: a re-run must not replace a zip people
+          # may already have (and a cask may already pin). Keep the uploaded
+          # one and point the cask at its checksum instead.
+          NAME=$(basename dist/*.zip)
+          if gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep -qx "$NAME"; then
+            echo "$NAME is already on the release; keeping it."
+            rm -f "dist/$NAME.sha256"
+            gh release download "$GITHUB_REF_NAME" --pattern "$NAME.sha256" --dir dist
+            SHA=$(cut -d' ' -f1 "dist/$NAME.sha256")
+            echo "$SHA" | grep -Eqx '[0-9a-f]{64}' || { echo "Bad checksum file on the release"; exit 1; }
+            sed -i '' -e "s/^  sha256 \".*\"/  sha256 \"${SHA}\"/" Casks/qstar.rb
+          else
+            gh release upload "$GITHUB_REF_NAME" dist/*.zip dist/*.sha256
+          fi
 
       - name: Update the Homebrew cask on main
         run: |
