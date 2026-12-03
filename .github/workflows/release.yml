@@ -39,7 +39,9 @@ jobs:
         run: |
           cp Casks/qstar.rb "$RUNNER_TEMP/qstar.rb"
           git fetch origin main
-          git checkout -B cask-update origin/main
+          # -f: the build edited the cask; it is copied aside above, and main may
+          # have moved past the tagged commit (its cask then differs).
+          git checkout -f -B cask-update origin/main
           cp "$RUNNER_TEMP/qstar.rb" Casks/qstar.rb
           if git diff --quiet Casks/qstar.rb; then exit 0; fi
           git config user.name "Sathwik Elaprolu"

@@ -3,7 +3,7 @@
 #   brew install --cask qstar
 cask "qstar" do
   version "0.5.3"
-  sha256 "59b05f44936b4edaea8ef4c1221e3e54cd7425c5153986827a5179c032295be0"
+  sha256 "55ec46e8c476c7e77ffad3b4a6378b199781ab84213f592297f053e0e6916cdd"
 
   url "https://github.com/sathwik-e/ide/releases/download/v#{version}/QStar-#{version}-macos-arm64.zip"
   name "QStar"
