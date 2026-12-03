@@ -20,9 +20,12 @@ echo "$SHA  $NAME" > "dist/$NAME.sha256"
 cp "dist/$NAME" "dist/$OLD_NAME"
 echo "$SHA  $OLD_NAME" > "dist/$OLD_NAME.sha256"
 
+# The cask installs the universal zip, so it no longer needs an arm64 Mac.
 sed -i '' -E \
   -e "s/^  version \".*\"/  version \"${VERSION}\"/" \
   -e "s/^  sha256 \".*\"/  sha256 \"${SHA}\"/" \
+  -e "s/-macos-arm64\.zip\"$/-macos-universal.zip\"/" \
+  -e "/^  depends_on arch: /d" \
   Casks/qstar.rb
 echo "Built dist/$NAME"
 echo "sha256 $SHA"
