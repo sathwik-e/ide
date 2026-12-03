@@ -467,11 +467,42 @@ pub fn lenient_from_value<T: DeserializeOwned + Serialize + Default>(value: Valu
     (serde_json::from_value(base).unwrap_or_default(), problems)
 }
 
+/// A file that couldn't be read in full, waiting to be shown to the user.
+#[derive(Clone, Debug)]
+pub struct LoadReport {
+    pub file: PathBuf,
+    pub problems: Vec<String>,
+    /// Where the original was saved, if that worked.
+    pub copy: Option<PathBuf>,
+}
+
+static LOAD_REPORTS: std::sync::Mutex<Vec<LoadReport>> = std::sync::Mutex::new(Vec::new());
+
+/// Reports not yet shown; each is handed out once.
+pub fn take_load_reports() -> Vec<LoadReport> {
+    LOAD_REPORTS.lock().map(|mut r| std::mem::take(&mut *r)).unwrap_or_default()
+}
+
 /// Save the original of a file that couldn't be read in full, next to it, so
-/// the next save (which writes only what was kept) can't lose it.
+/// the next save (which writes only what was kept) can't lose it, and queue a
+/// report for the user.
 fn keep_broken_copy(path: &std::path::Path, text: &str, problems: &[String]) {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    // The same broken file at every launch shouldn't leave a copy each time.
+    let earlier = path.parent().and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten().flatten().find(|e| {
+        e.file_name().to_string_lossy().starts_with(&format!("{name}.unreadable-"))
+            && std::fs::read(e.path()).is_ok_and(|bytes| bytes == text.as_bytes())
+    });
+    if let Some(earlier) = earlier {
+        for p in problems {
+            log::warn!("{name}: {p}");
+        }
+        if let Ok(mut reports) = LOAD_REPORTS.lock() {
+            reports.push(LoadReport { file: path.to_path_buf(), problems: problems.to_vec(), copy: Some(earlier.path()) });
+        }
+        return;
+    }
     let copy = path.with_file_name(format!("{name}.unreadable-{secs}"));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -481,11 +512,37 @@ fn keep_broken_copy(path: &std::path::Path, text: &str, problems: &[String]) {
         // A copy of settings.json can hold API keys: private from the start.
         options.mode(0o600);
     }
-    if let Err(err) = options.open(&copy).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes())) {
-        log::warn!("{name}: couldn't keep a copy of the original: {err}");
-    }
+    let kept = match options.open(&copy).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes())) {
+        Ok(()) => {
+            log::warn!("{name}: the original is kept at {}", copy.display());
+            Some(copy)
+        }
+        Err(err) => {
+            log::warn!("{name}: couldn't keep a copy of the original: {err}");
+            None
+        }
+    };
     for p in problems {
         log::warn!("{name}: {p}");
     }
-    log::warn!("{name}: the original is kept at {}", copy.display());
+    if let Ok(mut reports) = LOAD_REPORTS.lock() {
+        reports.push(LoadReport { file: path.to_path_buf(), problems: problems.to_vec(), copy: kept });
+    }
+}
+
+/// What to tell the user about a report: (title, message).
+pub fn describe(report: &LoadReport) -> (String, String) {
+    let name = report.file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    const SHOWN: usize = 3;
+    let mut lines: Vec<String> = report.problems.iter().take(SHOWN).cloned().collect();
+    if report.problems.len() > SHOWN {
+        lines.push(format!("…and {} more", report.problems.len() - SHOWN));
+    }
+    let mut message = lines.join("\n");
+    message.push_str("\n\nEverything else in the file was kept.");
+    if let Some(copy) = &report.copy {
+        let copy = copy.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        message.push_str(&format!(" The original is saved next to it as {copy}."));
+    }
+    (format!("Part of {name} couldn't be read"), message)
 }
