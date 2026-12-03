@@ -181,9 +181,14 @@ pub fn diff(old: &str, new: &str, cursor: usize) -> (usize, usize, usize) {
     }
     let mut start = o.iter().zip(n).take_while(|(a, b)| a == b).count();
     let max_suffix = o.len().min(n.len()) - start;
-    let suffix = o.iter().rev().zip(n.iter().rev()).take(max_suffix).take_while(|(a, b)| a == b).count();
+    let mut suffix = o.iter().rev().zip(n.iter().rev()).take(max_suffix).take_while(|(a, b)| a == b).count();
     while start > 0 && !(new.is_char_boundary(start) && old.is_char_boundary(start)) {
         start -= 1;
+    }
+    // A shared trailing byte can be the tail of two different characters
+    // (`é` and `©` both end in 0xA9); keep the ends on char boundaries.
+    while suffix > 0 && !(new.is_char_boundary(n.len() - suffix) && old.is_char_boundary(o.len() - suffix)) {
+        suffix -= 1;
     }
     (start, o.len() - suffix, n.len() - suffix)
 }
@@ -279,7 +284,9 @@ pub fn close_after_gt(text: &str, cursor: usize, jsx: bool) -> Option<String> {
 
 /// Typing `</` completes the innermost open tag's name: returns `name>`.
 pub fn close_after_slash(text: &str, cursor: usize) -> Option<String> {
-    if cursor < 2 || &text[cursor - 2..cursor] != "</" {
+    // `get` rather than indexing: the byte before `/` may be inside a
+    // multi-byte character (`café/`).
+    if cursor < 2 || text.get(cursor - 2..cursor) != Some("</") {
         return None;
     }
     let before = &text[..cursor - 2];
@@ -317,6 +324,18 @@ pub fn close_after_slash(text: &str, cursor: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_ascii_text_does_not_panic() {
+        // `/` typed right after a multi-byte character.
+        let t = "<p>café/";
+        assert_eq!(close_after_slash(t, t.len()), None);
+        // `é` → `©` share their last byte; the diff must stay on boundaries.
+        let (old, new) = ("<p>xé</p>", "<p>x©</p>");
+        let (s, oe, ne) = diff(old, new, 6);
+        assert!(old.is_char_boundary(s) && old.is_char_boundary(oe) && new.is_char_boundary(ne));
+        assert_eq!(mirror(old, new, 6, &mut None), None);
+    }
 
     /// Simulate typing: apply the user's edit, then the mirrored edit.
     fn type_at(text: &str, at: usize, del: usize, ins: &str, pair: &mut Option<Pair>) -> (String, usize) {

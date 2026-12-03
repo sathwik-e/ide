@@ -103,7 +103,7 @@ fn decode(s: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+            if let Ok(v) = std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()).ok_or(()) {
                 out.push(v);
                 i += 3;
                 continue;
@@ -638,6 +638,12 @@ pub fn parse_range(header: &str, len: u64) -> Option<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decode_percent_before_multibyte_char() {
+        assert_eq!(decode("/x/%a€"), "/x/%a€");
+        assert_eq!(decode("/a%20b"), "/a b");
+    }
 
     fn pal() -> Palette {
         Palette {

@@ -291,8 +291,8 @@ src/
 script/
   bundle-macos.sh  builds QStar.app
   release-macos.sh release zip + Homebrew cask update
+  icon.py          draws the app icon (python3 script/icon.py; needs numpy + Pillow)
 Casks/qstar.rb     Homebrew cask
-  icon.swift       draws the app icon
 vendor/
   gpui-base        GPUI Kit base, patched: rainbow indent guides, public batch edits,
                    end-of-line annotations, linked edits that keep the cursor and undo as one,

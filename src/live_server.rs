@@ -167,7 +167,7 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+            if let Ok(v) = std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()).ok_or(()) {
                 out.push(v);
                 i += 3;
                 continue;
@@ -357,6 +357,12 @@ fn directory_listing(dir: &Path, url_path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percent_decode_multibyte() {
+        assert_eq!(percent_decode("/%a€"), "/%a€");
+        assert_eq!(percent_decode("/caf%C3%A9"), "/café");
+    }
     use std::io::{Read, Write};
     use std::net::TcpStream;
 

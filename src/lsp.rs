@@ -188,7 +188,7 @@ pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(&rest[i + 1..i + 3], 16) {
+            if let Ok(v) = std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()).ok_or(()) {
                 out.push(v);
                 i += 3;
                 continue;
@@ -581,6 +581,11 @@ fn parse_uri(s: &str) -> Option<lsp_types::Uri> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percent_before_multibyte_char_does_not_panic() {
+        assert_eq!(uri_to_path("file:///tmp/%a€.txt").unwrap(), Path::new("/tmp/%a€.txt"));
+    }
 
     #[test]
     fn uri_round_trip() {
