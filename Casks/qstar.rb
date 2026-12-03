@@ -28,4 +28,11 @@ cask "qstar" do
   end
 
   zap trash: "~/Library/Application Support/qstar"
+
+  caveats <<~EOS
+    QStar is not notarized by Apple: it is signed ad hoc, without an Apple
+    Developer ID. This cask removes macOS's quarantine flag from QStar.app
+    so it opens; Homebrew has already checked the download's SHA-256.
+    Details: https://github.com/sathwik-e/ide#not-notarized
+  EOS
 end

@@ -6,6 +6,8 @@
 
 <p align="center">A fast, quiet, native code editor written in Rust. No built-in AI, no clutter, and every tool you reach for is already inside it.</p>
 
+<p align="center"><sub>macOS 12+ on Apple silicon · <a href="#not-notarized">not notarized by Apple</a></sub></p>
+
 ---
 
 The interface uses translucent, blurred chrome with the editor, terminal and tools on solid cards so code stays crisp. A single action bar holds everything you reach for: the project switcher, labeled **Run**, **Preview** and branch buttons, and toggles for the terminal, inspector, browser, HTTP client and assistant.
@@ -47,7 +49,7 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | **`qstar` terminal command** | QStar menu → *Install 'qstar' Command in PATH* (or the palette). Then `qstar .` opens the current folder, `qstar file.py:12:5` opens at a line and column, `qstar -n` opens a new window, `qstar notes.md` opens a tab for a file that doesn't exist yet, `qstar --help` lists everything. Installs to `/usr/local/bin` (macOS asks for your password) and never overwrites someone else's `qstar`. |
 | **Command palette / quick open** | `⌘P` for files (fuzzy), `>` for commands, `@` for symbols, `:` to go to a line. `⇧⌘P` opens directly into commands. |
 | **Find in files** | `⇧⌘F`. Respects `.gitignore`. |
-| **Themes & customization** | 18 built-in themes (Orion, Nebula, Aurora, Midnight, Supernova, Andromeda, Event Horizon, Mars, Saturn, Neptune, Pulsar, Titan, Galaxy, Comet, Lunar, Polaris, Cosmic Latte, Solstice), a **Custom theme** editor with color pickers for every UI and syntax color, drop-in JSON themes, accent colors, Glass/Solid window with Clear/Frosted/Tinted strength, fonts and sizes. All in Settings (gear in the title bar, or `⌘,`), applied instantly. |
+| **Themes & customization** | 20 built-in themes (Orion, Nebula, Aurora, Midnight, Supernova, Andromeda, Event Horizon, Quasar, Mars, Saturn, Neptune, Pulsar, Titan, Galaxy, Comet, Lunar, Polaris, Quasar Light, Cosmic Latte, Solstice; the two Quasar themes are black and white, like the icon), a **Custom theme** editor with color pickers for every UI and syntax color, drop-in JSON themes, accent colors, Glass/Solid window with Clear/Frosted/Tinted strength, fonts and sizes. All in Settings (gear in the title bar, or `⌘,`), applied instantly. |
 | **Your own extensions** | Write tools in any language (Python, Node, shell, Rust…) and they appear in the palette, on keys, and on save/open. *Extensions: Create New Extension…* scaffolds a working one; *Install from Git URL…* adds someone else's. See [Extensions](#extensions-make-your-own-tools). |
 | **Remote SSH** | *Remote-SSH: Connect to Host…* picks a host from `~/.ssh/config` (or `user@host:port`) and a folder. The folder is mirrored locally so editing, search, git and language servers run at full speed; every save uploads immediately, and terminals and **Run** execute on the server. One shared SSH connection, so you sign in once. A save that can't be uploaded is kept and sent before anything is pulled from the server. |
 | **Dev Containers** | Projects with `.devcontainer/devcontainer.json` offer **Reopen in Container**. QStar builds or pulls the image, starts the container with your folder mounted, forwards ports, runs `postCreateCommand` / `postStartCommand`, and terminals and **Run** then execute inside it. Rebuild and Stop from the palette. |
@@ -202,7 +204,9 @@ Pick **Custom** in Settings and set any color, or click *Start from …* to copy
 
 ## Install
 
-With [Homebrew](https://brew.sh) (Apple silicon):
+QStar runs on **Apple silicon Macs (M1 or later) with macOS 12 Monterey or later**. There is no Intel build.
+
+With [Homebrew](https://brew.sh):
 
 ```bash
 brew tap sathwik-e/qstar https://github.com/sathwik-e/ide
@@ -219,6 +223,21 @@ brew install --cask qstar
 ```
 
 That installs QStar.app and the `qstar` terminal command. QStar offers new versions itself (see Updates above); `brew upgrade --cask qstar` also works. Releases are built by GitHub Actions when a `v*` tag is pushed (`.github/workflows/release.yml`), which also updates `Casks/qstar.rb`.
+
+Or download `QStar-<version>-macos-arm64.zip` from [Releases](https://github.com/sathwik-e/ide/releases). Read the next section first: macOS will block it.
+
+## Not notarized
+
+**QStar is not notarized by Apple, and there are no plans to notarize it.** Notarization needs a paid Apple Developer ID. QStar is signed *ad hoc* instead: the signature proves the app hasn't changed since it was built, but not who built it. So macOS's Gatekeeper treats QStar as software from an unidentified developer. Here is what that means for each way of getting it:
+
+| How you got QStar | What happens |
+| --- | --- |
+| **Homebrew** | Opens normally. The cask removes macOS's quarantine flag after installing, which is the cask trusting the download for you. Homebrew has already checked the zip against the SHA-256 in `Casks/qstar.rb`, and `brew install` prints a note saying this. |
+| **Zip from Releases** | macOS refuses to open it ("Apple could not verify 'QStar' is free of malware…"). Move QStar.app to Applications, try to open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**. Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/QStar.app`. (On macOS 15 and later, right-click → Open no longer gets past this.) |
+| **QStar's own updates** | No prompt. QStar downloads the release itself, checks its SHA-256 against the release's `.sha256` file and runs `codesign --verify` before it replaces anything. |
+| **Built from source** | No prompt: macOS doesn't quarantine apps you build yourself. |
+
+If you'd rather not take a built app on trust, compare the zip with its `.sha256` on the release (`shasum -a 256 QStar-*.zip`), or [build QStar yourself](#build).
 
 ## Build
 
@@ -239,6 +258,8 @@ cargo run --release -- /path/to/project
 ```bash
 cargo test
 ```
+
+CI (`.github/workflows/ci.yml`) runs the tests on every push to `main` and every pull request, and a release isn't published unless they pass.
 
 ## Layout
 
