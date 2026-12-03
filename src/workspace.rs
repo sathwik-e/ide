@@ -728,6 +728,7 @@ impl Workspace {
         // Open the project after the first frame, so the window appears even
         // while macOS asks for folder access.
         cx.defer_in(window, move |this, window, cx| {
+            this.show_load_reports(window, cx);
             let restore = matches!(start, Start::Restore(_));
             let (mut requested, folder): (Vec<crate::opener::Request>, Option<PathBuf>) = match start {
                 Start::Restore(folder) => (
@@ -1326,6 +1327,28 @@ impl Workspace {
         .detach();
     }
 
+    /// Tell the user about settings or session files that couldn't be read
+    /// in full (each report is shown once, in whichever window asks first).
+    fn show_load_reports(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for report in crate::settings::take_load_reports() {
+            let (title, message) = crate::settings::describe(&report);
+            let mut note = Notification::warning(message).title(title).autohide(false);
+            if report.file == Settings::path() {
+                let this = cx.entity().downgrade();
+                let file = report.file.clone();
+                note = note.action(move |_, _, _| {
+                    let (this, file) = (this.clone(), file.clone());
+                    Button::new("load-report-open").small().primary().label("Open settings.json").on_click(
+                        move |_, window, cx| {
+                            let _ = this.update(cx, |this, cx| this.open_path(file.clone(), window, cx));
+                        },
+                    )
+                });
+            }
+            window.push_notification(note, cx);
+        }
+    }
+
     pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let started = std::time::Instant::now();
         let path = path.canonicalize().unwrap_or(path);
@@ -1741,6 +1764,7 @@ impl Workspace {
                     crate::apply_theme(&settings, cx);
                     crate::sync::push(&settings);
                     cx.set_global(settings);
+                    self.show_load_reports(window, cx);
                 }
                 cx.notify();
             }

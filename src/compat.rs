@@ -398,3 +398,17 @@ fn write_compat_fixtures() {
         std::fs::write(out.join(name), serde_json::to_string_pretty(&value).unwrap() + "\n").unwrap();
     }
 }
+
+#[test]
+fn the_user_is_told_what_was_dropped_and_where_the_original_is() {
+    let report = crate::settings::LoadReport {
+        file: "/x/settings.json".into(),
+        problems: (1..=5).map(|i| format!("problem {i}")).collect(),
+        copy: Some("/x/settings.json.unreadable-7".into()),
+    };
+    let (title, message) = crate::settings::describe(&report);
+    assert_eq!(title, "Part of settings.json couldn't be read");
+    assert!(message.starts_with("problem 1\nproblem 2\nproblem 3\n…and 2 more"), "{message}");
+    assert!(message.contains("Everything else in the file was kept."));
+    assert!(message.contains("settings.json.unreadable-7"));
+}
