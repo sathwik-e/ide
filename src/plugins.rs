@@ -172,7 +172,7 @@ pub struct Request {
 }
 
 /// What an extension can ask QStar to do.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Action {
     /// Replace the selection (or insert at the cursor when nothing is selected).
@@ -213,10 +213,35 @@ pub enum Action {
     Copy { text: String },
 }
 
+/// Every action `type` this version understands.
+pub const ACTION_TYPES: &[&str] = &[
+    "replace_selection", "insert", "replace_document", "notify", "open_file",
+    "show_output", "run_in_terminal", "open_url", "copy",
+];
+
 #[derive(Deserialize)]
 struct Response {
     #[serde(default)]
-    actions: Vec<Action>,
+    actions: Vec<serde_json::Value>,
+}
+
+/// Read a reply's actions. An action type this version doesn't know (from an
+/// extension written for a newer QStar) is skipped; a known one that can't be
+/// read is an error.
+fn read_actions(values: Vec<serde_json::Value>) -> Result<Vec<Action>, String> {
+    let mut actions = Vec::new();
+    for value in values {
+        match serde_json::from_value::<Action>(value.clone()) {
+            Ok(action) => actions.push(action),
+            Err(err) => match value.get("type").and_then(|t| t.as_str()) {
+                Some(kind) if !ACTION_TYPES.contains(&kind) => {
+                    log::warn!("extension asked for \"{kind}\", which this version of QStar doesn't have; skipped");
+                }
+                _ => return Err(format!("couldn't read the extension's reply: {err}")),
+            },
+        }
+    }
+    Ok(actions)
 }
 
 /// Turn an extension's stdout into actions.
@@ -227,12 +252,13 @@ pub fn parse_output(stdout: &str) -> Result<Vec<Action>, String> {
     }
     if trimmed.starts_with('{') {
         return serde_json::from_str::<Response>(trimmed)
-            .map(|r| r.actions)
-            .map_err(|e| format!("couldn't read the extension's reply: {e}"));
+            .map_err(|e| format!("couldn't read the extension's reply: {e}"))
+            .and_then(|r| read_actions(r.actions));
     }
     if trimmed.starts_with('[') {
-        return serde_json::from_str::<Vec<Action>>(trimmed)
-            .map_err(|e| format!("couldn't read the extension's reply: {e}"));
+        return serde_json::from_str::<Vec<serde_json::Value>>(trimmed)
+            .map_err(|e| format!("couldn't read the extension's reply: {e}"))
+            .and_then(read_actions);
     }
     Ok(vec![Action::Notify { message: trimmed.to_string(), level: None, title: None }])
 }
@@ -504,7 +530,9 @@ mod tests {
         assert_eq!(a, vec![Action::Insert { text: "x".into() }, Action::OpenUrl { url: "u".into(), external: false }]);
         let b = parse_output(r#"[{"type":"copy","text":"c"}]"#).unwrap();
         assert_eq!(b, vec![Action::Copy { text: "c".into() }]);
-        assert!(parse_output(r#"{"actions":[{"type":"explode"}]}"#).is_err());
+        // An action from a newer QStar is skipped; a known one with missing fields is an error.
+        assert_eq!(parse_output(r#"{"actions":[{"type":"explode"}]}"#).unwrap(), vec![]);
+        assert!(parse_output(r#"{"actions":[{"type":"insert"}]}"#).is_err());
     }
 
     #[test]

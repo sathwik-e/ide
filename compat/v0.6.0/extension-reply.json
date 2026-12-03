@@ -1,0 +1,45 @@
+{
+  "actions": [
+    {
+      "type": "replace_selection",
+      "text": "A"
+    },
+    {
+      "type": "insert",
+      "text": "B"
+    },
+    {
+      "type": "replace_document",
+      "text": "C"
+    },
+    {
+      "type": "notify",
+      "message": "Done",
+      "level": "warning",
+      "title": "Word Count"
+    },
+    {
+      "type": "open_file",
+      "path": "src/main.rs",
+      "line": 12
+    },
+    {
+      "type": "show_output",
+      "text": "D",
+      "language": "markdown"
+    },
+    {
+      "type": "run_in_terminal",
+      "command": "ls -la"
+    },
+    {
+      "type": "open_url",
+      "url": "https://example.com",
+      "external": true
+    },
+    {
+      "type": "copy",
+      "text": "E"
+    }
+  ]
+}

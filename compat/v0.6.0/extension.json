@@ -1,0 +1,29 @@
+{
+  "name": "word-count",
+  "display_name": "Word Count",
+  "version": "1.2.0",
+  "description": "Counts words",
+  "author": "Test User",
+  "commands": [
+    {
+      "id": "count",
+      "title": "Word Count: Count Words",
+      "run": "python3 count.py",
+      "key": "cmd-alt-w"
+    },
+    {
+      "id": "plain",
+      "title": "Word Count: Plain",
+      "run": "./plain.sh",
+      "key": null
+    }
+  ],
+  "hooks": {
+    "on_save": "python3 on_save.py",
+    "on_open": "./on_open.sh"
+  },
+  "languages": [
+    "python",
+    "markdown"
+  ]
+}

@@ -22,6 +22,8 @@ mod plugins;
 mod remote;
 mod devcontainer;
 mod collab;
+#[cfg(test)]
+mod compat;
 mod runner;
 mod search;
 mod settings;

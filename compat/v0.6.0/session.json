@@ -1,0 +1,40 @@
+{
+  "recent": [
+    "/Users/me/project",
+    "/Users/me/other"
+  ],
+  "last_folder": "/Users/me/project",
+  "tabs": {
+    "/Users/me/project": [
+      "/Users/me/project/a.rs",
+      "/Users/me/project/b.py"
+    ]
+  },
+  "active_tab": {
+    "/Users/me/project": "/Users/me/project/b.py"
+  },
+  "bookmarks": {
+    "/Users/me/project/a.rs": [
+      3,
+      40
+    ]
+  },
+  "breakpoints": {
+    "/Users/me/project/b.py": [
+      7
+    ]
+  },
+  "windows": [
+    {
+      "folder": "/Users/me/project",
+      "bounds": [
+        10.0,
+        20.0,
+        1200.0,
+        800.0
+      ],
+      "maximized": false,
+      "fullscreen": true
+    }
+  ]
+}

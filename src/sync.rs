@@ -72,7 +72,11 @@ pub fn merge(local: &Settings, shared: &Value) -> Option<Settings> {
     if let Some(o) = value.as_object_mut() {
         o.insert("sync".into(), json!(local.sync));
     }
-    serde_json::from_value(value).ok()
+    let (merged, problems) = crate::settings::lenient_from_value::<Settings>(value);
+    for p in problems {
+        log::warn!("sync: shared settings: {p}");
+    }
+    Some(merged)
 }
 
 /// What iCloud holds: shared settings plus when and where they changed.

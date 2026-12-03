@@ -1,0 +1,83 @@
+{
+  "theme": "Quasar",
+  "glass": false,
+  "glass_strength": "tinted",
+  "custom_theme": {
+    "name": "Custom",
+    "dark": false,
+    "background": "#ffffff",
+    "sidebar": "#f6f6f6",
+    "text": "#111111",
+    "muted": "#8a8a8a",
+    "accent": "#000000",
+    "keyword": "#000000",
+    "function": "#111111",
+    "string": "#5e5e5e",
+    "number": "#3a3a3a",
+    "types": "#262626",
+    "comment": "#a3a3a3",
+    "tag": "#000000",
+    "property": "#474747",
+    "operator": "#6e6e6e"
+  },
+  "accent": "#f2b36d",
+  "editor_font": "Menlo",
+  "font_size": 14.5,
+  "terminal_font_size": 12.0,
+  "line_numbers": false,
+  "file_icons": "icons",
+  "tab_size": 2,
+  "soft_wrap": true,
+  "format_on_save": true,
+  "auto_save": true,
+  "trim_trailing_whitespace": false,
+  "sleep_inactive_tabs": false,
+  "sleep_after_minutes": 12.0,
+  "insert_final_newline": false,
+  "rainbow_indent": false,
+  "live_server_port": 5600,
+  "live_server_browser": "external",
+  "runner_clear_before_run": false,
+  "runner_save_before_run": false,
+  "runner_executor_map": {
+    "py": "python3.12 -u $file"
+  },
+  "extensions": {
+    "error_lens": false,
+    "git_blame": false,
+    "git_gutter": false,
+    "todo_highlight": false,
+    "color_highlight": false,
+    "bracket_colors": false,
+    "auto_rename_tag": false,
+    "auto_close_tag": false,
+    "path_intellisense": false,
+    "editorconfig": false
+  },
+  "sync": true,
+  "check_for_updates": false,
+  "ai": {
+    "enabled": true,
+    "provider": "gemini",
+    "anthropic": {
+      "api_key": "test-anthropic-key",
+      "model": "test-anthropic-model"
+    },
+    "openai": {
+      "api_key": "test-openai-key",
+      "model": "test-openai-model"
+    },
+    "gemini": {
+      "api_key": "test-gemini-key",
+      "model": "test-gemini-model"
+    }
+  },
+  "disabled_user_extensions": [
+    "word-count"
+  ],
+  "remote_exclude": [
+    "node_modules",
+    "vendor"
+  ],
+  "collab_name": "Test User"
+}

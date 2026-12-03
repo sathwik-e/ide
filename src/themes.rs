@@ -28,6 +28,9 @@ pub struct Palette {
     pub tag: String,
     pub property: String,
     pub operator: String,
+    /// Keys this version doesn't know, kept so that saving doesn't drop them.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, Value>,
 }
 
 impl Default for Palette {
@@ -67,6 +70,17 @@ fn p(
         tag: tag.into(),
         property: property.into(),
         operator: operator.into(),
+        other: serde_json::Map::new(),
+    }
+}
+
+/// The current name of a built-in theme that was renamed, so settings that
+/// name the old one keep working.
+pub fn renamed_theme(name: &str) -> Option<&'static str> {
+    match name {
+        "Daylight" => Some("Lunar"),
+        "Eclipse" => Some("Orion"),
+        _ => None,
     }
 }
 
@@ -188,10 +202,10 @@ pub fn build(pal: &Palette, glass_tint: f32) -> Value {
             "scrollbar.thumb.hover.background": if dark { "#ffffff30" } else { "#00000036" },
             "table.background": bg, "table.head.background": panel, "table.head.foreground": muted,
             "table.hover.background": hover, "table.row.border": line, "table.even.background": bg,
-            "link.foreground": acc, "link.hover.foreground": mix(acc, fg, 0.3), "link.active.foreground": acc,
+            "link": acc, "link.hover": mix(acc, fg, 0.3), "link.active": acc,
             "switch.background": alpha(ov, 0.16), "skeleton.background": hover,
-            "drag_border": acc, "drop_target.background": alpha(acc, 0.1),
-            "progress_bar.background": acc, "slider.bar.background": acc,
+            "drag.border": acc, "drop_target.background": alpha(acc, 0.1),
+            "progress.bar.background": acc, "slider.background": acc,
             "success.background": "#3fb98a", "success.foreground": on_acc,
             "warning.background": "#e5b567", "warning.foreground": "#0b0c10",
             "danger.background": "#f2727f", "danger.foreground": on_acc,
@@ -204,13 +218,11 @@ pub fn build(pal: &Palette, glass_tint: f32) -> Value {
             "editor.active_line.background": if dark { "#ffffff07" } else { "#0000000a" },
             "editor.line_number": mix(bg, fg, 0.22), "editor.active_line_number": mix(fg, bg, 0.25),
             "editor.invisible": if dark { "#ffffff1a" } else { "#00000022" },
-            "conflict": "#f2727f", "created": "#7fd19b", "deleted": "#f2727f", "error": "#f2727f",
-            "hidden": muted, "hint": "#6fd3e6", "ignored": mix(muted, bg, 0.3), "info": "#7c9cff",
-            "modified": "#e5c07b", "predictive": mix(muted, bg, 0.15), "renamed": "#7c9cff",
-            "success": "#7fd19b", "unreachable": mix(muted, bg, 0.15), "warning": "#e5c07b",
+            "created": "#7fd19b", "deleted": "#f2727f", "error": "#f2727f", "hint": "#6fd3e6",
+            "info": "#7c9cff", "modified": "#e5c07b", "success": "#7fd19b", "warning": "#e5c07b",
             "syntax": {
                 "attribute": syn(&pal.types), "boolean": syn(&pal.number),
-                "comment": italic(&pal.comment), "comment.doc": italic(&mix(&pal.comment, fg, 0.15)),
+                "comment": italic(&pal.comment), "comment_doc": italic(&mix(&pal.comment, fg, 0.15)),
                 "constant": syn(&pal.number), "constructor": syn(&pal.types), "embedded": syn(fg),
                 "function": syn(&pal.function), "keyword": syn(&pal.keyword),
                 "link_text": syn(&pal.function), "link_uri": syn(&pal.operator),
@@ -250,16 +262,32 @@ pub fn register_all(settings: &Settings, cx: &mut App) {
             if path.extension().is_some_and(|e| e == "json") {
                 if let Ok(text) = std::fs::read_to_string(&path) {
                     if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                        for theme in value.get("themes").and_then(|t| t.as_array()).cloned().unwrap_or_default() {
-                            if let Ok(config) = serde_json::from_value::<ThemeConfig>(theme) {
-                                ThemeRegistry::global_mut(cx).upsert_theme(config);
-                            }
+                        for config in theme_set(&value) {
+                            ThemeRegistry::global_mut(cx).upsert_theme(config);
                         }
                     }
                 }
             }
         }
     }
+}
+
+/// The themes in a GPUI Kit theme-set file (`{"themes": [...]}`); ones that
+/// can't be read are skipped.
+pub fn theme_set(value: &Value) -> Vec<ThemeConfig> {
+    value
+        .get("themes")
+        .and_then(|t| t.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|theme| match serde_json::from_value::<ThemeConfig>(theme.clone()) {
+            Ok(config) => Some(config),
+            Err(err) => {
+                log::warn!("theme {} can't be read: {err}", theme["name"]);
+                None
+            }
+        })
+        .collect()
 }
 
 /// Theme names in display order: built-ins, Custom, then user themes.

@@ -1,0 +1,15 @@
+{
+  "event": "command",
+  "command": "count",
+  "root": "/Users/me/project",
+  "file": "/Users/me/project/main.py",
+  "language": "python",
+  "text": "print('hi')\n",
+  "selection": {
+    "start": 0,
+    "end": 5,
+    "text": "print"
+  },
+  "line": 1,
+  "column": 6
+}

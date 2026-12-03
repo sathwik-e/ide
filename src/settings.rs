@@ -5,7 +5,8 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use gpui_kit::{App, Global};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -62,6 +63,10 @@ pub struct Settings {
     pub remote_exclude: Vec<String>,
     /// Name shown to others in live collaboration (defaults to your login name).
     pub collab_name: String,
+    /// Keys this version doesn't know (written by a newer QStar, or synced from
+    /// a Mac running one), kept so that saving doesn't drop them.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -87,6 +92,10 @@ pub struct Extensions {
     pub path_intellisense: bool,
     /// Follow .editorconfig files.
     pub editorconfig: bool,
+    /// Keys this version doesn't know (written by a newer QStar, or synced from
+    /// a Mac running one), kept so that saving doesn't drop them.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
 }
 
 impl Default for Extensions {
@@ -102,6 +111,7 @@ impl Default for Extensions {
             auto_close_tag: true,
             path_intellisense: true,
             editorconfig: true,
+            other: Map::new(),
         }
     }
 }
@@ -115,6 +125,10 @@ pub struct AiSettings {
     pub anthropic: ProviderSettings,
     pub openai: ProviderSettings,
     pub gemini: ProviderSettings,
+    /// Keys this version doesn't know (written by a newer QStar, or synced from
+    /// a Mac running one), kept so that saving doesn't drop them.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -122,6 +136,10 @@ pub struct AiSettings {
 pub struct ProviderSettings {
     pub api_key: String,
     pub model: String,
+    /// Keys this version doesn't know (written by a newer QStar, or synced from
+    /// a Mac running one), kept so that saving doesn't drop them.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
 }
 
 impl Default for Settings {
@@ -161,6 +179,7 @@ impl Default for Settings {
                 .map(String::from)
                 .collect(),
             collab_name: String::new(),
+            other: Map::new(),
         }
     }
 }
@@ -173,15 +192,19 @@ impl Default for AiSettings {
             anthropic: ProviderSettings {
                 api_key: String::new(),
                 model: "claude-opus-5-5".into(),
+                ..Default::default()
             },
             openai: ProviderSettings {
                 api_key: String::new(),
                 model: "gpt-5".into(),
+                ..Default::default()
             },
             gemini: ProviderSettings {
                 api_key: String::new(),
                 model: "gemini-2.5-pro".into(),
+                ..Default::default()
             },
+            other: Map::new(),
         }
     }
 }
@@ -210,16 +233,11 @@ impl Settings {
         let path = Self::path();
         match std::fs::read_to_string(&path) {
             Ok(text) => {
-                let mut s: Settings = serde_json::from_str(&text).unwrap_or_else(|err| {
-                    log::warn!("settings.json is invalid, using defaults: {err}");
-                    Self::default()
-                });
-                match s.theme.as_str() {
-                    "Daylight" => s.theme = "Lunar".into(),
-                    "Eclipse" => s.theme = "Orion".into(),
-                    _ => {}
+                let (settings, problems) = Self::parse(&text);
+                if !problems.is_empty() {
+                    keep_broken_copy(&path, &text, &problems);
                 }
-                s
+                settings
             }
             Err(_) => {
                 let settings = Self::default();
@@ -227,6 +245,20 @@ impl Settings {
                 settings
             }
         }
+    }
+
+    /// Read settings.json text. Values that can't be read fall back to their
+    /// defaults one by one (the rest of the file is kept); the problems found
+    /// are returned so the caller can keep a copy of the original.
+    pub fn parse(text: &str) -> (Self, Vec<String>) {
+        let (mut s, problems) = match serde_json::from_str::<Value>(text) {
+            Ok(value) => lenient_from_value::<Settings>(value),
+            Err(err) => (Self::default(), vec![format!("not valid JSON ({err})")]),
+        };
+        if let Some(name) = crate::themes::renamed_theme(&s.theme) {
+            s.theme = name.into();
+        }
+        (s, problems)
     }
 
     /// Write settings.json, and share the change with other Macs when sync is on.
@@ -323,6 +355,10 @@ pub struct Session {
     /// The windows open when QStar last quit, front window last.
     #[serde(default)]
     pub windows: Vec<SavedWindow>,
+    /// Keys this version doesn't know (written by a newer QStar, or synced from
+    /// a Mac running one), kept so that saving doesn't drop them.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
 }
 
 /// One window to reopen at launch.
@@ -342,10 +378,21 @@ impl Session {
     }
 
     pub fn load() -> Self {
-        std::fs::read_to_string(Self::path())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        let path = Self::path();
+        let Ok(text) = std::fs::read_to_string(&path) else { return Self::default() };
+        let (session, problems) = Self::parse(&text);
+        if !problems.is_empty() {
+            keep_broken_copy(&path, &text, &problems);
+        }
+        session
+    }
+
+    /// Read session.json text, keeping everything that can be read.
+    pub fn parse(text: &str) -> (Self, Vec<String>) {
+        match serde_json::from_str::<Value>(text) {
+            Ok(value) => lenient_from_value::<Session>(value),
+            Err(err) => (Self::default(), vec![format!("not valid JSON ({err})")]),
+        }
     }
 
     pub fn save(&self) {
@@ -362,4 +409,83 @@ impl Session {
         self.last_folder = Some(path);
         self.save();
     }
+}
+
+/// Read `T` from JSON, keeping every value that can be read. When the whole
+/// thing doesn't deserialize (a value of the wrong type, say), each leaf value
+/// is tried on its own on top of the defaults, so one bad value costs only
+/// itself, not its neighbours or the object around it. Returns the paths of
+/// the values that were dropped.
+pub fn lenient_from_value<T: DeserializeOwned + Serialize + Default>(value: Value) -> (T, Vec<String>) {
+    if let Ok(t) = serde_json::from_value::<T>(value.clone()) {
+        return (t, Vec::new());
+    }
+    if !value.is_object() {
+        return (T::default(), vec!["not a JSON object".into()]);
+    }
+    fn leaves(v: &Value, path: &mut Vec<String>, out: &mut Vec<(Vec<String>, Value)>) {
+        match v {
+            Value::Object(map) if !map.is_empty() => {
+                for (k, child) in map {
+                    path.push(k.clone());
+                    leaves(child, path, out);
+                    path.pop();
+                }
+            }
+            _ => out.push((path.clone(), v.clone())),
+        }
+    }
+    fn set(root: &mut Value, path: &[String], leaf: Value) {
+        let mut cur = root;
+        for key in &path[..path.len() - 1] {
+            if !cur.is_object() {
+                *cur = Value::Object(Map::new());
+            }
+            cur = cur.as_object_mut().unwrap().entry(key.clone()).or_insert(Value::Object(Map::new()));
+        }
+        if !cur.is_object() {
+            *cur = Value::Object(Map::new());
+        }
+        cur.as_object_mut().unwrap().insert(path[path.len() - 1].clone(), leaf);
+    }
+    let mut found = Vec::new();
+    leaves(&value, &mut Vec::new(), &mut found);
+    let mut base = serde_json::to_value(T::default()).unwrap_or_else(|_| Value::Object(Map::new()));
+    let mut problems = Vec::new();
+    for (path, leaf) in found {
+        if path.is_empty() {
+            continue;
+        }
+        let mut trial = base.clone();
+        set(&mut trial, &path, leaf);
+        if serde_json::from_value::<T>(trial.clone()).is_ok() {
+            base = trial;
+        } else {
+            problems.push(format!("\"{}\" has a value this version can't read; using the default", path.join(".")));
+        }
+    }
+    (serde_json::from_value(base).unwrap_or_default(), problems)
+}
+
+/// Save the original of a file that couldn't be read in full, next to it, so
+/// the next save (which writes only what was kept) can't lose it.
+fn keep_broken_copy(path: &std::path::Path, text: &str, problems: &[String]) {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let copy = path.with_file_name(format!("{name}.unreadable-{secs}"));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A copy of settings.json can hold API keys: private from the start.
+        options.mode(0o600);
+    }
+    if let Err(err) = options.open(&copy).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes())) {
+        log::warn!("{name}: couldn't keep a copy of the original: {err}");
+    }
+    for p in problems {
+        log::warn!("{name}: {p}");
+    }
+    log::warn!("{name}: the original is kept at {}", copy.display());
 }

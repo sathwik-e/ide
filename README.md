@@ -239,6 +239,21 @@ Or download `QStar-<version>-macos-arm64.zip` from [Releases](https://github.com
 
 If you'd rather not take a built app on trust, compare the zip with its `.sha256` on the release (`shasum -a 256 QStar-*.zip`), or [build QStar yourself](#build).
 
+## Compatibility
+
+Files QStar writes keep working in later versions. That covers:
+
+- **`settings.json`**: every key keeps its name and meaning. If a value can't be read (a typo, say), only that value goes back to its default: the rest of the file, API keys included, is kept, and the original is saved next to it as `settings.json.unreadable-<time>` before anything overwrites it. The same goes for `session.json` (recent folders, tabs, bookmarks, breakpoints, windows).
+- **Older and newer QStar side by side**: settings an older version doesn't know are kept when it saves, so Settings Sync between Macs on different versions doesn't wipe them.
+- **Extensions**: `extension.json` and the stdin/stdout protocol (every request field and action type). An extension that asks for an action this version doesn't have gets that one action skipped, not its whole reply.
+- **Themes**: JSON theme files, and the names of the built-in themes (a renamed theme keeps answering to its old name).
+
+`compat/<version>/` holds sample files in each release's formats, with values changed from the defaults so a setting that silently resets can't pass, and `cargo test` (run by CI on every push, and before every release) loads all of them, writes them back out and fails if any key or value was lost. A release's folder is never edited once it ships. For a new release, add its folder:
+
+```bash
+QSTAR_COMPAT_OUT=compat/v0.7.0 cargo test write_compat_fixtures -- --ignored
+```
+
 ## Build
 
 Requires Rust (stable) and Xcode command-line tools on macOS.
@@ -314,6 +329,7 @@ script/
   release-macos.sh release zip + Homebrew cask update
   icon.py          draws the app icon (python3 script/icon.py; needs numpy + Pillow)
 Casks/qstar.rb     Homebrew cask
+compat/            files from each release that must keep loading (see Compatibility)
 vendor/
   gpui-base        GPUI Kit base, patched: rainbow indent guides, public batch edits,
                    end-of-line annotations, linked edits that keep the cursor and undo as one,
