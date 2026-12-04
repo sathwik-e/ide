@@ -19,6 +19,7 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | Feature | How you use it |
 | --- | --- |
 | **Editor** with syntax highlighting for ~200 languages | Tree-sitter grammars for 35 common languages (with folding), plus Sublime grammars for everything else. Any text file opens and edits. |
+| **Welcome tour** | On first launch a one-minute walkthrough introduces the features, lets you pick a theme, accent, glass or solid window, code colors, font and size (each applies as you click), and shows where every other setting lives. Take it again any time: Help → *Welcome Tour*, or *Help: Welcome Tour* in the palette. |
 | **Minimal code colors** | Settings → Theme → *Code colors* → **Minimal** (or *Toggle Minimal Code Colors* in the palette). Only comments, strings and constants get color; keywords, names, types and operators use the text color, so color points at what you scan for. Comments are lifted from the usual dim grey so they read as text. Works with every built-in theme and the Custom theme (hand-written JSON themes keep their own colors). |
 | **Rainbow indent guides** | On by default. Each indent depth gets its own color. Toggle from the palette. |
 | **File badges** | Small colored type tags (`RS`, `PY`, `TS`…) in the explorer, tabs and quick open, or classic file-icon artwork (Settings → File badges). |
@@ -325,6 +326,7 @@ src/
   themes.rs        theme engine: palettes → full themes, custom + user themes
   settings.rs      settings and session persistence
   settings_view.rs Settings tab
+  tour.rs          first-launch welcome tour
 script/
   bundle-macos.sh  builds QStar.app
   release-macos.sh release zip + Homebrew cask update

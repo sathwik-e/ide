@@ -42,6 +42,8 @@ pub struct Settings {
     /// Code colors: "full" (every kind of token) or "minimal" (only comments,
     /// strings and constants; the rest in the text color).
     pub syntax_colors: String,
+    /// The welcome tour has been shown (it opens by itself only once).
+    pub tour_seen: bool,
     /// Port Live Server listens on (falls back to the next free port).
     pub live_server_port: u16,
     /// Where Live Server opens pages: "built-in" (QStar's browser) or "external".
@@ -168,6 +170,7 @@ impl Default for Settings {
             insert_final_newline: true,
             rainbow_indent: true,
             syntax_colors: "full".into(),
+            tour_seen: false,
             live_server_port: 5500,
             live_server_browser: "built-in".into(),
             runner_clear_before_run: true,

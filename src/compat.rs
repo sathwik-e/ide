@@ -300,6 +300,7 @@ fn sample_settings() -> Value {
     s.insert_final_newline = false;
     s.rainbow_indent = false;
     s.syntax_colors = "minimal".into();
+    s.tour_seen = true;
     s.live_server_port = 5600;
     s.live_server_browser = "external".into();
     s.runner_clear_before_run = false;

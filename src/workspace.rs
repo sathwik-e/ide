@@ -118,6 +118,7 @@ actions!(
         RunTask,
         GoToSymbol,
         ShowShortcuts,
+        ShowWelcomeTour,
         ToggleZenMode,
         ShowSourceControl,
         ShowProblems,
@@ -299,6 +300,7 @@ pub fn set_menus(cx: &mut App) {
                 MenuItem::action("Toggle Rainbow Indent", ToggleRainbowIndent),
                 MenuItem::action("Toggle Minimal Code Colors", ToggleMinimalSyntax),
                 MenuItem::action("Keyboard Shortcuts", ShowShortcuts),
+                MenuItem::action("Welcome Tour", ShowWelcomeTour),
             ],
             disabled: false,
         },
@@ -731,6 +733,12 @@ impl Workspace {
         // while macOS asks for folder access.
         cx.defer_in(window, move |this, window, cx| {
             this.show_load_reports(window, cx);
+            // First launch: introduce QStar (once, in the first window only).
+            // (Never during self-tests and benchmarks, which drive the window.)
+            let scripted = std::env::args().any(|a| a.starts_with("--selftest") || a.starts_with("--bench"));
+            if !scripted && !Settings::get(cx).tour_seen && crate::opener::Windows::count(cx) <= 1 {
+                crate::tour::Tour::open(cx.entity().downgrade(), window, cx);
+            }
             let restore = matches!(start, Start::Restore(_));
             let (mut requested, folder): (Vec<crate::opener::Request>, Option<PathBuf>) = match start {
                 Start::Restore(folder) => (
@@ -1876,7 +1884,7 @@ impl Workspace {
         self.activate(ix, window, cx);
     }
 
-    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ix) = self
             .buffers
             .iter()
@@ -2356,6 +2364,7 @@ impl Workspace {
             ("Zoom Out", Some("cmd--"), Box::new(ZoomOut)),
             ("Reset Zoom", Some("cmd-0"), Box::new(ZoomReset)),
             ("Keyboard Shortcuts", None, Box::new(ShowShortcuts)),
+            ("Help: Welcome Tour", None, Box::new(ShowWelcomeTour)),
             ("Restart Language Servers", None, Box::new(RestartLanguageServers)),
             ("Settings", Some("cmd-,"), Box::new(OpenSettings)),
             ("Settings: Edit settings.json", None, Box::new(OpenSettingsJson)),
@@ -4202,6 +4211,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &RunTask, window, cx| this.open_palette("!task", window, cx)))
             .on_action(cx.listener(|this, _: &GoToSymbol, window, cx| this.open_palette("@", window, cx)))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.show_shortcuts(window, cx)))
+            .on_action(cx.listener(|_, _: &ShowWelcomeTour, window, cx| crate::tour::Tour::open(cx.entity().downgrade(), window, cx)))
             .on_action(cx.listener(|this, _: &ToggleZenMode, _, cx| this.toggle_zen(cx)))
             .on_action(cx.listener(|this, _: &ShowSourceControl, _, cx| {
                 this.sidebar_visible = true;

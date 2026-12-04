@@ -35,6 +35,7 @@ mod tasks;
 mod ui;
 mod terminal;
 mod themes;
+mod tour;
 mod util;
 mod viewer;
 mod workspace;

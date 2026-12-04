@@ -101,7 +101,7 @@ impl Focusable for SettingsView {
     }
 }
 
-fn section(title: &'static str, cx: &App) -> Div {
+pub(crate) fn section(title: &'static str, cx: &App) -> Div {
     let theme = cx.theme();
     v_flex().gap_1().child(
         div()
@@ -113,7 +113,7 @@ fn section(title: &'static str, cx: &App) -> Div {
     )
 }
 
-fn row(label: &'static str, hint: &'static str, control: impl IntoElement, cx: &App) -> Div {
+pub(crate) fn row(label: &'static str, hint: &'static str, control: impl IntoElement, cx: &App) -> Div {
     let theme = cx.theme();
     h_flex()
         .py_2p5()
@@ -130,14 +130,14 @@ fn row(label: &'static str, hint: &'static str, control: impl IntoElement, cx: &
         .child(control)
 }
 
-fn toggle(id: &'static str, checked: bool, apply: fn(&mut Settings, bool)) -> Switch {
+pub(crate) fn toggle(id: &'static str, checked: bool, apply: fn(&mut Settings, bool)) -> Switch {
     Switch::new(id).checked(checked).on_click(move |value: &bool, _, cx| {
         let value = *value;
         Settings::update(cx, |s| apply(s, value));
     })
 }
 
-fn segmented<T: Copy + PartialEq + 'static>(
+pub(crate) fn segmented<T: Copy + PartialEq + 'static>(
     id: &'static str,
     options: &[(T, &'static str)],
     current: T,
@@ -158,7 +158,7 @@ fn segmented<T: Copy + PartialEq + 'static>(
     )
 }
 
-fn stepper(id: &'static str, value: f32, min: f32, max: f32, apply: fn(&mut Settings, f32), cx: &App) -> impl IntoElement {
+pub(crate) fn stepper(id: &'static str, value: f32, min: f32, max: f32, apply: fn(&mut Settings, f32), cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     h_flex()
         .gap_1()
@@ -188,11 +188,11 @@ fn stepper(id: &'static str, value: f32, min: f32, max: f32, apply: fn(&mut Sett
         )
 }
 
-impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let s = Settings::get(cx).clone();
-
+/// The theme gallery (every built-in, user and custom theme), cards `card_w`
+/// wide. A click applies the theme at once. Shared with the welcome tour.
+pub(crate) fn theme_cards(card_w: f32, cx: &App) -> Div {
+    let theme = cx.theme().clone();
+    let s = Settings::get(cx).clone();
         // Theme gallery, built from the registry so custom and user themes appear too.
         let names = themes::ordered_names(cx);
         let cards = h_flex().flex_wrap().gap_3().children(
@@ -208,12 +208,12 @@ impl Render for SettingsView {
                     Some(
                         v_flex()
                             .id(SharedString::from(format!("theme-{name}")))
-                            .w(px(132.))
+                            .w(px(card_w))
                             .gap_1p5()
                             .cursor_pointer()
                             .child(
                                 h_flex()
-                                    .h(px(80.))
+                                    .h(px(card_w * 0.6))
                                     .rounded(px(10.))
                                     .overflow_hidden()
                                     .border_2()
@@ -254,7 +254,13 @@ impl Render for SettingsView {
                 })
                 .collect::<Vec<_>>(),
         );
+        cards
+}
 
+/// Accent color swatches ("Theme default" first).
+pub(crate) fn accent_swatches(cx: &App) -> Div {
+    let theme = cx.theme().clone();
+    let s = Settings::get(cx).clone();
         let swatch = |id: String, color: Option<Hsla>, selected: bool, label: &'static str| {
             div()
                 .id(SharedString::from(id))
@@ -288,7 +294,12 @@ impl Render for SettingsView {
                     })
                     .collect::<Vec<_>>(),
             );
+        accents
+}
 
+/// Editor font choices.
+pub(crate) fn font_buttons(cx: &App) -> Div {
+    let s = Settings::get(cx).clone();
         let fonts = h_flex().gap_1().children(
             FONTS
                 .iter()
@@ -302,6 +313,17 @@ impl Render for SettingsView {
                 })
                 .collect::<Vec<_>>(),
         );
+        fonts
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let s = Settings::get(cx).clone();
+
+        let cards = theme_cards(132., cx);
+        let accents = accent_swatches(cx);
+        let fonts = font_buttons(cx);
 
         // Custom theme editor: a grid of color pickers.
         let current = s.theme.clone();
