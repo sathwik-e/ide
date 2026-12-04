@@ -161,9 +161,14 @@ fn mime(path: &Path) -> &'static str {
     }
 }
 
+/// Viewer pages show documents from anywhere (a cloned repo, Downloads…),
+/// so nothing in them may run: no scripts, no requests off this machine.
+/// Converted Word files and notebooks can carry HTML of their own.
+const CSP: &str = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src qstar: data:; media-src qstar:; font-src qstar: data:; object-src qstar:; frame-src 'self' about:; form-action 'none'; base-uri 'none'";
+
 fn page(title: &str, p: &Palette, body: &str, extra_css: &str) -> String {
     format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><title>{t}</title><style>
+        r#"<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{csp}"><title>{t}</title><style>
 :root{{color-scheme:dark light}}
 html,body{{margin:0;background:{bg};color:{fg};font:14px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif}}
 .wrap{{max-width:980px;margin:0 auto;padding:28px 32px 60px}}
@@ -174,6 +179,7 @@ pre{{background:rgba(127,127,127,.08);border:1px solid {line};border-radius:10px
 {extra}
 </style></head><body>{body}</body></html>"#,
         t = esc(title),
+        csp = CSP,
         bg = p.bg,
         fg = p.fg,
         muted = p.muted,
@@ -520,7 +526,9 @@ fn notebook(path: &Path, p: &Palette) -> String {
                 for out in cell.get("outputs").and_then(|o| o.as_array()).cloned().unwrap_or_default() {
                     let data = out.get("data");
                     if let Some(png) = data.and_then(|d| d.get("image/png")).map(joined) {
-                        body.push_str(&format!(r#"<img class="out" src="data:image/png;base64,{}">"#, png.replace('\n', "")));
+                        // Only base64 characters, so the notebook can't break out of the attribute.
+                        let png: String = png.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')).collect();
+                        body.push_str(&format!(r#"<img class="out" src="data:image/png;base64,{png}">"#));
                     } else if let Some(html) = data.and_then(|d| d.get("text/html")).map(joined) {
                         // Rendered without scripts.
                         body.push_str(&format!(r#"<iframe class="out html" sandbox srcdoc="{}"></iframe>"#, esc(&html)));
@@ -570,7 +578,13 @@ pub fn handle(request: Request<Vec<u8>>, palette: &Palette) -> Response<Cow<'sta
         return respond(200, "text/html; charset=utf-8", render(&path, kind, palette).into_bytes());
     }
     if let Some(rest) = uri.strip_prefix("/open") {
-        let _ = open::that(decode(rest));
+        // Only documents the viewer itself shows: a link in a document must
+        // not be able to launch an app or a script.
+        let path = PathBuf::from(decode(rest));
+        if classify(&path).is_none() || !path.is_file() && !path.is_dir() {
+            return respond(403, "text/plain", b"not a document".to_vec());
+        }
+        let _ = open::that(path);
         return respond(204, "text/plain", Vec::new());
     }
     if let Some(rest) = uri.strip_prefix("/file") {
@@ -654,6 +668,23 @@ mod tests {
             line: "#222".into(),
             mono: "JetBrains Mono".into(),
         }
+    }
+
+    #[test]
+    fn documents_cannot_run_scripts_or_launch_apps() {
+        let dir = std::env::temp_dir().join(format!("qstar-viewer-sec-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let nb = dir.join("evil.ipynb");
+        let evil = r#"{"cells":[{"cell_type":"code","source":"","outputs":[{"data":{"image/png":"AA\"><script>alert(1)</script>"}}]}]}"#;
+        std::fs::write(&nb, evil).unwrap();
+        let html = render(&nb, DocKind::Notebook, &pal());
+        assert!(html.contains("script-src 'none'"));
+        assert!(!html.contains("<script"), "{html}");
+        let script = dir.join("run.command");
+        std::fs::write(&script, "echo hi").unwrap();
+        let req = Request::builder().uri(format!("qstar://localhost/open{}", encode(&script.to_string_lossy()))).body(Vec::new()).unwrap();
+        assert_eq!(handle(req, &pal()).status(), 403);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

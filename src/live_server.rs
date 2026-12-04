@@ -215,7 +215,32 @@ fn header(name: &str, value: &str) -> Header {
     Header::from_bytes(name.as_bytes(), value.as_bytes()).unwrap()
 }
 
+/// Only answer requests addressed to this machine by name or loopback
+/// address. A web page that rebinds its own domain to 127.0.0.1 still sends
+/// its domain in `Host`, so it can't read the project through the server.
+fn local_host(request: &tiny_http::Request) -> bool {
+    let Some(host) = request.headers().iter().find(|h| h.field.equiv("Host")) else { return false };
+    let host = host.value.as_str();
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.parse::<u16>().is_ok() => name,
+        _ => host,
+    };
+    matches!(name.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "[::1]")
+}
+
+/// `rel` (already percent-decoded) as a path that stays inside the served
+/// folder: no `..`, no absolute paths (`%2Fetc%2Fpasswd`), no NUL bytes.
+fn inside(rel: &str) -> bool {
+    !rel.contains('\0')
+        && !rel.contains('\\')
+        && Path::new(rel).components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir))
+}
+
 fn handle(request: tiny_http::Request, root: &Path, version: &Version, stop: &AtomicBool) {
+    if !local_host(&request) {
+        let _ = request.respond(Response::from_string("Forbidden").with_status_code(403));
+        return;
+    }
     let url = request.url().to_string();
     let (path_part, query) = url.split_once('?').unwrap_or((&url, ""));
 
@@ -246,7 +271,7 @@ fn handle(request: tiny_http::Request, root: &Path, version: &Version, stop: &At
 
     log::info!("live: {} {}", request.method(), url);
     let rel = percent_decode(path_part.trim_start_matches('/'));
-    if rel.split('/').any(|seg| seg == "..") {
+    if !inside(&rel) {
         let _ = request.respond(Response::from_string("Forbidden").with_status_code(403));
         return;
     }
@@ -368,7 +393,7 @@ mod tests {
 
     fn get(port: u16, path: &str) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        write!(s, "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").unwrap();
+        write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").unwrap();
         let mut out = String::new();
         s.read_to_string(&mut out).unwrap();
         out
@@ -389,6 +414,15 @@ mod tests {
         assert!(css.contains("text/css") && !css.contains("__ide_live"));
         assert!(get(port, "/../etc/passwd").contains("403") || get(port, "/../etc/passwd").contains("404"));
         assert!(get(port, "/missing.html").contains("404"));
+        // Absolute paths smuggled in as %2F must not escape the folder.
+        assert!(get(port, "/%2Fetc%2Fpasswd").contains("403"));
+        assert!(get(port, "/%2E%2E/%2E%2E/etc/passwd").contains("403"));
+        // A rebound domain keeps its own name in Host and is refused.
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(s, "GET / HTTP/1.1\r\nHost: evil.example:{port}\r\nConnection: close\r\n\r\n").unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        assert!(out.contains("403"), "{out}");
         assert_eq!(server.url_for(&dir.join("sub dir/app.css")), format!("http://127.0.0.1:{port}/sub%20dir/app.css"));
 
         let body0 = get(port, "/__ide_live?v=").rsplit("\r\n").next().unwrap().to_string();

@@ -127,7 +127,8 @@ fn expand_glob(path: &Path) -> Vec<PathBuf> {
 pub fn parse_destination(input: &str) -> Option<(String, Option<u16>)> {
     let s = input.trim().trim_start_matches("ssh://");
     let s = s.split_whitespace().next()?;
-    if s.is_empty() {
+    // A leading '-' would reach ssh as an option (-oProxyCommand=…).
+    if s.is_empty() || s.starts_with('-') {
         return None;
     }
     if let Some((h, p)) = s.rsplit_once(':') {
@@ -662,6 +663,7 @@ mod tests {
         assert_eq!(parse_destination("me@box:2222"), Some(("me@box".into(), Some(2222))));
         assert_eq!(parse_destination("ssh://box:22"), Some(("box".into(), Some(22))));
         assert_eq!(parse_destination("  "), None);
+        assert_eq!(parse_destination("-oProxyCommand=touch /tmp/x"), None);
     }
 
     #[test]

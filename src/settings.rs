@@ -278,12 +278,8 @@ impl Settings {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Ok(text) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(&path, text);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                // The file can hold API keys: keep it private to the user.
-                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            if let Err(e) = write_private(&path, text.as_bytes()) {
+                log::warn!("couldn't save {}: {e}", path.display());
             }
         }
     }
@@ -424,6 +420,32 @@ impl Session {
 /// is tried on its own on top of the defaults, so one bad value costs only
 /// itself, not its neighbours or the object around it. Returns the paths of
 /// the values that were dropped.
+/// Write `path` in one step: a private (0600, it can hold API keys) file
+/// next to it, then renamed over it, so a crash mid-save never leaves a
+/// half-written settings.json and the keys are never readable by others.
+pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.saving-{}", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let result = (|| {
+        let mut f = options.open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 pub fn lenient_from_value<T: DeserializeOwned + Serialize + Default>(value: Value) -> (T, Vec<String>) {
     if let Ok(t) = serde_json::from_value::<T>(value.clone()) {
         return (t, Vec::new());
