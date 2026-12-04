@@ -6261,7 +6261,7 @@ dependencies = [
 
 [[package]]
 name = "qstar"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "alacritty_terminal",
  "anyhow",

@@ -34,7 +34,7 @@ const FEATURES: &[(Lucide, &str, &str, &str)] = &[
     (Lucide::Globe, "Live Server", "Preview web pages that reload as you type", "⌥L"),
     (Lucide::GitBranch, "Source control", "Stage, commit and browse changes with git", "⌃⇧G"),
     (Lucide::Bot, "AI assistant", "Claude, ChatGPT or Gemini, with your own key", "⌘I"),
-    (Lucide::Users, "Live Share", "Edit the same project together, end-to-end encrypted", "⇧⌘P"),
+    (Lucide::Users, "Live Share", "Edit the same project together over an encrypted link", "⇧⌘P"),
     (Lucide::Server, "Remote & containers", "Open folders over SSH or in a dev container", "⇧⌘P"),
     (Lucide::Send, "HTTP client", "Send API requests without leaving the editor", "⌥⌘H"),
 ];
@@ -99,7 +99,7 @@ impl Tour {
         let s = Settings::get(cx);
         v_flex()
             .gap_3()
-            .child(div().id("tour-themes").max_h(px(300.)).overflow_y_scroll().child(theme_cards(104., cx)))
+            .child(theme_cards(104., cx))
             .child(row("Accent color", "Buttons, links and highlights", accent_swatches(cx), cx))
             .child(row(
                 "Window",
@@ -222,8 +222,8 @@ impl Tour {
             .gap_1()
             .child(item(Lucide::Settings, "Settings  ⌘,", "Every option with a switch: editor, terminal, formatting, auto save, Live Server and more."))
             .child(item(Lucide::Paintbrush, "Your own theme", "Settings → Custom theme: start from any theme and pick each color, code colors included."))
-            .child(item(Lucide::Braces, "settings.json", "The same settings as a file, for anything not in the window. Command palette → Open Settings (JSON)."))
-            .child(item(Lucide::Puzzle, "Extensions", "Add commands written in any language. Command palette → Extensions."))
+            .child(item(Lucide::Braces, "settings.json", "The same settings as a file, for anything not in the window. Command palette → Settings: Edit settings.json."))
+            .child(item(Lucide::Puzzle, "Extensions", "Add commands written in any language. Command palette → Extensions: Create New Extension, or install one from a git URL."))
             .child(item(Lucide::Cloud, "Settings Sync", "Keep settings and themes the same on every Mac through iCloud. API keys never leave this Mac."))
             .child(item(Lucide::Keyboard, "Keyboard shortcuts", "Help → Keyboard Shortcuts, or ⌘K ⌘S."))
             .child(
@@ -304,7 +304,7 @@ impl Render for Tour {
                     .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(title))
                     .child(div().text_sm().text_color(theme.muted_foreground).child(about)),
             )
-            .child(div().min_h(px(320.)).child(body))
+            .child(div().id("tour-body").min_h(px(320.)).max_h(px(480.)).overflow_y_scroll().child(body))
             .child(
                 h_flex()
                     .pt_2()

@@ -236,6 +236,22 @@ fn inside(rel: &str) -> bool {
         && Path::new(rel).components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir))
 }
 
+/// `file` (if it exists) really lives inside `root`: a symlink committed to
+/// a cloned repo (`assets/k -> ~/.ssh`) must not let its pages read files
+/// elsewhere on the Mac. Links that stay inside the folder still work.
+fn contained(root: &Path, file: &Path) -> bool {
+    match (root.canonicalize(), file.canonicalize()) {
+        (Ok(root), Ok(real)) => real.starts_with(root),
+        // Missing files are answered with a 404 further on.
+        (_, Err(_)) => true,
+        (Err(_), Ok(_)) => false,
+    }
+}
+
+fn forbidden(request: tiny_http::Request) {
+    let _ = request.respond(Response::from_string("Forbidden").with_status_code(403));
+}
+
 fn handle(request: tiny_http::Request, root: &Path, version: &Version, stop: &AtomicBool) {
     if !local_host(&request) {
         let _ = request.respond(Response::from_string("Forbidden").with_status_code(403));
@@ -276,6 +292,9 @@ fn handle(request: tiny_http::Request, root: &Path, version: &Version, stop: &At
         return;
     }
     let mut file = root.join(&rel);
+    if !contained(root, &file) {
+        return forbidden(request);
+    }
     if file.is_dir() {
         if !path_part.ends_with('/') && !path_part.is_empty() && path_part != "/" {
             let location = format!("{path_part}/");
@@ -286,6 +305,9 @@ fn handle(request: tiny_http::Request, root: &Path, version: &Version, stop: &At
         }
         let index = file.join("index.html");
         if index.exists() {
+            if !contained(root, &index) {
+                return forbidden(request);
+            }
             file = index;
         } else {
             let listing = directory_listing(&file, path_part);
@@ -423,6 +445,15 @@ mod tests {
         let mut out = String::new();
         s.read_to_string(&mut out).unwrap();
         assert!(out.contains("403"), "{out}");
+        // A symlink pointing out of the folder is refused; one inside works.
+        let outside = std::env::temp_dir().join(format!("ide-live-secret-{}", std::process::id()));
+        std::fs::write(&outside, "secret").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("leak.txt")).unwrap();
+        std::os::unix::fs::symlink(dir.join("index.html"), dir.join("alias.html")).unwrap();
+        let leak = get(port, "/leak.txt");
+        assert!(leak.contains("403") && !leak.contains("secret"), "{leak}");
+        assert!(get(port, "/alias.html").contains("200 OK"));
+        let _ = std::fs::remove_file(&outside);
         assert_eq!(server.url_for(&dir.join("sub dir/app.css")), format!("http://127.0.0.1:{port}/sub%20dir/app.css"));
 
         let body0 = get(port, "/__ide_live?v=").rsplit("\r\n").next().unwrap().to_string();
