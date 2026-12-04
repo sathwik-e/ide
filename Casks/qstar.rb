@@ -2,8 +2,8 @@
 #   brew tap sathwik-e/qstar https://github.com/sathwik-e/ide
 #   brew install --cask qstar
 cask "qstar" do
-  version "0.7.4"
-  sha256 "c98fac4ef3556295d4ec1e451e0aa38498b52b16c011a2eb7870a48014b909f0"
+  version "0.7.5"
+  sha256 "22b442e42bec136c4ed03e636cc9e3d07680507ac5fa5804d50469a1002fea43"
 
   url "https://github.com/sathwik-e/ide/releases/download/v#{version}/QStar-#{version}-macos-universal.zip"
   name "QStar"
