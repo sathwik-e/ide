@@ -333,7 +333,8 @@ fn sample_session() -> Value {
         "active_tab": {"/Users/me/project": "/Users/me/project/b.py"},
         "bookmarks": {"/Users/me/project/a.rs": [3, 40]},
         "breakpoints": {"/Users/me/project/b.py": [7]},
-        "windows": [{"folder": "/Users/me/project", "bounds": [10.0, 20.0, 1200.0, 800.0], "maximized": false, "fullscreen": true}]
+        "windows": [{"folder": "/Users/me/project", "bounds": [10.0, 20.0, 1200.0, 800.0], "maximized": false, "fullscreen": true}],
+        "git_filters_allowed": ["4f6c7e1b9a0d2c3e5f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6"]
     }))
     .map(|s| serde_json::to_value(s).unwrap())
     .unwrap()

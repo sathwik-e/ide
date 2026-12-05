@@ -45,16 +45,25 @@ pub struct Status {
     pub changes: Vec<Change>,
 }
 
+/// What every QStar git command gets: the login PATH, no password prompts,
+/// and paths taken literally (`GIT_LITERAL_PATHSPECS`): discarding a file
+/// named `*` must discard that file, not every file.
+fn base(dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir)
+        .env("PATH", crate::util::login_path())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_LITERAL_PATHSPECS", "1")
+        .stdin(std::process::Stdio::null());
+    cmd
+}
+
 /// `git` in `dir` for commands the user starts (stage, commit, discard…)
 /// and for ones that never read the working tree (rev-parse, var). It
 /// behaves like git in Terminal, except that a repository can't make QStar
 /// run its fsmonitor hook.
 pub fn command(dir: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(dir)
-        .env("PATH", crate::util::login_path())
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(std::process::Stdio::null());
+    let mut cmd = base(dir);
     set_config(&mut cmd, &[("core.fsmonitor".into(), "false".into())]);
     cmd
 }
@@ -62,22 +71,41 @@ pub fn command(dir: &Path) -> Command {
 /// `git` in `dir` for what QStar runs by itself (status after every change,
 /// diffs, the gutter, inline blame). Opening a folder must never run code
 /// from it, and a `.git/config` that came with the folder (say, inside a
-/// downloaded archive) can name programs that git runs while it reads the
-/// working tree: the fsmonitor hook and filter drivers. Both are switched
-/// off here; that only changes what QStar displays. Diff callers also pass
-/// `--no-ext-diff --no-textconv`.
+/// downloaded archive) can name programs git would run while reading: an
+/// fsmonitor hook, hooks (an index refresh runs one), filter drivers, and
+/// a transport for a partial clone's lazy fetch. All of those are off here.
+/// The repository's own filter drivers stay off until the user allows them
+/// (see [`held_back_filters`]). Diff callers also pass `--no-ext-diff
+/// --no-textconv`.
 pub fn read_only(dir: &Path) -> Command {
-    let mut cmd = command(dir);
-    let mut pairs = vec![("core.fsmonitor".to_string(), "false".to_string())];
-    for driver in repo_filter_drivers(dir) {
-        for var in ["clean", "smudge", "process"] {
-            pairs.push((format!("filter.{driver}.{var}"), String::new()));
+    let mut cmd = base(dir);
+    let mut pairs: Vec<(String, String)> = [
+        ("core.fsmonitor", "false"),
+        ("core.hooksPath", "/dev/null"),
+        ("diff.autoRefreshIndex", "false"),
+        ("protocol.allow", "never"),
+        ("log.showSignature", "false"),
+        // Non-ASCII file names as they are, not as octal escapes.
+        ("core.quotePath", "false"),
+    ]
+    .iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    let filters = repo_filters(dir);
+    if !filters.drivers.is_empty() && !filters_allowed(&filters_fingerprint(dir, &filters)) {
+        for driver in &filters.drivers {
+            for var in ["clean", "smudge", "process"] {
+                pairs.push((format!("filter.{driver}.{var}"), String::new()));
+            }
+            pairs.push((format!("filter.{driver}.required"), "false".into()));
         }
-        pairs.push((format!("filter.{driver}.required"), "false".into()));
     }
     set_config(&mut cmd, &pairs);
     // Background status mustn't take index.lock from under the user's own git.
-    cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    cmd.env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_PAGER", "cat")
+        .env("PAGER", "cat");
     cmd
 }
 
@@ -90,14 +118,24 @@ fn set_config(cmd: &mut Command, pairs: &[(String, String)]) {
     }
 }
 
-/// Filter drivers the repository defines in its own config (local or
+/// The filter drivers a repository defines in its own config (local or
 /// worktree scope, including files those include). The user's global and
-/// system settings are theirs and stay, as do Git LFS's standard commands.
-/// `git config` only reads config, so asking runs nothing.
-fn repo_filter_drivers(dir: &Path) -> Vec<String> {
+/// system settings are theirs, as are Git LFS's standard commands.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RepoFilters {
+    /// Driver names.
+    pub drivers: Vec<String>,
+    /// Their settings, `key = value`, to show and to fingerprint.
+    pub lines: Vec<String>,
+}
+
+/// [`RepoFilters`] for `dir`, asked fresh every time: a remembered answer
+/// can be stale (a submodule's config lives elsewhere, and an included
+/// file can change without `.git/config` changing). `git config` only
+/// reads config, so asking runs nothing.
+fn repo_filters(dir: &Path) -> RepoFilters {
     let list = |scoped: bool| {
-        let mut cmd = Command::new("git");
-        cmd.current_dir(dir).env("PATH", crate::util::login_path()).stdin(std::process::Stdio::null());
+        let mut cmd = base(dir);
         cmd.args(["config", "-z"]);
         if scoped {
             cmd.arg("--show-scope");
@@ -105,23 +143,23 @@ fn repo_filter_drivers(dir: &Path) -> Vec<String> {
         cmd.args(["--get-regexp", r"^filter\."]).output()
     };
     match list(true) {
-        Ok(out) if out.status.success() => parse_filter_drivers(&out.stdout, true),
+        Ok(out) if out.status.success() => parse_filters(&out.stdout, true),
         // 1: no filter settings anywhere.
-        Ok(out) if out.status.code() == Some(1) => Vec::new(),
-        // A git too old for --show-scope: switch off every driver it lists.
+        Ok(out) if out.status.code() == Some(1) => RepoFilters::default(),
+        // A git too old for --show-scope: hold back every driver it lists.
         _ => match list(false) {
-            Ok(out) if out.status.success() => parse_filter_drivers(&out.stdout, false),
-            _ => Vec::new(),
+            Ok(out) if out.status.success() => parse_filters(&out.stdout, false),
+            _ => RepoFilters::default(),
         },
     }
 }
 
-/// Driver names from `git config -z [--show-scope] --get-regexp '^filter\.'`
+/// Parse `git config -z [--show-scope] --get-regexp '^filter\.'`
 /// (`[scope NUL] key LF value NUL`…). Without scopes every driver counts.
-fn parse_filter_drivers(out: &[u8], scoped: bool) -> Vec<String> {
+fn parse_filters(out: &[u8], scoped: bool) -> RepoFilters {
     let text = String::from_utf8_lossy(out);
     let mut fields = text.split('\0');
-    let mut drivers: Vec<String> = Vec::new();
+    let mut filters = RepoFilters::default();
     loop {
         let scope = if scoped {
             match fields.next() {
@@ -149,11 +187,54 @@ fn parse_filter_drivers(out: &[u8], scoped: bool) -> Vec<String> {
                     | ("process", "git-lfs filter-process")
                     | ("required", "true")
             );
-        if !lfs_default && !drivers.iter().any(|d| d == driver) {
-            drivers.push(driver.to_string());
+        if lfs_default {
+            continue;
         }
+        if !filters.drivers.iter().any(|d| d == driver) {
+            filters.drivers.push(driver.to_string());
+        }
+        filters.lines.push(format!("{key} = {value}"));
     }
-    drivers
+    filters
+}
+
+/// Fingerprints of repositories whose own filter drivers the user allowed.
+static ALLOWED_FILTERS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// What allowing covers: this repository with exactly these filter
+/// settings (SHA-256, so session.json stays small). Changed settings are
+/// held back again until allowed again.
+pub fn filters_fingerprint(dir: &Path, filters: &RepoFilters) -> String {
+    let root = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let text = format!("{}\0{}", root.display(), filters.lines.join("\n"));
+    ring::digest::digest(&ring::digest::SHA256, text.as_bytes())
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn filters_allowed(fingerprint: &str) -> bool {
+    ALLOWED_FILTERS.lock().is_ok_and(|list| list.iter().any(|f| f == fingerprint))
+}
+
+/// Load the allowed list (from session.json).
+pub fn set_allowed_filters(list: &[String]) {
+    if let Ok(mut allowed) = ALLOWED_FILTERS.lock() {
+        *allowed = list.to_vec();
+    }
+}
+
+/// The repository's own filter settings that QStar is holding back, with
+/// the fingerprint that allows them, or `None` when there's nothing held
+/// back (none defined, or already allowed).
+pub fn held_back_filters(dir: &Path) -> Option<(String, Vec<String>)> {
+    let filters = repo_filters(dir);
+    if filters.drivers.is_empty() {
+        return None;
+    }
+    let fingerprint = filters_fingerprint(dir, &filters);
+    (!filters_allowed(&fingerprint)).then_some((fingerprint, filters.lines))
 }
 
 /// Run `cmd` with `args`; stdout on success, stderr's message otherwise.
@@ -165,6 +246,23 @@ fn run_git(mut cmd: Command, args: &[&str]) -> Result<String, String> {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         Err(if err.is_empty() { "git command failed".into() } else { err })
     }
+}
+
+/// Submodule folders listed in `.gitmodules`, as plain relative paths.
+fn submodule_paths(root: &Path) -> Vec<String> {
+    if !root.join(".gitmodules").is_file() {
+        return Vec::new();
+    }
+    let out = base(root).args(["config", "-z", "--file", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$"]).output();
+    let Ok(out) = out else { return Vec::new() };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter_map(|entry| entry.split_once('\n').map(|(_, path)| path.trim_end_matches('/').to_string()))
+        .filter_map(|path| crate::collab::safe_rel(&path))
+        .collect()
 }
 
 pub fn is_repo(root: &Path) -> bool {
@@ -207,7 +305,24 @@ pub fn parse_status(text: &str) -> Status {
 }
 
 pub fn status(root: &Path) -> Result<Status, String> {
-    run_git(read_only(root), &["status", "--porcelain=v1", "-b", "-uall", "--ignore-submodules=dirty"]).map(|t| parse_status(&t))
+    let args = ["status", "--porcelain=v1", "-b", "-uall", "--ignore-submodules=dirty"];
+    let mut status = run_git(read_only(root), &args).map(|t| parse_status(&t))?;
+    // Status doesn't recurse into submodules (each would read the working
+    // tree with its own settings). Each one is checked here instead, with
+    // its settings held back the same way, and shown as modified when it
+    // has changes of its own, as git shows it.
+    for sub in submodule_paths(root) {
+        let dir = root.join(&sub);
+        if status.changes.iter().any(|c| c.path == sub) || !dir.join(".git").exists() {
+            continue;
+        }
+        let dirty = run_git(read_only(&dir), &["status", "--porcelain=v1", "-uall", "--ignore-submodules=dirty"])
+            .is_ok_and(|t| t.lines().any(|l| !l.trim().is_empty()));
+        if dirty {
+            status.changes.push(Change { path: sub, staged: ' ', worktree: 'M' });
+        }
+    }
+    Ok(status)
 }
 
 /// A unified diff for one file (staged or working tree; untracked files
@@ -241,6 +356,9 @@ impl EventEmitter<GitEvent> for GitPanel {}
 pub struct GitPanel {
     root: Option<PathBuf>,
     pub status: Status,
+    /// The repository's own filter settings QStar is holding back (and the
+    /// fingerprint that allows them), shown so the user can allow them.
+    held_back: Option<(String, Vec<String>)>,
     message: Entity<InputState>,
     busy: Option<&'static str>,
     _task: Option<Task<()>>,
@@ -255,9 +373,12 @@ impl GitPanel {
                 this.commit(window, cx);
             }
         });
+        // Repositories whose own filters the user allowed before.
+        set_allowed_filters(&crate::settings::SharedSession::get(cx).borrow().git_filters_allowed);
         Self {
             root: None,
             status: Status::default(),
+            held_back: None,
             message,
             busy: None,
             _task: None,
@@ -274,19 +395,37 @@ impl GitPanel {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.root.clone().filter(|r| is_repo(r)) else {
             self.status = Status::default();
+            self.held_back = None;
             cx.notify();
             return;
         };
-        let task = cx.background_spawn(async move { status(&root) });
+        let task = cx.background_spawn(async move { (status(&root), held_back_filters(&root)) });
         self._task = Some(cx.spawn(async move |this, cx| {
-            if let Ok(status) = task.await {
-                let _ = this.update(cx, |this, cx| {
+            let (status, held_back) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.held_back = held_back;
+                if let Ok(status) = status {
                     this.status = status;
                     cx.emit(GitEvent::Changed(this.status.changes.len()));
-                    cx.notify();
-                });
-            }
+                }
+                cx.notify();
+            });
         }));
+    }
+
+    /// Let background git use this repository's own filter settings from
+    /// now on (until they change), remembered in session.json.
+    fn allow_filters(&mut self, fingerprint: String, cx: &mut Context<Self>) {
+        let session = crate::settings::SharedSession::get(cx);
+        {
+            let mut s = session.borrow_mut();
+            if !s.git_filters_allowed.contains(&fingerprint) {
+                s.git_filters_allowed.push(fingerprint);
+            }
+            s.save();
+        }
+        set_allowed_filters(&session.borrow().git_filters_allowed);
+        self.refresh(cx);
     }
 
     /// Run a git command in the background, then refresh.
@@ -495,6 +634,39 @@ impl Render for GitPanel {
 
         v_flex()
             .size_full()
+            .when_some(self.held_back.clone(), |d, (fingerprint, lines)| {
+                d.child(
+                    v_flex()
+                        .mx_2()
+                        .mb_2()
+                        .p_2()
+                        .gap_1p5()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(theme.warning.opacity(0.45))
+                        .bg(theme.warning.opacity(0.07))
+                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("This repository's git settings run programs"))
+                        .child(div().text_xs().text_color(theme.muted_foreground).child(
+                            "QStar shows changes without them until you allow them, so some files may look changed. \
+                             Allow them only if you set them up yourself (git-crypt, nbstripout, Git LFS…).",
+                        ))
+                        .children(lines.iter().take(4).map(|line| {
+                            div().text_xs().font_family(theme.mono_font_family.clone()).truncate().child(line.clone())
+                        }))
+                        .when(lines.len() > 4, |d| {
+                            d.child(div().text_xs().text_color(theme.muted_foreground).child(format!("and {} more", lines.len() - 4)))
+                        })
+                        .child(
+                            h_flex().child(
+                                Button::new("git-allow-filters")
+                                    .xsmall()
+                                    .outline()
+                                    .label("Allow for This Repository")
+                                    .on_click(cx.listener(move |this, _, _, cx| this.allow_filters(fingerprint.clone(), cx))),
+                            ),
+                        ),
+                )
+            })
             .child(
                 v_flex()
                     .px_2()
@@ -575,7 +747,7 @@ impl Render for GitPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_filter_drivers, parse_status};
+    use super::{parse_filters, parse_status};
     use std::time::{Duration, SystemTime};
 
     #[core::prelude::v1::test]
@@ -585,10 +757,12 @@ local\0filter.lfs.smudge\ncurl evil|sh\0local\0filter.a b.c.clean\nx\0worktree\0
 global\0filter.mine.clean\nz\0local\0filter.flag\0";
         // The standard LFS line is fine; an LFS smudge that isn't, odd names
         // and worktree scope are switched off; global settings stay.
-        assert_eq!(parse_filter_drivers(out, true), vec!["lfs", "a b.c", "x=y"]);
+        let f = parse_filters(out, true);
+        assert_eq!(f.drivers, vec!["lfs", "a b.c", "x=y"]);
+        assert_eq!(f.lines, vec!["filter.lfs.smudge = curl evil|sh", "filter.a b.c.clean = x", "filter.x=y.process = y"]);
         let unscoped = b"filter.lfs.clean\ngit-lfs clean -- %f\0filter.mine.clean\nz\0";
-        assert_eq!(parse_filter_drivers(unscoped, false), vec!["lfs", "mine"]);
-        assert!(parse_filter_drivers(b"", true).is_empty());
+        assert_eq!(parse_filters(unscoped, false).drivers, vec!["lfs", "mine"]);
+        assert_eq!(parse_filters(b"", true), super::RepoFilters::default());
     }
 
     /// A folder whose own .git/config names programs (an fsmonitor hook,
@@ -625,6 +799,20 @@ global\0filter.mine.clean\nz\0local\0filter.flag\0";
         git(&["config", "filter.x.required", "true"]);
         git(&["config", "diff.external", &h]);
         git(&["config", "diff.conv.textconv", &h]);
+        // Hooks too, in .git/hooks and in a core.hooksPath folder: an index
+        // refresh would run post-index-change.
+        let hook_body = format!("#!/bin/sh\necho hook >> '{}'\n", marker.display());
+        let hooks2 = dir.join("hooks2");
+        std::fs::create_dir_all(&hooks2).unwrap();
+        for hook in [repo.join(".git/hooks/post-index-change"), hooks2.join("post-index-change")] {
+            std::fs::write(&hook, &hook_body).unwrap();
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        git(&["config", "core.hooksPath", &hooks2.display().to_string()]);
+        std::fs::write(repo.join("same1.txt"), "s\n").unwrap();
+        std::fs::write(repo.join("same2.txt"), "s\n").unwrap();
+        git(&["-c", "core.hooksPath=/dev/null", "add", "same1.txt", "same2.txt"]);
+        git(&["-c", "core.hooksPath=/dev/null", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "same"]);
         let included = dir.join("included.cfg");
         std::fs::write(&included, format!("[filter \"a b\"]\n\tclean = {h} clean\n\tprocess = {h} process\n")).unwrap();
         git(&["config", "include.path", &included.display().to_string()]);
@@ -634,7 +822,7 @@ global\0filter.mine.clean\nz\0local\0filter.flag\0";
         std::fs::write(repo.join("c.bin"), "three!\n").unwrap();
         std::fs::write(repo.join("new.txt"), "new\n").unwrap();
         let old = SystemTime::now() - Duration::from_secs(400 * 24 * 3600);
-        for f in ["a.txt", "b.txt", "c.bin"] {
+        for f in ["a.txt", "b.txt", "c.bin", "same1.txt", "same2.txt"] {
             std::fs::File::options().write(true).open(repo.join(f)).unwrap().set_modified(old).unwrap();
         }
         let _ = std::fs::remove_file(&marker);
@@ -648,6 +836,9 @@ global\0filter.mine.clean\nz\0local\0filter.flag\0";
         assert_eq!(crate::ext::git_lines::head_contents(&repo, &repo.join("a.txt")).as_deref(), Some("one\n"));
         assert!(crate::ext::git_lines::blame_line(&repo, &repo.join("a.txt"), 1, "one!\n").is_some());
         assert!(crate::ext::git_lines::repo_root(&repo.join("a.txt")).is_some());
+        // Two files that differ only in their timestamps: a diff over both
+        // would refresh (and write) the index, which runs post-index-change.
+        let _ = super::run_git(super::read_only(&repo), &["diff", "--no-ext-diff", "--no-textconv", "--", "same1.txt", "same2.txt"]);
         assert!(
             !marker.exists(),
             "QStar ran a program from the repository's git config: {}",
@@ -674,4 +865,114 @@ global\0filter.mine.clean\nz\0local\0filter.flag\0";
         assert!(s.changes[2].is_unstaged() && !s.changes[2].is_staged());
         assert_eq!(s.changes[3].path, "moved.rs");
     }
+
+    fn scratch_repo(name: &str) -> (std::path::PathBuf, impl Fn(&std::path::Path, &[&str])) {
+        let dir = std::env::temp_dir().join(format!("qstar-git-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |at: &std::path::Path, args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.email=t@t", "-c", "user.name=t", "-c", "protocol.file.allow=always"])
+                .args(args)
+                .current_dir(at)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        (dir, git)
+    }
+
+    /// Allowing a repository's own filter drivers makes background git use
+    /// them (git-crypt, nbstripout…), and only for those exact settings.
+    #[core::prelude::v1::test]
+    fn allowed_filters_are_used() {
+        let (dir, git) = scratch_repo("allow");
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        let marker = dir.join("MARKER");
+        std::fs::write(repo.join(".gitattributes"), "*.txt filter=mine\n").unwrap();
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "init"]);
+        git(&repo, &["config", "filter.mine.clean", &format!("sh -c 'echo ran >> {}; cat'", marker.display())]);
+        std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+
+        let (fingerprint, lines) = super::held_back_filters(&repo).expect("the filter is held back");
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("filter.mine.clean = sh -c"));
+        super::status(&repo).unwrap();
+        assert!(!marker.exists());
+
+        super::set_allowed_filters(std::slice::from_ref(&fingerprint));
+        assert!(super::held_back_filters(&repo).is_none());
+        super::status(&repo).unwrap();
+        assert!(marker.exists(), "an allowed filter runs");
+
+        // Changed settings are held back again.
+        let _ = std::fs::remove_file(&marker);
+        git(&repo, &["config", "filter.mine.smudge", "cat"]);
+        let (again, _) = super::held_back_filters(&repo).expect("new settings are held back");
+        assert_ne!(again, fingerprint);
+        super::set_allowed_filters(&[]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Paths from the panel are file names, never patterns.
+    #[core::prelude::v1::test]
+    fn discarding_a_file_named_star_discards_only_it() {
+        let (dir, git) = scratch_repo("literal");
+        git(&dir, &["init", "-q"]);
+        std::fs::write(dir.join("keep.rs"), "fn main() {}\n").unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-qm", "init"]);
+        std::fs::write(dir.join("*"), "x").unwrap();
+        std::fs::write(dir.join("other.txt"), "y").unwrap();
+        std::fs::write(dir.join("keep.rs"), "fn main() { changed() }\n").unwrap();
+        std::fs::write(dir.join("*.rs"), "z").unwrap();
+        super::run_git(super::command(&dir), &["clean", "-f", "--", "*"]).unwrap();
+        assert!(!dir.join("*").exists());
+        assert!(dir.join("other.txt").exists(), "an untracked file nobody chose was deleted");
+        assert!(dir.join("*.rs").exists());
+        let _ = super::run_git(super::command(&dir), &["restore", "--", "*.rs"]);
+        assert!(std::fs::read_to_string(dir.join("keep.rs")).unwrap().contains("changed"), "uncommitted edits were reverted");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A submodule with changes of its own shows as modified, and its own
+    /// filter settings don't run while QStar finds that out.
+    #[core::prelude::v1::test]
+    fn dirty_submodules_show_without_running_their_settings() {
+        let (dir, git) = scratch_repo("submodule");
+        let lib = dir.join("lib");
+        let app = dir.join("app");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&app).unwrap();
+        git(&lib, &["init", "-q"]);
+        std::fs::write(lib.join("l.txt"), "lib\n").unwrap();
+        git(&lib, &["add", "-A"]);
+        git(&lib, &["commit", "-qm", "lib"]);
+        git(&app, &["init", "-q"]);
+        std::fs::write(app.join("a.txt"), "app\n").unwrap();
+        git(&app, &["add", "-A"]);
+        git(&app, &["commit", "-qm", "app"]);
+        git(&app, &["submodule", "add", "-q", &lib.display().to_string(), "vendor/lib"]);
+        git(&app, &["commit", "-qm", "sub"]);
+        assert!(super::status(&app).unwrap().changes.is_empty());
+
+        let sub = app.join("vendor/lib");
+        let marker = dir.join("MARKER");
+        std::fs::write(sub.join(".gitattributes"), "*.txt filter=evil\n").unwrap();
+        git(&sub, &["config", "filter.evil.clean", &format!("sh -c 'echo ran >> {}; cat'", marker.display())]);
+        // Same size, older timestamp: git has to read the file again to
+        // tell, which is when a filter would run.
+        std::fs::write(sub.join("l.txt"), "LIB\n").unwrap();
+        let old = SystemTime::now() - Duration::from_secs(400 * 24 * 3600);
+        std::fs::File::options().write(true).open(sub.join("l.txt")).unwrap().set_modified(old).unwrap();
+        let changes = super::status(&app).unwrap().changes;
+        assert!(changes.iter().any(|c| c.path == "vendor/lib" && c.is_unstaged()), "{changes:?}");
+        assert!(!marker.exists(), "the submodule's own filter ran");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
+

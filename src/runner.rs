@@ -204,24 +204,29 @@ fn expand(template: &str, path: &Path) -> Option<String> {
     Some(out)
 }
 
-/// `#!/usr/bin/env python3` → `python3`; `#!/bin/bash -e` → `/bin/bash -e`.
-fn shebang(path: &Path) -> Option<String> {
+/// The command a shebang line names, as words: `#!/usr/bin/env python3` →
+/// `python3`; `#!/bin/bash -e` → `/bin/bash -e`. Through `env`, `env` stays
+/// in front when the line sets variables or passes env options
+/// (`#!/usr/bin/env -S NODE_OPTIONS=… node`), since only env understands
+/// those; a leading `-S` (env's "split the rest") is dropped either way.
+fn shebang(path: &Path) -> Option<Vec<String>> {
     use std::io::Read;
     let mut head = [0u8; 256];
     let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
-    let first = std::str::from_utf8(&head[..n]).ok()?.lines().next()?;
-    let line = first.strip_prefix("#!")?.trim();
-    if line.is_empty() {
-        return None;
-    }
+    let first = head[..n].split(|b| *b == b'\n').next()?;
+    let line = std::str::from_utf8(first).ok()?.strip_prefix("#!")?.trim();
     let mut parts = line.split_whitespace();
     let program = parts.next()?;
-    let rest: Vec<&str> = parts.collect();
-    Some(if program.ends_with("/env") {
-        rest.into_iter().filter(|a| *a != "-S").collect::<Vec<_>>().join(" ")
-    } else {
-        std::iter::once(program).chain(rest).collect::<Vec<_>>().join(" ")
-    })
+    let mut rest: Vec<&str> = parts.collect();
+    if !program.ends_with("/env") {
+        return Some(std::iter::once(program).chain(rest).map(String::from).collect());
+    }
+    if rest.first() == Some(&"-S") {
+        rest.remove(0);
+    }
+    let first = *rest.first()?;
+    let words = if first.contains('=') || first.starts_with('-') { std::iter::once("env").chain(rest).collect() } else { rest };
+    Some(words.into_iter().map(String::from).collect())
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -267,10 +272,10 @@ pub fn plan(path: &Path, overrides: &BTreeMap<String, String>) -> Option<RunPlan
     if let Some((template, _, _)) = by_extension(&ext) {
         return expand(template, path).map(RunPlan::Command);
     }
-    if let Some(interpreter) = shebang(path) {
+    if let Some(words) = shebang(path) {
         // Each word quoted, so the line runs the interpreter it names and
         // nothing else (`;`, `$(…)` or `|` in it stay plain text).
-        let words: Vec<String> = interpreter.split_whitespace().map(shell_quote).collect();
+        let words: Vec<String> = words.iter().map(|w| shell_quote(w)).collect();
         return Some(RunPlan::Command(format!("{} {}", words.join(" "), shell_quote(&path.to_string_lossy()))));
     }
     if is_executable(path) {
@@ -370,6 +375,19 @@ mod tests {
         assert!(cmd.starts_with("'python3;touch' pwned "), "{cmd}");
         std::fs::write(&script, "#!/bin/bash -e\necho hi\n").unwrap();
         assert!(command_for(&script, &none()).unwrap().starts_with("/bin/bash -e "));
+        // Variables and options set through env still reach env.
+        std::fs::write(&script, "#!/usr/bin/env -S NODE_OPTIONS=--max-old-space-size=4096 node\n").unwrap();
+        assert!(command_for(&script, &none()).unwrap().starts_with("env 'NODE_OPTIONS=--max-old-space-size=4096' node "));
+        std::fs::write(&script, "#!/usr/bin/env -i python3\n").unwrap();
+        assert!(command_for(&script, &none()).unwrap().starts_with("env -i python3 "));
+        // A -S meant for the interpreter (python3 -S: no site) is kept.
+        std::fs::write(&script, "#!/usr/bin/env python3 -S\n").unwrap();
+        assert!(command_for(&script, &none()).unwrap().starts_with("python3 -S "));
+        // And the quoted line really runs.
+        std::fs::write(&script, "#!/usr/bin/env -S QSTAR_T=ok sh\necho \"$QSTAR_T\"\n").unwrap();
+        let cmd = command_for(&script, &none()).unwrap();
+        let out = std::process::Command::new("/bin/sh").args(["-c", &cmd]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ok", "{cmd}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

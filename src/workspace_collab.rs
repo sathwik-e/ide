@@ -66,15 +66,14 @@ fn live_mirror_base() -> PathBuf {
 
 impl Workspace {
     /// Whether `path` is (in) a copy of someone else's shared files, during
-    /// their session or after leaving it. The host chose those files, so
-    /// QStar runs nothing from them on its own: no language servers (a
-    /// Rust language server would build the host's `build.rs`), no git, no
-    /// gutter or blame. Running a file stays the guest's explicit choice.
+    /// their session or after leaving it (a guest's own files elsewhere are
+    /// not). The host chose those files, so QStar runs nothing from them on
+    /// its own: no language servers (a Rust language server would build the
+    /// host's `build.rs`), no git, no gutter or blame. Running a file stays
+    /// the guest's explicit choice.
     pub(super) fn is_collab_copy(&self, path: &Path) -> bool {
         let base = live_mirror_base();
-        matches!(self.collab.role, Some(Role::Guest(_)))
-            || path.starts_with(&base)
-            || base.canonicalize().is_ok_and(|b| path.starts_with(b))
+        path.starts_with(&base) || base.canonicalize().is_ok_and(|b| path.starts_with(b))
     }
 
     fn collab_note(&self, n: Notification, window: &mut Window, cx: &mut App) {

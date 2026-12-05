@@ -20,16 +20,12 @@ const PRETTIER_EXTS: &[&str] = &[
 /// yours: its `node_modules` folder and the program it points to must belong
 /// to you, so a `/tmp/node_modules` another user created is never run.
 fn find_local_prettier(path: &Path) -> Option<std::path::PathBuf> {
-    use std::os::unix::fs::MetadataExt as _;
-    // SAFETY: getuid has no preconditions and cannot fail.
-    let me = unsafe { libc::getuid() };
     let mut dir = path.parent();
     while let Some(d) = dir {
         let modules = d.join("node_modules");
         let candidate = modules.join(".bin/prettier");
         if candidate.exists() {
-            let mine = crate::util::owned_by_me(&modules)
-                && std::fs::metadata(&candidate).is_ok_and(|m| m.uid() == me);
+            let mine = crate::util::owned_by_me(&modules) && crate::util::target_owned_by_me(&candidate);
             if mine {
                 return Some(candidate);
             }

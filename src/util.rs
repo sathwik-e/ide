@@ -42,9 +42,19 @@ pub fn human_size(bytes: usize) -> String {
 /// `/Users/Shared/...`, and nothing another user put there may run as you.
 pub fn owned_by_me(path: &std::path::Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.uid() == my_uid())
+}
+
+/// Like [`owned_by_me`], for what `path` finally points to (symlinks
+/// followed): the program a `node_modules/.bin` link runs, say.
+pub fn target_owned_by_me(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::metadata(path).is_ok_and(|m| m.uid() == my_uid())
+}
+
+fn my_uid() -> u32 {
     // SAFETY: getuid has no preconditions and cannot fail.
-    let me = unsafe { libc::getuid() };
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.uid() == me)
+    unsafe { libc::getuid() }
 }
 
 /// Whether `url` is a web (`http`, `https`) or mail (`mailto`) link: the

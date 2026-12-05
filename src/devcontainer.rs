@@ -182,15 +182,31 @@ pub fn substitute(s: &str, root: &Path, container_folder: &str) -> String {
 }
 
 /// Names used as `${localEnv:NAME}` anywhere in the config, in order.
-fn local_env_names(text: &str) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for (at, _) in text.match_indices("${localEnv:") {
-        let rest = &text[at + "${localEnv:".len()..];
-        let name: String = rest.chars().take_while(|c| *c != ':' && *c != '}').collect();
-        if !name.is_empty() && !names.contains(&name) {
-            names.push(name);
+/// Read from the parsed values (keys too), not the raw text: JSON escapes
+/// such as `\u0024{localEnv:X}` decode to the same placeholder.
+fn local_env_names(config: &Value) -> Vec<String> {
+    fn scan(text: &str, names: &mut Vec<String>) {
+        for (at, _) in text.match_indices("${localEnv:") {
+            let rest = &text[at + "${localEnv:".len()..];
+            let name: String = rest.chars().take_while(|c| *c != ':' && *c != '}').collect();
+            if !name.is_empty() && !names.contains(&name) {
+                names.push(name);
+            }
         }
     }
+    fn walk(v: &Value, names: &mut Vec<String>) {
+        match v {
+            Value::String(s) => scan(s, names),
+            Value::Array(items) => items.iter().for_each(|x| walk(x, names)),
+            Value::Object(map) => map.iter().for_each(|(k, x)| {
+                scan(k, names);
+                walk(x, names);
+            }),
+            _ => {}
+        }
+    }
+    let mut names = Vec::new();
+    walk(config, &mut names);
     names
 }
 
@@ -334,7 +350,7 @@ pub fn parse(text: &str, config: &Path, root: &Path) -> Result<DevContainer, Str
         mounts,
         privileged: v.get("privileged").and_then(|x| x.as_bool()).unwrap_or(false),
         cap_add: strings(v.get("capAdd")),
-        host_env: local_env_names(text),
+        host_env: local_env_names(&v),
         outside: build
             .iter()
             .flat_map(|b| [&b.dockerfile, &b.context])
@@ -683,6 +699,9 @@ mod tests {
                 "send files from outside the project to Docker: /",
             ]
         );
+        // JSON escapes decode to the same placeholder, so they're named too.
+        let escaped = parse(r#"{"image": "alpine", "containerEnv": {"K": "\u0024{localEnv:GITHUB_TOKEN}", "J": "$\u007BlocalEnv:NPM_TOKEN}"}}"#, &cfg, root).unwrap();
+        assert_eq!(disclosures(&escaped), vec!["copy values from your Mac's environment: GITHUB_TOKEN, NPM_TOKEN"]);
         let inside = parse(r#"{"build": {"dockerfile": "Dockerfile", "context": ".."}}"#, &cfg, root).unwrap();
         assert!(disclosures(&inside).is_empty(), "{:?}", disclosures(&inside));
     }

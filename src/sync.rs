@@ -68,18 +68,27 @@ fn strip_secrets(v: &mut Value) {
 }
 
 fn has_secret(v: &Value) -> bool {
-    v.as_object().is_some_and(|m| m.iter().any(|(k, v)| is_secret_key(k) || has_secret(v)))
+    match v {
+        Value::Object(m) => m.iter().any(|(k, v)| is_secret_key(k) || has_secret(v)),
+        Value::Array(items) => items.iter().any(has_secret),
+        _ => false,
+    }
 }
 
 /// Copy this Mac's secrets from `local` into `shared`, at the same places,
-/// creating any objects on the way that `shared` doesn't have.
+/// creating any objects on the way that `shared` doesn't have. A list that
+/// holds secrets can't be matched up item by item, so this Mac's whole list
+/// stays.
 fn restore_secrets(shared: &mut Value, local: &Value) {
     let (Some(dst), Some(src)) = (shared.as_object_mut(), local.as_object()) else { return };
     for (k, v) in src {
-        if is_secret_key(k) {
+        if is_secret_key(k) || (v.is_array() && has_secret(v)) {
             dst.insert(k.clone(), v.clone());
         } else if has_secret(v) {
             let child = dst.entry(k.clone()).or_insert_with(|| json!({}));
+            if !child.is_object() {
+                *child = json!({});
+            }
             restore_secrets(child, v);
         }
     }
@@ -369,6 +378,17 @@ mod tests {
         assert_eq!(merged.ai.openai.api_key, "sk-openai");
         assert_eq!(merged_v["ai"]["github_token"], "ghp-secret");
         assert_eq!(merged_v["future"]["deep"]["client_secret"], "cs");
+
+        // A list with secrets in it: never sent, and this Mac's copy stays.
+        let mut c: Settings = serde_json::from_value(json!({
+            "servers": [{"name": "x", "token": "abc"}, {"name": "y"}]
+        }))
+        .unwrap();
+        c.sync = true;
+        let shared = shareable(&c);
+        assert!(!serde_json::to_string(&shared).unwrap().contains("abc"));
+        let merged = serde_json::to_value(merge(&c, &shared).unwrap()).unwrap();
+        assert_eq!(merged["servers"][0]["token"], "abc");
     }
 
     #[core::prelude::v1::test]

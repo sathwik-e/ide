@@ -362,6 +362,10 @@ pub struct Session {
     /// The windows open when QStar last quit, front window last.
     #[serde(default)]
     pub windows: Vec<SavedWindow>,
+    /// Fingerprints of repositories whose own git filter settings the user
+    /// allowed QStar's background git to use (see `git::held_back_filters`).
+    #[serde(default)]
+    pub git_filters_allowed: Vec<String>,
     /// Keys this version doesn't know (written by a newer QStar, or synced from
     /// a Mac running one), kept so that saving doesn't drop them.
     #[serde(flatten)]
