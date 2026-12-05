@@ -375,7 +375,8 @@ impl Render for AiPanel {
                                     .when(!m.text.is_empty(), |d| {
                                         d.child(
                                             TextView::markdown(("ai-msg", ix), m.text.clone())
-                                                .selectable(true),
+                                                .selectable(true)
+                                                .on_link_click(crate::util::on_link_click),
                                         )
                                     }),
                             )
@@ -531,9 +532,21 @@ fn stream_chat(
                 "systemInstruction": { "parts": [{ "text": system }] },
                 "contents": contents,
             });
+            // The model name goes in the path: keep it one path segment.
+            let model: String = provider
+                .model
+                .trim()
+                .bytes()
+                .map(|b| {
+                    if b.is_ascii_alphanumeric() || b"-._".contains(&b) {
+                        (b as char).to_string()
+                    } else {
+                        format!("%{b:02X}")
+                    }
+                })
+                .collect();
             let url = format!(
-                "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse",
-                provider.model
+                "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
             );
             let response = agent()
                 .post(&url)

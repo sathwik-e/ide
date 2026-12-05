@@ -16,12 +16,24 @@ const PRETTIER_EXTS: &[&str] = &[
     "handlebars", "hbs", "svelte", "astro",
 ];
 
+/// The nearest project-installed Prettier above `path`. Only one that is
+/// yours: its `node_modules` folder and the program it points to must belong
+/// to you, so a `/tmp/node_modules` another user created is never run.
 fn find_local_prettier(path: &Path) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::MetadataExt as _;
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let me = unsafe { libc::getuid() };
     let mut dir = path.parent();
     while let Some(d) = dir {
-        let candidate = d.join("node_modules/.bin/prettier");
+        let modules = d.join("node_modules");
+        let candidate = modules.join(".bin/prettier");
         if candidate.exists() {
-            return Some(candidate);
+            let mine = crate::util::owned_by_me(&modules)
+                && std::fs::metadata(&candidate).is_ok_and(|m| m.uid() == me);
+            if mine {
+                return Some(candidate);
+            }
+            log::warn!("not running {}: it belongs to another user", candidate.display());
         }
         dir = d.parent();
     }
@@ -159,6 +171,20 @@ pub fn format(path: &Path, text: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_prettier_must_belong_to_you() {
+        // Root's folders aren't yours; your temp folder is.
+        assert!(!crate::util::owned_by_me(Path::new("/usr")));
+        assert!(!crate::util::owned_by_me(Path::new("/private/tmp")));
+        let dir = std::env::temp_dir().join(format!("qstar-prettier-{}", std::process::id()));
+        let bin = dir.join("node_modules/.bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("prettier"), "#!/bin/sh\ncat\n").unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        assert_eq!(find_local_prettier(&dir.join("src/app.js")), Some(bin.join("prettier")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn only_installed_formatters_are_offered() {

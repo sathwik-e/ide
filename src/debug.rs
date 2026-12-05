@@ -135,10 +135,13 @@ fn python_has_debugpy(python: &Path) -> bool {
 }
 
 /// The nearest folder at or above `file` containing `name`, up to `stop`.
+/// Only a folder and file that are yours: building a `Cargo.toml` another
+/// user left in `/tmp` would run their build script as you.
 fn find_up(file: &Path, name: &str, stop: Option<&Path>) -> Option<PathBuf> {
     let mut dir = file.parent();
     while let Some(d) = dir {
-        if d.join(name).is_file() {
+        let candidate = d.join(name);
+        if candidate.is_file() && crate::util::owned_by_me(d) && crate::util::owned_by_me(&candidate) {
             return Some(d.to_path_buf());
         }
         if Some(d) == stop {
@@ -433,7 +436,7 @@ pub fn install_js_debug(log: &smol::channel::Sender<String>) -> Result<(), Strin
         .ok_or("The release has no js-debug-dap download.")?;
     let url = asset["browser_download_url"].as_str().ok_or("No download link.")?;
     let name = asset["name"].as_str().unwrap_or("js-debug.tar.gz");
-    let _ = log.try_send(format!("Downloading {name}…"));
+    let _ = log.try_send(format!("Downloading {}…", name.chars().take(80).collect::<String>()));
     let mut body = agent
         .get(url)
         .header("User-Agent", "QStar")
@@ -443,7 +446,8 @@ pub fn install_js_debug(log: &smol::channel::Sender<String>) -> Result<(), Strin
     let bytes = body.with_config().limit(200 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())?;
     let dir = adapters_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let archive = dir.join(name);
+    // A fixed name: the one in the release listing isn't a path to trust.
+    let archive = dir.join("js-debug-download.tar.gz");
     std::fs::write(&archive, &bytes).map_err(|e| e.to_string())?;
     let staging = dir.join("js-debug.new");
     let _ = std::fs::remove_dir_all(&staging);

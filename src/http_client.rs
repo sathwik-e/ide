@@ -30,6 +30,46 @@ struct SavedRequest {
     bearer: String,
 }
 
+/// Header lines that carry credentials. Like the bearer token, they're sent
+/// but never written to the history file.
+fn is_secret_header(name: &str) -> bool {
+    let n = name.trim().trim_start_matches('#').trim().to_ascii_lowercase();
+    matches!(n.as_str(), "authorization" | "proxy-authorization" | "cookie")
+        || ["token", "secret", "password", "api-key", "apikey", "api_key", "session"].iter().any(|w| n.contains(w))
+}
+
+impl SavedRequest {
+    /// This request as the history keeps it: no bearer token, no
+    /// credential headers.
+    fn for_history(&self) -> SavedRequest {
+        let headers = self
+            .headers
+            .lines()
+            .filter(|line| line.split_once(':').is_none_or(|(name, _)| !is_secret_header(name)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        SavedRequest { bearer: String::new(), headers, ..self.clone() }
+    }
+}
+
+/// The history, cleaned of credentials. A file written by an older QStar
+/// (which kept credential headers, readable by other users) is rewritten
+/// clean and private right away.
+fn load_history() -> Vec<SavedRequest> {
+    let path = history_path();
+    let Ok(text) = std::fs::read_to_string(&path) else { return Vec::new() };
+    let Ok(saved) = serde_json::from_str::<Vec<SavedRequest>>(&text) else { return Vec::new() };
+    let clean: Vec<SavedRequest> = saved.iter().map(SavedRequest::for_history).collect();
+    use std::os::unix::fs::PermissionsExt as _;
+    let private = std::fs::metadata(&path).is_ok_and(|m| m.permissions().mode() & 0o077 == 0);
+    if clean != saved || !private {
+        if let Ok(text) = serde_json::to_string_pretty(&clean) {
+            let _ = crate::settings::write_private(&path, text.as_bytes());
+        }
+    }
+    clean
+}
+
 #[derive(Clone)]
 struct HttpResponse {
     status: u16,
@@ -109,10 +149,7 @@ impl HttpPanel {
                 this.send(window, cx);
             }
         });
-        let history = std::fs::read_to_string(history_path())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
+        let history = load_history();
         Self {
             method: "GET".into(),
             url,
@@ -156,15 +193,14 @@ impl HttpPanel {
     }
 
     fn remember(&mut self, req: SavedRequest) {
-        let mut stored = req;
-        // Keep tokens out of the history file.
-        stored.bearer.clear();
+        // Keep tokens and credential headers out of the history file.
+        let stored = req.for_history();
         self.history.retain(|r| r != &stored);
         self.history.insert(0, stored);
         self.history.truncate(50);
         let _ = std::fs::create_dir_all(Settings::dir());
         if let Ok(text) = serde_json::to_string_pretty(&self.history) {
-            let _ = std::fs::write(history_path(), text);
+            let _ = crate::settings::write_private(&history_path(), text.as_bytes());
         }
     }
 
@@ -612,5 +648,26 @@ impl Render for HttpPanel {
             )
             .child(div().flex_1().min_h_0().child(response_view))
             .children(history)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn history_keeps_no_credentials() {
+        let req = SavedRequest {
+            method: "GET".into(),
+            url: "https://api.example.com/x".into(),
+            headers: "Accept: application/json\nAuthorization: Basic dXNlcjpwYXNz\nX-API-Key: k\ncookie: a=b\n# X-Auth-Token: t\nX-Request-Id: 7".into(),
+            body: String::new(),
+            bearer: "tok".into(),
+        };
+        let kept = req.for_history();
+        assert_eq!(kept.bearer, "");
+        assert_eq!(kept.headers, "Accept: application/json\nX-Request-Id: 7");
+        assert_eq!(kept.url, req.url);
+        assert_eq!(kept.for_history(), kept, "cleaning twice changes nothing");
     }
 }

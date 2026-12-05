@@ -8,7 +8,7 @@ const MARKER: &str = "QStar command line launcher";
 
 const SCRIPT: &str = r#"#!/bin/sh
 # QStar command line launcher (installed by QStar; safe to delete).
-APP="@APP@"
+APP=@APP@
 if [ "$APP" = "@BUNDLE@" ]; then
   # Inside QStar.app/Contents/Resources (linked by Homebrew): find the app
   # from this script's real location.
@@ -91,15 +91,16 @@ fi
 exec open -a "$APP" "${url%&}"
 "#;
 
-/// The script with the app's location filled in.
+/// The script with the app's location filled in, single-quoted: inside
+/// double quotes the shell would still run `$(…)` or backticks in the path.
 pub fn script(app: &Path) -> String {
-    SCRIPT.replace("@APP@", &app.to_string_lossy().replace('"', "\\\""))
+    SCRIPT.replace("@APP@", &sh_quote(&app.to_string_lossy()))
 }
 
 /// The copy shipped inside the app (Contents/Resources/qstar), which finds
 /// the app from its own location, so a symlink to it works from anywhere.
 pub fn bundled_script() -> String {
-    SCRIPT.replace("@APP@", "@BUNDLE@")
+    SCRIPT.replace("@APP@", "'@BUNDLE@'")
 }
 
 /// The .app bundle we're running from, or the installed one.
@@ -266,6 +267,21 @@ mod tests {
             .unwrap();
         let real_app = app.canonicalize().unwrap().display().to_string();
         assert_eq!(String::from_utf8_lossy(&out.stdout), format!("-a\n{real_app}\nqstar://open?p={e}\n"));
+
+        // An app path with shell syntax in it is only ever a path.
+        let marker = dir.join("pwned");
+        let odd = dir.join(format!("Q$(touch {m})`touch {m}`'\"\\.app", m = marker.display()));
+        std::fs::create_dir_all(&odd).unwrap();
+        let odd_target = dir.join("bin/qstar-odd");
+        install_to(&odd_target, &odd, false).unwrap();
+        let out = std::process::Command::new("/bin/sh")
+            .arg(&odd_target)
+            .current_dir(&work)
+            .env("PATH", format!("{}:/usr/bin:/bin", stub.display()))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), format!("-a\n{}\n", odd.display()));
+        assert!(!marker.exists(), "the launcher ran code from the app's path");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

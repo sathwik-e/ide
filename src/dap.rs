@@ -51,6 +51,9 @@ pub fn frame(message: &Value) -> Vec<u8> {
     out
 }
 
+/// Largest message a debug adapter may send.
+const MAX_MESSAGE: usize = 128 * 1024 * 1024;
+
 /// Read one framed message, or `None` at the end of the stream.
 pub fn read_message(reader: &mut impl BufRead) -> Option<Value> {
     loop {
@@ -71,6 +74,11 @@ pub fn read_message(reader: &mut impl BufRead) -> Option<Value> {
             }
         }
         let Some(length) = length else { continue };
+        // A length no real message has: end the stream rather than allocate it.
+        if length > MAX_MESSAGE {
+            log::warn!("dap: adapter sent a {length}-byte message; disconnecting");
+            return None;
+        }
         let mut body = vec![0u8; length];
         reader.read_exact(&mut body).ok()?;
         match serde_json::from_slice(&body) {
@@ -284,6 +292,15 @@ pub fn free_port() -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[core::prelude::v1::test]
+    fn refuses_absurd_message_lengths() {
+        // A claimed 100 GB body ends the stream instead of being allocated.
+        let mut huge = std::io::Cursor::new(b"Content-Length: 100000000000\r\n\r\n{}".to_vec());
+        assert!(read_message(&mut huge).is_none());
+        let mut fine = std::io::Cursor::new(frame(&json!({"seq": 1})));
+        assert_eq!(read_message(&mut fine), Some(json!({"seq": 1})));
+    }
 
     #[core::prelude::v1::test]
     fn frames_round_trip() {

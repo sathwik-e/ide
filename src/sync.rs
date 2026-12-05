@@ -43,32 +43,66 @@ fn device() -> String {
         .unwrap_or_else(|| "this Mac".into())
 }
 
-/// The parts of the settings that travel: everything except API keys and
+/// Settings that hold secrets, wherever they are: `api_key` today, and the
+/// `*_api_key`, `*_token`, `*_secret` or `*password*` a newer QStar might
+/// add. An older copy keeps settings it doesn't know as they are, so it
+/// must recognise those by name to keep them off iCloud too.
+fn is_secret_key(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    matches!(k.as_str(), "api_key" | "token" | "secret")
+        || k.ends_with("_api_key")
+        || k.ends_with("_token")
+        || k.ends_with("_secret")
+        || k.contains("password")
+}
+
+fn strip_secrets(v: &mut Value) {
+    match v {
+        Value::Object(map) => {
+            map.retain(|k, _| !is_secret_key(k));
+            map.values_mut().for_each(strip_secrets);
+        }
+        Value::Array(items) => items.iter_mut().for_each(strip_secrets),
+        _ => {}
+    }
+}
+
+fn has_secret(v: &Value) -> bool {
+    v.as_object().is_some_and(|m| m.iter().any(|(k, v)| is_secret_key(k) || has_secret(v)))
+}
+
+/// Copy this Mac's secrets from `local` into `shared`, at the same places,
+/// creating any objects on the way that `shared` doesn't have.
+fn restore_secrets(shared: &mut Value, local: &Value) {
+    let (Some(dst), Some(src)) = (shared.as_object_mut(), local.as_object()) else { return };
+    for (k, v) in src {
+        if is_secret_key(k) {
+            dst.insert(k.clone(), v.clone());
+        } else if has_secret(v) {
+            let child = dst.entry(k.clone()).or_insert_with(|| json!({}));
+            restore_secrets(child, v);
+        }
+    }
+}
+
+/// The parts of the settings that travel: everything except secrets and
 /// the sync switch itself.
 pub fn shareable(settings: &Settings) -> Value {
     let mut v = serde_json::to_value(settings).unwrap_or(Value::Null);
-    for provider in ["anthropic", "openai", "gemini"] {
-        if let Some(p) = v.pointer_mut(&format!("/ai/{provider}")).and_then(Value::as_object_mut) {
-            p.remove("api_key");
-        }
-    }
+    strip_secrets(&mut v);
     if let Some(o) = v.as_object_mut() {
         o.remove("sync");
     }
     v
 }
 
-/// Shared settings from another Mac applied over this Mac's own: local API
-/// keys and the sync switch stay.
+/// Shared settings from another Mac applied over this Mac's own: local
+/// secrets (API keys) and the sync switch stay.
 pub fn merge(local: &Settings, shared: &Value) -> Option<Settings> {
     let mut value = shared.clone();
-    let keys = serde_json::to_value(local).ok()?;
-    for provider in ["anthropic", "openai", "gemini"] {
-        let key = keys.pointer(&format!("/ai/{provider}/api_key")).cloned().unwrap_or(json!(""));
-        if let Some(p) = value.pointer_mut(&format!("/ai/{provider}")).and_then(Value::as_object_mut) {
-            p.insert("api_key".into(), key);
-        }
-    }
+    // Whatever another Mac (or a file in iCloud) says, its secrets don't count.
+    strip_secrets(&mut value);
+    restore_secrets(&mut value, &serde_json::to_value(local).ok()?);
     if let Some(o) = value.as_object_mut() {
         o.insert("sync".into(), json!(local.sync));
     }
@@ -298,6 +332,43 @@ mod tests {
         assert!(merged.sync);
         // Once merged, the two agree, so nothing is sent back.
         assert_eq!(shareable(&merged), shared);
+    }
+
+    #[core::prelude::v1::test]
+    fn secrets_from_newer_versions_stay_local_too() {
+        // Settings a newer QStar wrote, kept as they are by this one.
+        let mut a: Settings = serde_json::from_value(json!({
+            "ai": {
+                "newprovider": { "api_key": "sk-new", "model": "m1", "max_tokens": 900 },
+                "openai": { "api_key": "sk-openai" },
+                "github_token": "ghp-secret",
+                "proxy_password": "hunter2"
+            },
+            "future": { "deep": { "client_secret": "cs" }, "keep": 1 }
+        }))
+        .unwrap();
+        a.sync = true;
+        let shared = shareable(&a);
+        let text = serde_json::to_string(&shared).unwrap();
+        for secret in ["sk-new", "sk-openai", "ghp-secret", "hunter2", "\"cs\""] {
+            assert!(!text.contains(secret), "{secret} would go to iCloud: {text}");
+        }
+        // Ordinary settings that merely mention tokens still travel.
+        assert_eq!(shared["ai"]["newprovider"]["max_tokens"], 900);
+        assert_eq!(shared["ai"]["newprovider"]["model"], "m1");
+        assert_eq!(shared["future"]["keep"], 1);
+
+        // Applying shared settings keeps this Mac's secrets, even where the
+        // shared copy has no such section at all, and ignores any it carries.
+        let mut incoming = shared.clone();
+        incoming["ai"].as_object_mut().unwrap().remove("newprovider");
+        incoming["ai"]["openai"]["api_key"] = json!("sk-attacker");
+        let merged = merge(&a, &incoming).unwrap();
+        let merged_v = serde_json::to_value(&merged).unwrap();
+        assert_eq!(merged_v["ai"]["newprovider"]["api_key"], "sk-new");
+        assert_eq!(merged.ai.openai.api_key, "sk-openai");
+        assert_eq!(merged_v["ai"]["github_token"], "ghp-secret");
+        assert_eq!(merged_v["future"]["deep"]["client_secret"], "cs");
     }
 
     #[core::prelude::v1::test]

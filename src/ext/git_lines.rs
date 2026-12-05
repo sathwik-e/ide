@@ -4,16 +4,15 @@
 use std::{
     io::Write as _,
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 /// The repository root containing `path`, if any.
 pub fn repo_root(path: &Path) -> Option<std::path::PathBuf> {
     let dir = path.parent()?;
-    let out = Command::new("git")
+    let out = crate::git::command(dir)
         .args(["rev-parse", "--show-toplevel"])
-        .current_dir(dir)
         .stderr(Stdio::null())
         .output()
         .ok()?;
@@ -25,9 +24,8 @@ pub fn repo_root(path: &Path) -> Option<std::path::PathBuf> {
 /// The committed (HEAD) contents of `path`, or `None` when it isn't tracked.
 pub fn head_contents(root: &Path, path: &Path) -> Option<String> {
     let rel = path.strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/");
-    let out = Command::new("git")
-        .args(["show", &format!("HEAD:{rel}")])
-        .current_dir(root)
+    let out = crate::git::read_only(root)
+        .args(["show", "--no-textconv", &format!("HEAD:{rel}")])
         .stderr(Stdio::null())
         .output()
         .ok()?;
@@ -153,9 +151,8 @@ pub struct Blame {
 /// on stdin so unsaved edits are accounted for.
 pub fn blame_line(root: &Path, path: &Path, line: u32, text: &str) -> Option<Blame> {
     let rel = path.strip_prefix(root).ok()?.to_string_lossy().to_string();
-    let mut child = Command::new("git")
-        .args(["blame", "--porcelain", "-L", &format!("{line},{line}"), "--contents", "-", "--", &rel])
-        .current_dir(root)
+    let mut child = crate::git::read_only(root)
+        .args(["blame", "--porcelain", "--no-textconv", "-L", &format!("{line},{line}"), "--contents", "-", "--", &rel])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -179,9 +176,8 @@ pub fn blame_line(root: &Path, path: &Path, line: u32, text: &str) -> Option<Bla
 /// The email git would author commits with here (honours GIT_AUTHOR_*
 /// environment variables and every config level).
 fn user_email(root: &Path) -> String {
-    let ident = Command::new("git")
+    let ident = crate::git::command(root)
         .args(["var", "GIT_AUTHOR_IDENT"])
-        .current_dir(root)
         .stderr(Stdio::null())
         .output()
         .ok()
@@ -313,7 +309,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let git = |args: &[&str]| {
-            assert!(Command::new("git").args(args).current_dir(&dir).output().unwrap().status.success(), "{args:?}");
+            assert!(std::process::Command::new("git").args(args).current_dir(&dir).output().unwrap().status.success(), "{args:?}");
         };
         git(&["init", "-q"]);
         git(&["config", "user.name", "Tester"]);

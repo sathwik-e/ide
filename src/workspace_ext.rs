@@ -273,11 +273,13 @@ impl Workspace {
         let Some(editor) = b.editor().cloned() else { return };
         let path = b.path.clone();
         let lang = b.language.clone();
+        // No git for copies of someone else's Live Share files.
+        let allow_git = !path.as_deref().is_some_and(|p| self.is_collab_copy(p));
         let Some(state) = self.ext.get_mut(&id) else { return };
         state.refresh_gen += 1;
         let generation = state.refresh_gen;
         let text = editor.read(cx).value().to_string();
-        let repo = state.repo.clone();
+        let repo = if allow_git { state.repo.clone() } else { Some(None) };
         let head = state.head.clone();
         let git_gutter = settings.git_gutter;
         let task = cx.background_spawn(async move {

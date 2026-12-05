@@ -359,7 +359,7 @@ impl BrowserPanel {
                     .tooltip("Open in default browser")
                     .on_click(cx.listener(|this, _, _, cx| {
                         let url = this.webview.read(cx).raw().url().unwrap_or_default();
-                        if url.starts_with("http") {
+                        if crate::util::is_web_link(&url) {
                             let _ = open::that(url);
                         }
                     })),

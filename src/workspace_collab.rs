@@ -59,7 +59,24 @@ fn display_name(cx: &App) -> String {
     std::env::var("USER").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| "Someone".into())
 }
 
+/// Where a guest keeps its copies of a host's shared files.
+fn live_mirror_base() -> PathBuf {
+    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("qstar").join("live")
+}
+
 impl Workspace {
+    /// Whether `path` is (in) a copy of someone else's shared files, during
+    /// their session or after leaving it. The host chose those files, so
+    /// QStar runs nothing from them on its own: no language servers (a
+    /// Rust language server would build the host's `build.rs`), no git, no
+    /// gutter or blame. Running a file stays the guest's explicit choice.
+    pub(super) fn is_collab_copy(&self, path: &Path) -> bool {
+        let base = live_mirror_base();
+        matches!(self.collab.role, Some(Role::Guest(_)))
+            || path.starts_with(&base)
+            || base.canonicalize().is_ok_and(|b| path.starts_with(b))
+    }
+
     fn collab_note(&self, n: Notification, window: &mut Window, cx: &mut App) {
         window.push_notification(n.title("Live Share").id::<CollabNotice>(), cx);
     }
@@ -126,11 +143,7 @@ impl Workspace {
                     let result = task.await;
                     let _ = this.update_in(cx, |this, window, cx| match result {
                         Ok((guest, events)) => {
-                            let mirror = dirs::cache_dir()
-                                .unwrap_or_else(std::env::temp_dir)
-                                .join("qstar")
-                                .join("live")
-                                .join(guest.addr.replace([':', '.'], "_"));
+                            let mirror = live_mirror_base().join(guest.addr.replace([':', '.'], "_"));
                             this.collab.role = Some(Role::Guest(guest));
                             this.collab.root = Some(mirror);
                             this.listen(events, window, cx);
@@ -163,7 +176,12 @@ impl Workspace {
                 // the explorer and quick open show the whole project.
                 let _ = std::fs::remove_dir_all(&mirror);
                 let _ = std::fs::create_dir_all(&mirror);
-                for f in files.iter().filter_map(|f| collab::safe_rel(f)).take(collab::MAX_FILES) {
+                // Never a .git folder from the host: git would read its config.
+                let listed = files
+                    .iter()
+                    .filter_map(|f| collab::safe_rel(f))
+                    .filter(|f| !f.split('/').any(|part| part.eq_ignore_ascii_case(".git")));
+                for f in listed.take(collab::MAX_FILES) {
                     let p = mirror.join(&f);
                     if let Some(parent) = p.parent() {
                         let _ = std::fs::create_dir_all(parent);

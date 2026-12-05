@@ -155,7 +155,7 @@ const OPEN_EXTERNALLY: &[&str] = &[
     "pkg", "zip", "psd", "sketch", "fig", "ai", "blend", "stl", "obj",
 ];
 
-fn shell_quote(s: &str) -> String {
+pub(crate) fn shell_quote(s: &str) -> String {
     if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+,:@".contains(c)) {
         s.to_string()
     } else {
@@ -173,15 +173,35 @@ fn expand(template: &str, path: &Path) -> Option<String> {
     let file_name = path.file_name()?.to_string_lossy().to_string();
     let stem = path.file_stem()?.to_string_lossy().to_string();
     let file = path.to_string_lossy().to_string();
-    // Longest placeholders first so `$file` doesn't eat `$fileName`.
-    Some(
-        template
-            .replace("$fileNameWithoutExt", &shell_quote(&stem))
-            .replace("$fileName", &shell_quote(&file_name))
-            .replace("$dirName", &shell_quote(&dir_name))
-            .replace("$dir", &shell_quote(&dir))
-            .replace("$file", &shell_quote(&file)),
-    )
+    // One pass over the template, longest placeholder first at each `$`, so
+    // `$file` doesn't eat `$fileName`. A substituted value is never scanned
+    // again: a file or folder named `$file;…` must not be expanded a second
+    // time, outside its quotes.
+    let values = [
+        ("$fileNameWithoutExt", stem),
+        ("$fileName", file_name),
+        ("$dirName", dir_name),
+        ("$dir", dir),
+        ("$file", file),
+    ];
+    let mut out = String::with_capacity(template.len() + 64);
+    let mut rest = template;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        match values.iter().find(|(name, _)| rest.starts_with(name)) {
+            Some((name, value)) => {
+                out.push_str(&shell_quote(value));
+                rest = &rest[name.len()..];
+            }
+            None => {
+                out.push('$');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    Some(out)
 }
 
 /// `#!/usr/bin/env python3` → `python3`; `#!/bin/bash -e` → `/bin/bash -e`.
@@ -248,7 +268,10 @@ pub fn plan(path: &Path, overrides: &BTreeMap<String, String>) -> Option<RunPlan
         return expand(template, path).map(RunPlan::Command);
     }
     if let Some(interpreter) = shebang(path) {
-        return Some(RunPlan::Command(format!("{interpreter} {}", shell_quote(&path.to_string_lossy()))));
+        // Each word quoted, so the line runs the interpreter it names and
+        // nothing else (`;`, `$(…)` or `|` in it stay plain text).
+        let words: Vec<String> = interpreter.split_whitespace().map(shell_quote).collect();
+        return Some(RunPlan::Command(format!("{} {}", words.join(" "), shell_quote(&path.to_string_lossy()))));
     }
     if is_executable(path) {
         return Some(RunPlan::Command(shell_quote(&path.to_string_lossy())));
@@ -319,6 +342,35 @@ mod tests {
         let cmd = command_for(Path::new("/tmp/my dir/main.c"), &none()).unwrap();
         assert_eq!(cmd, "cd '/tmp/my dir' && cc main.c -o main && ./main");
         assert_eq!(command_for(Path::new("/tmp/a.py"), &none()).unwrap(), "python3 -u /tmp/a.py");
+    }
+
+    #[test]
+    fn placeholders_in_file_and_folder_names_stay_quoted() {
+        // A name that contains a placeholder must not be expanded again.
+        let cmd = command_for(Path::new("/tmp/$file;touch pwned;/$file;id;.dot"), &none()).unwrap();
+        assert_eq!(
+            cmd,
+            "cd '/tmp/$file;touch pwned;' && dot -Tsvg '$file;id;.dot' -o '$file;id;'.svg && open '$file;id;'.svg"
+        );
+        let cmd = command_for(Path::new("/x/$dirName $fileName.c"), &none()).unwrap();
+        assert_eq!(cmd, "cd /x && cc '$dirName $fileName.c' -o '$dirName $fileName' && ./'$dirName $fileName'");
+        let mut map = BTreeMap::new();
+        map.insert("txt".to_string(), "echo $fileName $dir $5 $".to_string());
+        assert_eq!(command_for(Path::new("/a b/$file.txt"), &map).unwrap(), "echo '$file.txt' '/a b' $5 $");
+    }
+
+    #[test]
+    fn shebang_words_are_quoted() {
+        let dir = std::env::temp_dir().join(format!("qstar-shebang-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("tool");
+        std::fs::write(&script, "#!/usr/bin/env python3;touch pwned\nprint(1)\n").unwrap();
+        let cmd = command_for(&script, &none()).unwrap();
+        // Each word on its own: `python3;touch` is just a (missing) program name.
+        assert!(cmd.starts_with("'python3;touch' pwned "), "{cmd}");
+        std::fs::write(&script, "#!/bin/bash -e\necho hi\n").unwrap();
+        assert!(command_for(&script, &none()).unwrap().starts_with("/bin/bash -e "));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

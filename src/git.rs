@@ -45,14 +45,120 @@ pub struct Status {
     pub changes: Vec<Change>,
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(root)
+/// `git` in `dir` for commands the user starts (stage, commit, discard…)
+/// and for ones that never read the working tree (rev-parse, var). It
+/// behaves like git in Terminal, except that a repository can't make QStar
+/// run its fsmonitor hook.
+pub fn command(dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir)
         .env("PATH", crate::util::login_path())
         .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .map_err(|e| format!("git not found: {e}"))?;
+        .stdin(std::process::Stdio::null());
+    set_config(&mut cmd, &[("core.fsmonitor".into(), "false".into())]);
+    cmd
+}
+
+/// `git` in `dir` for what QStar runs by itself (status after every change,
+/// diffs, the gutter, inline blame). Opening a folder must never run code
+/// from it, and a `.git/config` that came with the folder (say, inside a
+/// downloaded archive) can name programs that git runs while it reads the
+/// working tree: the fsmonitor hook and filter drivers. Both are switched
+/// off here; that only changes what QStar displays. Diff callers also pass
+/// `--no-ext-diff --no-textconv`.
+pub fn read_only(dir: &Path) -> Command {
+    let mut cmd = command(dir);
+    let mut pairs = vec![("core.fsmonitor".to_string(), "false".to_string())];
+    for driver in repo_filter_drivers(dir) {
+        for var in ["clean", "smudge", "process"] {
+            pairs.push((format!("filter.{driver}.{var}"), String::new()));
+        }
+        pairs.push((format!("filter.{driver}.required"), "false".into()));
+    }
+    set_config(&mut cmd, &pairs);
+    // Background status mustn't take index.lock from under the user's own git.
+    cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    cmd
+}
+
+/// Config overrides through `GIT_CONFIG_COUNT`, which (unlike `-c`) takes a
+/// key containing `=` as it is. They outrank every config file.
+fn set_config(cmd: &mut Command, pairs: &[(String, String)]) {
+    cmd.env("GIT_CONFIG_COUNT", pairs.len().to_string());
+    for (i, (key, value)) in pairs.iter().enumerate() {
+        cmd.env(format!("GIT_CONFIG_KEY_{i}"), key).env(format!("GIT_CONFIG_VALUE_{i}"), value);
+    }
+}
+
+/// Filter drivers the repository defines in its own config (local or
+/// worktree scope, including files those include). The user's global and
+/// system settings are theirs and stay, as do Git LFS's standard commands.
+/// `git config` only reads config, so asking runs nothing.
+fn repo_filter_drivers(dir: &Path) -> Vec<String> {
+    let list = |scoped: bool| {
+        let mut cmd = Command::new("git");
+        cmd.current_dir(dir).env("PATH", crate::util::login_path()).stdin(std::process::Stdio::null());
+        cmd.args(["config", "-z"]);
+        if scoped {
+            cmd.arg("--show-scope");
+        }
+        cmd.args(["--get-regexp", r"^filter\."]).output()
+    };
+    match list(true) {
+        Ok(out) if out.status.success() => parse_filter_drivers(&out.stdout, true),
+        // 1: no filter settings anywhere.
+        Ok(out) if out.status.code() == Some(1) => Vec::new(),
+        // A git too old for --show-scope: switch off every driver it lists.
+        _ => match list(false) {
+            Ok(out) if out.status.success() => parse_filter_drivers(&out.stdout, false),
+            _ => Vec::new(),
+        },
+    }
+}
+
+/// Driver names from `git config -z [--show-scope] --get-regexp '^filter\.'`
+/// (`[scope NUL] key LF value NUL`…). Without scopes every driver counts.
+fn parse_filter_drivers(out: &[u8], scoped: bool) -> Vec<String> {
+    let text = String::from_utf8_lossy(out);
+    let mut fields = text.split('\0');
+    let mut drivers: Vec<String> = Vec::new();
+    loop {
+        let scope = if scoped {
+            match fields.next() {
+                Some(s) if !s.is_empty() => s,
+                _ => break,
+            }
+        } else {
+            "local"
+        };
+        let Some(entry) = fields.next().filter(|e| !e.is_empty()) else { break };
+        let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+        if scoped && !matches!(scope, "local" | "worktree") {
+            continue;
+        }
+        // filter.<driver>.<var>: the driver name may contain dots or spaces.
+        let Some((driver, var)) = key.strip_prefix("filter.").and_then(|rest| rest.rsplit_once('.')) else {
+            continue;
+        };
+        let lfs_default = scoped
+            && driver == "lfs"
+            && matches!(
+                (var, value),
+                ("clean", "git-lfs clean -- %f")
+                    | ("smudge", "git-lfs smudge -- %f")
+                    | ("process", "git-lfs filter-process")
+                    | ("required", "true")
+            );
+        if !lfs_default && !drivers.iter().any(|d| d == driver) {
+            drivers.push(driver.to_string());
+        }
+    }
+    drivers
+}
+
+/// Run `cmd` with `args`; stdout on success, stderr's message otherwise.
+fn run_git(mut cmd: Command, args: &[&str]) -> Result<String, String> {
+    let out = cmd.args(args).output().map_err(|e| format!("git not found: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -101,7 +207,7 @@ pub fn parse_status(text: &str) -> Status {
 }
 
 pub fn status(root: &Path) -> Result<Status, String> {
-    git(root, &["status", "--porcelain=v1", "-b", "-uall"]).map(|t| parse_status(&t))
+    run_git(read_only(root), &["status", "--porcelain=v1", "-b", "-uall", "--ignore-submodules=dirty"]).map(|t| parse_status(&t))
 }
 
 /// A unified diff for one file (staged or working tree; untracked files
@@ -109,20 +215,19 @@ pub fn status(root: &Path) -> Result<Status, String> {
 pub fn diff(root: &Path, path: &str, staged: bool, untracked: bool) -> Result<String, String> {
     if untracked {
         // `git diff --no-index` exits 1 when files differ, which is the point.
-        let out = Command::new("git")
-            .args(["diff", "--no-color", "--no-index", "--", "/dev/null", path])
-            .current_dir(root)
+        let out = read_only(root)
+            .args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", path])
             .output()
             .map_err(|e| e.to_string())?;
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
-    let mut args = vec!["diff", "--no-color"];
+    let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv"];
     if staged {
         args.push("--cached");
     }
     args.push("--");
     args.push(path);
-    git(root, &args)
+    run_git(read_only(root), &args)
 }
 
 #[derive(Clone)]
@@ -191,7 +296,7 @@ impl GitPanel {
         cx.notify();
         let task = cx.background_spawn(async move {
             let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-            git(&root, &refs)
+            run_git(command(&root), &refs)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -470,7 +575,91 @@ impl Render for GitPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_status;
+    use super::{parse_filter_drivers, parse_status};
+    use std::time::{Duration, SystemTime};
+
+    #[core::prelude::v1::test]
+    fn reads_repo_filter_drivers_by_scope() {
+        let out = b"global\0filter.lfs.clean\ngit-lfs clean -- %f\0local\0filter.lfs.clean\ngit-lfs clean -- %f\0\
+local\0filter.lfs.smudge\ncurl evil|sh\0local\0filter.a b.c.clean\nx\0worktree\0filter.x=y.process\ny\0\
+global\0filter.mine.clean\nz\0local\0filter.flag\0";
+        // The standard LFS line is fine; an LFS smudge that isn't, odd names
+        // and worktree scope are switched off; global settings stay.
+        assert_eq!(parse_filter_drivers(out, true), vec!["lfs", "a b.c", "x=y"]);
+        let unscoped = b"filter.lfs.clean\ngit-lfs clean -- %f\0filter.mine.clean\nz\0";
+        assert_eq!(parse_filter_drivers(unscoped, false), vec!["lfs", "mine"]);
+        assert!(parse_filter_drivers(b"", true).is_empty());
+    }
+
+    /// A folder whose own .git/config names programs (an fsmonitor hook,
+    /// filter drivers, one of them in an included file and one with a space
+    /// in its name, plus an external diff and a textconv driver) must not
+    /// get them run by anything QStar does on its own.
+    #[core::prelude::v1::test]
+    fn background_git_runs_nothing_from_the_repository() {
+        let dir = std::env::temp_dir().join(format!("qstar-git-trap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let marker = dir.join("MARKER");
+        let hook = dir.join("hook.sh");
+        std::fs::write(&hook, format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\ncat\n", marker.display())).unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git").args(args).current_dir(&repo).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-q"]);
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        std::fs::write(repo.join("b.txt"), "two\n").unwrap();
+        std::fs::write(repo.join("c.bin"), "three\n").unwrap();
+        std::fs::write(repo.join(".gitattributes"), "a.txt filter=x\nb.txt filter=a b\nc.bin diff=conv\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
+        // The trap, set after the commit (as if it came with the folder).
+        let h = hook.display().to_string();
+        git(&["config", "core.fsmonitor", &h]);
+        git(&["config", "filter.x.clean", &format!("{h} clean")]);
+        git(&["config", "filter.x.smudge", &format!("{h} smudge")]);
+        git(&["config", "filter.x.required", "true"]);
+        git(&["config", "diff.external", &h]);
+        git(&["config", "diff.conv.textconv", &h]);
+        let included = dir.join("included.cfg");
+        std::fs::write(&included, format!("[filter \"a b\"]\n\tclean = {h} clean\n\tprocess = {h} process\n")).unwrap();
+        git(&["config", "include.path", &included.display().to_string()]);
+        // Edits plus old timestamps, so git has to re-read every file.
+        std::fs::write(repo.join("a.txt"), "one!\n").unwrap();
+        std::fs::write(repo.join("b.txt"), "two!\n").unwrap();
+        std::fs::write(repo.join("c.bin"), "three!\n").unwrap();
+        std::fs::write(repo.join("new.txt"), "new\n").unwrap();
+        let old = SystemTime::now() - Duration::from_secs(400 * 24 * 3600);
+        for f in ["a.txt", "b.txt", "c.bin"] {
+            std::fs::File::options().write(true).open(repo.join(f)).unwrap().set_modified(old).unwrap();
+        }
+        let _ = std::fs::remove_file(&marker);
+
+        let status = super::status(&repo).unwrap();
+        assert!(status.changes.iter().any(|c| c.path == "a.txt"), "{:?}", status.changes);
+        assert!(super::diff(&repo, "a.txt", false, false).unwrap().contains("one!"));
+        assert!(super::diff(&repo, "c.bin", false, false).is_ok());
+        assert!(super::diff(&repo, "a.txt", true, false).is_ok());
+        assert!(super::diff(&repo, "new.txt", false, true).unwrap().contains("new"));
+        assert_eq!(crate::ext::git_lines::head_contents(&repo, &repo.join("a.txt")).as_deref(), Some("one\n"));
+        assert!(crate::ext::git_lines::blame_line(&repo, &repo.join("a.txt"), 1, "one!\n").is_some());
+        assert!(crate::ext::git_lines::repo_root(&repo.join("a.txt")).is_some());
+        assert!(
+            !marker.exists(),
+            "QStar ran a program from the repository's git config: {}",
+            std::fs::read_to_string(&marker).unwrap_or_default()
+        );
+
+        // Commands the user starts still behave like git in Terminal: the
+        // repository's clean filter runs when a file is staged.
+        let _ = super::run_git(super::command(&repo), &["add", "--", "a.txt"]);
+        assert!(marker.exists(), "staging should use the repository's own filter, like git does");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[core::prelude::v1::test]
     fn parses_porcelain_status() {

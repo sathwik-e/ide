@@ -864,7 +864,8 @@ impl Workspace {
             term.update(cx, |t, _| t.run(&cd, true));
         }
         self.branch = root.as_deref().and_then(read_branch);
-        self.git.update(cx, |g, cx| g.set_root(root.clone(), cx));
+        let git_root = root.clone().filter(|r| !self.is_collab_copy(r));
+        self.git.update(cx, |g, cx| g.set_root(git_root, cx));
         // Language servers are per project.
         self.lsp.clear();
         self.diagnostics.clear();
@@ -1014,6 +1015,9 @@ impl Workspace {
     /// Start (or reuse) the language server for a buffer and wire it up.
     fn attach_lsp(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.root(cx) else { return };
+        if self.is_collab_copy(&root) {
+            return;
+        }
         let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
         let (Some(path), Some(_)) = (b.path.clone(), b.editor()) else { return };
         if b.doc.is_some() || !path.starts_with(&root) {
@@ -3560,7 +3564,7 @@ impl Workspace {
                     .overflow_y_scroll()
                     .px_6()
                     .py_5()
-                    .child(TextView::markdown("md-preview", text).selectable(true))
+                    .child(TextView::markdown("md-preview", text).selectable(true).on_link_click(crate::util::on_link_click))
                     .into_any_element(),
                 None => div()
                     .p_4()

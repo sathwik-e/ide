@@ -12,6 +12,13 @@ fn task(label: impl Into<String>, command: impl Into<String>) -> ProjectTask {
     ProjectTask { label: label.into(), command: command.into() }
 }
 
+/// A task named in a project file (an npm script, a deno or just recipe):
+/// the label shows the name as written; the command quotes it, so a name
+/// like `test;curl …|sh` is only ever a name.
+fn named(runner: &str, name: &str) -> ProjectTask {
+    task(format!("{runner} {name}"), format!("{runner} {}", crate::runner::shell_quote(name)))
+}
+
 pub fn detect(root: &Path) -> Vec<ProjectTask> {
     let mut out = Vec::new();
 
@@ -29,7 +36,7 @@ pub fn detect(root: &Path) -> Vec<ProjectTask> {
         if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
             if let Some(scripts) = json.get("scripts").and_then(|s| s.as_object()) {
                 for name in scripts.keys() {
-                    out.push(task(format!("{runner} {name}"), format!("{runner} {name}")));
+                    out.push(named(runner, name));
                 }
             }
         }
@@ -45,7 +52,7 @@ pub fn detect(root: &Path) -> Vec<ProjectTask> {
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
                 if let Some(tasks) = json.get("tasks").and_then(|s| s.as_object()) {
                     for name in tasks.keys() {
-                        out.push(task(format!("deno task {name}"), format!("deno task {name}")));
+                        out.push(named("deno task", name));
                     }
                 }
             }
@@ -96,7 +103,7 @@ pub fn detect(root: &Path) -> Vec<ProjectTask> {
                         && !line.contains(":=")
                         && name.chars().all(|c| c.is_alphanumeric() || "-_/".contains(c));
                     if valid {
-                        out.push(task(format!("make {name}"), format!("make {name}")));
+                        out.push(named("make", name));
                     }
                 }
             }
@@ -110,7 +117,7 @@ pub fn detect(root: &Path) -> Vec<ProjectTask> {
                 if let Some((name, _)) = line.split_once(':') {
                     let name = name.split_whitespace().next().unwrap_or("");
                     if !name.is_empty() && !line.contains(":=") {
-                        out.push(task(format!("just {name}"), format!("just {name}")));
+                        out.push(named("just", name));
                     }
                 }
             }
@@ -143,6 +150,11 @@ mod tests {
         assert!(labels.contains(&"cargo test"));
         assert!(labels.contains(&"make build"));
         assert!(!labels.iter().any(|l| l.contains("PHONY") || l.contains("X")));
+        assert!(tasks.iter().any(|t| t.command == "yarn dev"), "plain names stay unquoted");
+        std::fs::write(dir.join("package.json"), r#"{"scripts":{"t;touch pwned":"x"}}"#).unwrap();
+        let tasks = detect(&dir);
+        let t = tasks.iter().find(|t| t.label == "yarn t;touch pwned").expect("label shows the name");
+        assert_eq!(t.command, "yarn 't;touch pwned'");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

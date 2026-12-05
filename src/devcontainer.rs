@@ -43,6 +43,10 @@ pub struct DevContainer {
     pub mounts: Vec<String>,
     pub privileged: bool,
     pub cap_add: Vec<String>,
+    /// Variables the config copies from this Mac's environment (`${localEnv:…}`).
+    pub host_env: Vec<String>,
+    /// Build files (Dockerfile, build context) outside the project folder.
+    pub outside: Vec<String>,
 }
 
 /// The config for `root`, if it has one.
@@ -177,6 +181,42 @@ pub fn substitute(s: &str, root: &Path, container_folder: &str) -> String {
     out
 }
 
+/// Names used as `${localEnv:NAME}` anywhere in the config, in order.
+fn local_env_names(text: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for (at, _) in text.match_indices("${localEnv:") {
+        let rest = &text[at + "${localEnv:".len()..];
+        let name: String = rest.chars().take_while(|c| *c != ':' && *c != '}').collect();
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// `path` with `.` and `..` resolved without touching the disk.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Whether `path` is outside `root` (following symlinks when it exists).
+fn outside_project(path: &Path, root: &Path) -> bool {
+    match (path.canonicalize(), root.canonicalize()) {
+        (Ok(real), Ok(root)) => !real.starts_with(root),
+        _ => !lexical(path).starts_with(lexical(root)),
+    }
+}
+
 /// A lifecycle command (string, array or object form) as one shell line.
 fn command_value(v: Option<&Value>) -> Option<String> {
     match v? {
@@ -280,7 +320,6 @@ pub fn parse(text: &str, config: &Path, root: &Path) -> Result<DevContainer, Str
     Ok(DevContainer {
         name: v.get("name").and_then(|x| x.as_str()).map(str::to_string).unwrap_or_else(|| basename(root)),
         image,
-        build,
         forward_ports,
         post_create: command_value(v.get("postCreateCommand")).map(|c| sub(&c)),
         post_start: command_value(v.get("postStartCommand")).map(|c| sub(&c)),
@@ -295,7 +334,15 @@ pub fn parse(text: &str, config: &Path, root: &Path) -> Result<DevContainer, Str
         mounts,
         privileged: v.get("privileged").and_then(|x| x.as_bool()).unwrap_or(false),
         cap_add: strings(v.get("capAdd")),
+        host_env: local_env_names(text),
+        outside: build
+            .iter()
+            .flat_map(|b| [&b.dockerfile, &b.context])
+            .filter(|p| outside_project(p, root))
+            .map(|p| lexical(p).display().to_string())
+            .collect(),
         workspace_folder,
+        build,
     })
 }
 
@@ -324,6 +371,12 @@ pub fn disclosures(dc: &DevContainer) -> Vec<String> {
     }
     if !dc.run_args.is_empty() {
         out.push(format!("pass docker run options {}", short(&dc.run_args.join(" "))));
+    }
+    if !dc.host_env.is_empty() {
+        out.push(format!("copy values from your Mac's environment: {}", dc.host_env.join(", ")));
+    }
+    for p in &dc.outside {
+        out.push(format!("send files from outside the project to Docker: {p}"));
     }
     if let Some(c) = &dc.post_create {
         out.push(format!("run when created: {}", short(c)));
@@ -611,6 +664,27 @@ mod tests {
             ]
         );
         assert!(short(&"x".repeat(200)).ends_with('…'));
+
+        // Reading the Mac's environment and building from outside the
+        // project are named too.
+        let reach = parse(
+            r#"{"build": {"dockerfile": "Dockerfile", "context": "../../.."},
+                "containerEnv": {"K": "${localEnv:AWS_SECRET_ACCESS_KEY}", "H": "${localEnv:HOME:/root}"},
+                "runArgs": ["-e", "T=${localEnv:GITHUB_TOKEN}"]}"#,
+            &cfg,
+            root,
+        )
+        .unwrap();
+        assert_eq!(
+            disclosures(&reach),
+            vec![
+                "pass docker run options -e T=",
+                "copy values from your Mac's environment: AWS_SECRET_ACCESS_KEY, HOME, GITHUB_TOKEN",
+                "send files from outside the project to Docker: /",
+            ]
+        );
+        let inside = parse(r#"{"build": {"dockerfile": "Dockerfile", "context": ".."}}"#, &cfg, root).unwrap();
+        assert!(disclosures(&inside).is_empty(), "{:?}", disclosures(&inside));
     }
 
     #[test]

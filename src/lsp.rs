@@ -231,6 +231,10 @@ fn write_message(w: &mut impl Write, value: &Value) -> std::io::Result<()> {
     w.flush()
 }
 
+/// Largest message a language server may send (diagnostics and semantic
+/// tokens for huge files stay far below this).
+const MAX_MESSAGE: usize = 128 * 1024 * 1024;
+
 impl LspClient {
     /// Start a server and complete the initialize handshake. Blocking: run
     /// it on a background thread.
@@ -296,6 +300,12 @@ impl LspClient {
                         if let Some(v) = l.strip_prefix("Content-Length:") {
                             len = v.trim().parse().unwrap_or(0);
                         }
+                    }
+                    // A length no real message has: stop rather than
+                    // allocate it (the stream can't be resynchronised).
+                    if len > MAX_MESSAGE {
+                        log::warn!("lsp: {} sent a {len}-byte message; disconnecting", spec.name);
+                        return;
                     }
                     let mut buf = vec![0u8; len];
                     if reader.read_exact(&mut buf).is_err() {
