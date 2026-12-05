@@ -143,7 +143,7 @@ fn hex((r, g, b): (f32, f32, f32)) -> String {
     format!("#{:02x}{:02x}{:02x}", c(r), c(g), c(b))
 }
 
-fn mix(a: &str, b: &str, t: f32) -> String {
+pub(crate) fn mix(a: &str, b: &str, t: f32) -> String {
     let (a, b) = (rgb(a), rgb(b));
     hex((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t, a.2 + (b.2 - a.2) * t))
 }

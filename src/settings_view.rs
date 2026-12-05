@@ -37,7 +37,7 @@ const SLOTS: &[Slot] = &[
     ("Operators", |p| &p.operator, |p, v| p.operator = v),
 ];
 
-fn to_hsla(hex: &str) -> Hsla {
+pub(crate) fn to_hsla(hex: &str) -> Hsla {
     let h = hex.trim().trim_start_matches('#');
     rgb(u32::from_str_radix(h.get(0..6).unwrap_or("000000"), 16).unwrap_or(0)).into()
 }

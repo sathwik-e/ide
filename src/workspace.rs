@@ -138,6 +138,7 @@ struct LiveNotice;
 struct RunNotice;
 
 pub fn bind_keys(cx: &mut App) {
+    crate::tour::bind_keys(cx);
     cx.bind_keys(ext_glue::key_bindings());
     cx.bind_keys(peek_glue::key_bindings());
     cx.bind_keys(split_glue::key_bindings());
@@ -4223,7 +4224,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &RunTask, window, cx| this.open_palette("!task", window, cx)))
             .on_action(cx.listener(|this, _: &GoToSymbol, window, cx| this.open_palette("@", window, cx)))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.show_shortcuts(window, cx)))
-            .on_action(cx.listener(|_, _: &ShowWelcomeTour, window, cx| crate::tour::Tour::open(cx.entity().downgrade(), window, cx)))
+            .on_action(cx.listener(|_, _: &ShowWelcomeTour, window, cx| {
+                crate::tour::Tour::open(cx.entity().downgrade(), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleZenMode, _, cx| this.toggle_zen(cx)))
             .on_action(cx.listener(|this, _: &ShowSourceControl, _, cx| {
                 this.sidebar_visible = true;

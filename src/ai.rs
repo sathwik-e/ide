@@ -20,6 +20,30 @@ use serde_json::{Value, json};
 
 use crate::settings::{AiSettings, Settings};
 
+/// Turn the assistant on with `provider`, keeping `key` and `model` when
+/// they aren't blank. The key goes into settings.json on this Mac (private
+/// to the user, and never synced). Shared by the assistant's own setup and
+/// the welcome tour.
+pub fn save_setup(cx: &mut App, provider: &str, key: &str, model: Option<&str>) {
+    let mut settings = Settings::get(cx).clone();
+    settings.ai.enabled = true;
+    settings.ai.provider = provider.to_string();
+    let slot = match provider {
+        "openai" => &mut settings.ai.openai,
+        "gemini" => &mut settings.ai.gemini,
+        _ => &mut settings.ai.anthropic,
+    };
+    let key = key.trim();
+    if !key.is_empty() {
+        slot.api_key = key.to_string();
+    }
+    if let Some(model) = model.map(str::trim).filter(|m| !m.is_empty()) {
+        slot.model = model.to_string();
+    }
+    settings.save();
+    cx.set_global(settings);
+}
+
 #[derive(Clone, PartialEq)]
 enum Role {
     User,
@@ -100,25 +124,9 @@ impl AiPanel {
     }
 
     fn save_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = self.key_input.read(cx).value().trim().to_string();
-        let model = self.model_input.read(cx).value().trim().to_string();
-        let provider = self.setup_provider.clone();
-        let mut settings = Settings::get(cx).clone();
-        settings.ai.enabled = true;
-        settings.ai.provider = provider.clone();
-        let slot = match provider.as_str() {
-            "openai" => &mut settings.ai.openai,
-            "gemini" => &mut settings.ai.gemini,
-            _ => &mut settings.ai.anthropic,
-        };
-        if !key.is_empty() {
-            slot.api_key = key;
-        }
-        if !model.is_empty() {
-            slot.model = model;
-        }
-        settings.save();
-        cx.set_global(settings);
+        let key = self.key_input.read(cx).value().to_string();
+        let model = self.model_input.read(cx).value().to_string();
+        save_setup(cx, &self.setup_provider.clone(), &key, Some(&model));
         self.key_input.update(cx, |s, cx| s.set_value("", window, cx));
         cx.notify();
     }
