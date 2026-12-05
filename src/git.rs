@@ -650,8 +650,14 @@ impl Render for GitPanel {
                             "QStar shows changes without them until you allow them, so some files may look changed. \
                              Allow them only if you set them up yourself (git-crypt, nbstripout, Git LFS…).",
                         ))
+                        // Whole commands, wrapped: they're what's being allowed.
                         .children(lines.iter().take(4).map(|line| {
-                            div().text_xs().font_family(theme.mono_font_family.clone()).truncate().child(line.clone())
+                            let line: String = if line.chars().count() > 300 {
+                                format!("{}…", line.chars().take(300).collect::<String>())
+                            } else {
+                                line.clone()
+                            };
+                            div().text_xs().font_family(theme.mono_font_family.clone()).child(line)
                         }))
                         .when(lines.len() > 4, |d| {
                             d.child(div().text_xs().text_color(theme.muted_foreground).child(format!("and {} more", lines.len() - 4)))
