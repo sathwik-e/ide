@@ -128,6 +128,13 @@ pub fn detect(root: &Path) -> Vec<ProjectTask> {
         }
     }
 
+    // Unreal Engine: UnrealBuildTool for each target, project files, the editor.
+    if let Some(project) = crate::unreal::load(root) {
+        if let Ok(engine) = crate::unreal::find_engine(&project.association, &project.dir, &crate::unreal::Places::system()) {
+            out.extend(crate::unreal::tasks(&engine, &project, crate::unreal::Host::THIS, crate::runner::Shell::LOCAL).into_iter().map(|(l, c)| task(l, c)));
+        }
+    }
+
     if root.join("docker-compose.yml").exists() || root.join("compose.yaml").exists() {
         out.push(task("docker compose up", "docker compose up"));
     }

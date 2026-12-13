@@ -53,6 +53,12 @@ pub struct Plan {
     pub config: Value,
     pub build: Option<Build>,
     pub cwd: PathBuf,
+    /// "launch", or "attach" to a running process (which stopping the
+    /// debugger then leaves running).
+    pub request: &'static str,
+    /// What's debugged, when it isn't the focused file ("UnrealEditor
+    /// (pid 4242)"); Restart repeats the plan rather than debugging a file.
+    pub target: Option<String>,
 }
 
 /// What's missing to debug a file, and whether QStar can install it.
@@ -241,6 +247,8 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
                 }),
                 build: None,
                 cwd,
+                request: "launch",
+                target: None,
             })
         }
         "javascript" | "typescript" | "tsx" | "jsx" => {
@@ -278,6 +286,8 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
                 }),
                 build: None,
                 cwd,
+                request: "launch",
+                target: None,
             })
         }
         "rust" | "c" | "cpp" => {
@@ -327,10 +337,72 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
                 }),
                 build: Some(build),
                 cwd,
+                request: "launch",
+                target: None,
             })
         }
         other => Err(Missing::Unsupported(if other.is_empty() { "these".into() } else { other.to_string() })),
     }
+}
+
+fn lldb_missing() -> Missing {
+    if cfg!(target_os = "macos") {
+        Missing::Tool("lldb-dap", "Install the Xcode Command Line Tools: xcode-select --install")
+    } else {
+        Missing::Tool("lldb-dap", "Install LLVM (it includes lldb-dap) and make sure lldb-dap is on your PATH.")
+    }
+}
+
+/// LLDB commands that load an engine's data formatters (FString, TArray…).
+fn formatter_commands(formatters: Option<&Path>) -> Vec<String> {
+    formatters.map(|f| vec![format!("command script import \"{}\"", f.to_string_lossy().replace('\\', "/"))]).unwrap_or_default()
+}
+
+/// Attach LLDB to process `pid` (named `name`). Breakpoints bind once the
+/// process's modules load; detaching leaves the process running.
+pub fn attach_plan(pid: u32, name: &str, cwd: &Path, formatters: Option<&Path>) -> Result<Plan, Missing> {
+    let lldb = lldb_dap().ok_or_else(lldb_missing)?;
+    Ok(Plan {
+        name: "LLDB",
+        adapter_id: "lldb-dap",
+        adapter: Adapter::Stdio { program: lldb, args: Vec::new() },
+        config: json!({
+            "name": format!("QStar: attach to {name}"),
+            "type": "lldb-dap",
+            "request": "attach",
+            "pid": pid,
+            "initCommands": formatter_commands(formatters),
+        }),
+        build: None,
+        cwd: cwd.to_path_buf(),
+        request: "attach",
+        target: Some(format!("{name} (pid {pid})")),
+    })
+}
+
+/// Launch `program` with `args` under LLDB (no build step).
+pub fn launch_plan(program: &Path, args: &[String], cwd: &Path, formatters: Option<&Path>) -> Result<Plan, Missing> {
+    let lldb = lldb_dap().ok_or_else(lldb_missing)?;
+    let name = program.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    Ok(Plan {
+        name: "LLDB",
+        adapter_id: "lldb-dap",
+        adapter: Adapter::Stdio { program: lldb, args: Vec::new() },
+        config: json!({
+            "name": format!("QStar: {name}"),
+            "type": "lldb-dap",
+            "request": "launch",
+            "program": program,
+            "args": args,
+            "cwd": cwd,
+            "stopOnEntry": false,
+            "initCommands": formatter_commands(formatters),
+        }),
+        build: None,
+        cwd: cwd.to_path_buf(),
+        request: "launch",
+        target: Some(name),
+    })
 }
 
 /// Run a build, streaming its messages to `log`; returns the program to debug.
@@ -504,6 +576,23 @@ mod tests {
             let p = plan(Path::new("/x/a.c"), "c", None).unwrap();
             assert_eq!(p.adapter_id, "lldb-dap");
             assert!(matches!(p.build, Some(Build { kind: BuildKind::Single { .. }, .. })));
+            assert_eq!((p.request, p.target.as_deref()), ("launch", None));
         }
+    }
+
+    #[core::prelude::v1::test]
+    fn plans_attaching_and_launching() {
+        if lldb_dap().is_none() {
+            assert!(matches!(attach_plan(1, "x", Path::new("/"), None), Err(Missing::Tool("lldb-dap", _))));
+            return;
+        }
+        let f = Path::new("/UE/Engine/Extras/LLDBDataFormatters/UEDataFormatters_2ByteChars.py");
+        let p = attach_plan(4242, "UnrealEditor", Path::new("/p"), Some(f)).unwrap();
+        assert_eq!((p.request, p.config["request"].as_str(), p.config["pid"].as_u64()), ("attach", Some("attach"), Some(4242)));
+        assert_eq!(p.target.as_deref(), Some("UnrealEditor (pid 4242)"));
+        assert_eq!(p.config["initCommands"][0], format!("command script import \"{}\"", f.display()));
+        let l = launch_plan(Path::new("/UE/UnrealEditor"), &["/p/Q.uproject".into()], Path::new("/p"), None).unwrap();
+        assert_eq!((l.request, l.config["args"][0].as_str(), l.target.as_deref()), ("launch", Some("/p/Q.uproject"), Some("UnrealEditor")));
+        assert!(l.build.is_none());
     }
 }

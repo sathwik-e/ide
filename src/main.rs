@@ -37,6 +37,7 @@ mod sync;
 mod update;
 mod tasks;
 mod ui;
+mod unreal;
 mod terminal;
 mod themes;
 mod tour;
