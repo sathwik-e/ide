@@ -226,7 +226,7 @@ brew trust --cask sathwik-e/qstar/qstar
 brew install --cask qstar
 ```
 
-That installs QStar.app and the `qstar` terminal command. QStar offers new versions itself (see Updates above); `brew upgrade --cask qstar` also works. Releases are built by GitHub Actions when a `v*` tag is pushed (`.github/workflows/release.yml`), which also updates `Casks/qstar.rb`.
+That installs QStar.app and the `qstar` terminal command. QStar offers new versions itself (see Updates above); `brew upgrade --cask qstar` also works. Releases are built and tested by GitHub Actions when a `v*` tag is pushed (`.github/workflows/release.yml`); `script/publish-release.sh vX.Y.Z` then publishes them and updates `Casks/qstar.rb`.
 
 Or download `QStar-<version>-macos-universal.zip` from [Releases](https://github.com/sathwik-e/ide/releases). Read the next section first: macOS will block it.
 
@@ -355,6 +355,7 @@ src/
 script/
   bundle-macos.sh  builds QStar.app
   release-macos.sh release zip + Homebrew cask update
+  publish-release.sh publishes a tag's built zips as a GitHub release, updates the cask
   icon.py          draws the app icon (python3 script/icon.py; needs numpy + Pillow)
 Casks/qstar.rb     Homebrew cask
 build.rs           Windows: embeds QStar.exe's icon (assets/windows/QStar.ico) and version

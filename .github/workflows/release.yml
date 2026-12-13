@@ -1,6 +1,7 @@
-# Push a tag like v0.5.0 to build QStar.app, attach it to a GitHub release
-# and point the Homebrew cask at it. The Windows build is made and tested at
-# the same time and attached to the same release.
+# Push a tag like v0.5.0 to test and build QStar for macOS and Windows. The
+# zips are kept on the run; script/publish-release.sh then publishes them
+# from your own account (so the release is yours, not the Actions bot's)
+# and points the Homebrew cask at the new version.
 name: Release
 
 on:
@@ -8,7 +9,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   macos:
@@ -33,67 +34,16 @@ jobs:
       - name: Build
         run: script/release-macos.sh
 
-      - name: Publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --title "QStar $GITHUB_REF_NAME" --generate-notes \
-                 --notes-file .github/release-notice.md
-          # Builds aren't reproducible: a re-run must not replace a zip people
-          # may already have (and a cask may already pin). Keep the uploaded
-          # one and point the cask at its checksum instead.
-          NAME=$(basename dist/*-macos-universal.zip)
-          if gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep -qx "$NAME"; then
-            echo "$NAME is already on the release; keeping it."
-            rm -f "dist/$NAME.sha256"
-            gh release download "$GITHUB_REF_NAME" --pattern "$NAME.sha256" --dir dist
-            SHA=$(cut -d' ' -f1 "dist/$NAME.sha256")
-            echo "$SHA" | grep -Eqx '[0-9a-f]{64}' || { echo "Bad checksum file on the release"; exit 1; }
-            sed -i '' -e "s/^  sha256 \".*\"/  sha256 \"${SHA}\"/" Casks/qstar.rb
-          else
-            gh release upload "$GITHUB_REF_NAME" dist/*.zip dist/*.sha256
-          fi
-
-      - name: Update the Homebrew cask on main
-        run: |
-          cp Casks/qstar.rb "$RUNNER_TEMP/qstar.rb"
-          git fetch origin main
-          # -f: the build edited the cask; it is copied aside above, and main may
-          # have moved past the tagged commit (its cask then differs).
-          git checkout -f -B cask-update origin/main
-          cp "$RUNNER_TEMP/qstar.rb" Casks/qstar.rb
-          if git diff --quiet Casks/qstar.rb; then exit 0; fi
-          git config user.name "Sathwik Elaprolu"
-          git config user.email "24bh1a6634@stmarysgroup.com"
-          git add Casks/qstar.rb
-          git commit -m "Cask: QStar $GITHUB_REF_NAME"
-          git push origin HEAD:main
+      # The release itself is published from the owner's account by
+      # script/publish-release.sh, so GitHub shows it as theirs, not as the
+      # Actions bot's. This run only builds, tests and keeps the files.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QStar-macos
+          path: |
+            dist/QStar-*.zip
+            dist/QStar-*.zip.sha256
+          if-no-files-found: error
 
   windows:
     uses: ./.github/workflows/windows.yml
-
-  # Attach the Windows zip once the Mac job has created the release. Never
-  # pushes anything to main.
-  windows-publish:
-    needs: [macos, windows]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: QStar-windows-x64
-          path: dist
-      - name: Attach the Windows zip
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          NAME="QStar-$VERSION-windows-x64.zip"
-          test -f "dist/$NAME" || { echo "The Windows build made $(ls dist), not $NAME"; exit 1; }
-          # As for the Mac zip: a re-run keeps a zip that's already published.
-          if gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep -qx "$NAME"; then
-            echo "$NAME is already on the release; keeping it."
-          else
-            gh release upload "$GITHUB_REF_NAME" "dist/$NAME" "dist/$NAME.sha256"
-          fi
