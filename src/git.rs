@@ -1,5 +1,6 @@
 //! Source control: a Git panel built on the `git` command line.
 
+use crate::util::Canonical as _;
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -205,7 +206,7 @@ static ALLOWED_FILTERS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Ve
 /// settings (SHA-256, so session.json stays small). Changed settings are
 /// held back again until allowed again.
 pub fn filters_fingerprint(dir: &Path, filters: &RepoFilters) -> String {
-    let root = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let root = dir.canon().unwrap_or_else(|_| dir.to_path_buf());
     let text = format!("{}\0{}", root.display(), filters.lines.join("\n"));
     ring::digest::digest(&ring::digest::SHA256, text.as_bytes())
         .as_ref()

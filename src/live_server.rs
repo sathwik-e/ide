@@ -2,6 +2,7 @@
 //! change. HTML responses get a tiny long-poll script injected; any file
 //! change in the folder bumps a version counter that wakes those polls.
 
+use crate::util::Canonical as _;
 use std::{
     io::Cursor,
     path::{Path, PathBuf},
@@ -240,7 +241,7 @@ fn inside(rel: &str) -> bool {
 /// a cloned repo (`assets/k -> ~/.ssh`) must not let its pages read files
 /// elsewhere on the Mac. Links that stay inside the folder still work.
 fn contained(root: &Path, file: &Path) -> bool {
-    match (root.canonicalize(), file.canonicalize()) {
+    match (root.canon(), file.canon()) {
         (Ok(root), Ok(real)) => real.starts_with(root),
         // Missing files are answered with a 404 further on.
         (_, Err(_)) => true,

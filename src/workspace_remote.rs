@@ -3,6 +3,7 @@
 //! a bind mount for containers). Logic lives in `crate::remote` and
 //! `crate::devcontainer`.
 
+use crate::util::Canonical as _;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -131,7 +132,7 @@ impl Workspace {
             let abs = remote::resolve(&h, port, &d).map_err(|e| (true, e))?;
             let target = SshTarget { mirror: remote::mirror_dir(&h, port, &abs), host: h, port, remote_dir: abs };
             target.pull(&exclude).map_err(|e| (false, e))?;
-            let mirror = target.mirror.canonicalize().unwrap_or(target.mirror.clone());
+            let mirror = target.mirror.canon().unwrap_or(target.mirror.clone());
             Ok::<_, (bool, String)>(SshTarget { mirror, ..target })
         });
         cx.spawn_in(window, async move |this, cx| {

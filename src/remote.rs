@@ -293,12 +293,15 @@ fn windows_key_line(mut args: Vec<String>) -> String {
             .into(),
     );
     let send = Shell::PowerShell.program(&ssh_bin().to_string_lossy(), &args);
+    // Everything after `--%` goes to ssh as written, so that pipeline ends
+    // the line; a missing key stops the line before it.
     format!(
         "$qsDir = Join-Path $HOME '.ssh'; New-Item -ItemType Directory -Force -Path $qsDir | Out-Null; \
          $qsKey = Get-ChildItem -LiteralPath $qsDir -Filter 'id_*.pub' | Select-Object -First 1; \
          if (-not $qsKey) {{ Write-Host 'Making an SSH key. Press Enter at the passphrase questions to leave it empty.'; \
          ssh-keygen -t ed25519 -f (Join-Path $qsDir 'id_ed25519'); $qsKey = Get-Item -LiteralPath (Join-Path $qsDir 'id_ed25519.pub') }}; \
-         if ($qsKey) {{ Get-Content -LiteralPath $qsKey.FullName | {send} }}"
+         if (-not $qsKey) {{ throw 'No SSH key to add.' }}; \
+         Get-Content -LiteralPath $qsKey.FullName | {send}"
     )
 }
 

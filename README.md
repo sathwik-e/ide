@@ -6,7 +6,7 @@
 
 <p align="center">A fast, quiet, native code editor written in Rust. No built-in AI, no clutter, and every tool you reach for is already inside it.</p>
 
-<p align="center"><sub>macOS 12+ · Apple silicon and Intel · <a href="#not-notarized">not notarized by Apple</a></sub></p>
+<p align="center"><sub>macOS 12+ · Apple silicon and Intel · Windows 10 and 11 (64-bit) · <a href="#not-notarized">not notarized by Apple</a> · <a href="#windows">not code-signed on Windows</a></sub></p>
 
 ---
 
@@ -46,9 +46,9 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | **Debugger** | `F5` debugs the current file: **Python** (debugpy), **JavaScript/TypeScript** (js-debug) and **Rust, C, C++** (lldb-dap from the Xcode tools; Rust builds with Cargo first and shows `Vec`, `String`, `Option`… as values). Click left of a line number or press `F9` for a breakpoint. `F10` step over, `F11` step into, `⇧F11` step out, `F5` continue, `F6` pause, `⇧F5` stop, `⇧⌘F5` restart. The **Debug** panel shows the call stack, breakpoints, variables (expandable) and a debug console that evaluates expressions in the selected frame. Breakpoints follow your edits and are remembered. If an adapter is missing, the panel offers to install it into QStar's own folder. |
 | **Inline git changes** | Click a change marker in the gutter (or `⌥F5` / `⇧⌥F5` for the next / previous change) to see what the last commit had there, with **Revert** to put it back (one undo step). |
 | **Unsaved changes** | Quitting, or closing a window, with unsaved files asks first: **Save All**, **Don't Save** or **Cancel** (Esc). |
-| **Updates** | QStar looks for a new release 10 seconds after launch and every 6 hours. When there is one, a notice and the status bar offer **Update**: a Homebrew install updates through `brew upgrade`, any other copy downloads the release and checks its SHA-256 before replacing itself. **Restart** reopens your windows as they were (it waits while files have unsaved changes). QStar → Check for Updates… checks now; Settings → Updates turns automatic checks off. |
+| **Updates** | QStar looks for a new release 10 seconds after launch and every 6 hours. When there is one, a notice and the status bar offer **Update**: a Homebrew install updates through `brew upgrade`, any other copy downloads the release and checks its SHA-256 before replacing itself (on Windows, QStar.exe is swapped for the release's after its checksum and version are checked). **Restart** reopens your windows as they were (it waits while files have unsaved changes). QStar → Check for Updates… checks now; Settings → Updates turns automatic checks off. |
 | **Settings Sync** | Settings → Sync. Settings and custom themes follow you to every Mac signed in to your iCloud account (through iCloud Drive). API keys stay on each Mac. |
-| **`qstar` terminal command** | QStar menu → *Install 'qstar' Command in PATH* (or the palette). Then `qstar .` opens the current folder, `qstar file.py:12:5` opens at a line and column, `qstar -n` opens a new window, `qstar notes.md` opens a tab for a file that doesn't exist yet, `qstar --help` lists everything. Installs to `/usr/local/bin` (macOS asks for your password) and never overwrites someone else's `qstar`. |
+| **`qstar` terminal command** | QStar menu → *Install 'qstar' Command in PATH* (or the palette). Then `qstar .` opens the current folder, `qstar file.py:12:5` opens at a line and column, `qstar -n` opens a new window, `qstar notes.md` opens a tab for a file that doesn't exist yet, `qstar --help` lists everything. Installs to `/usr/local/bin` (macOS asks for your password), or on Windows as `qstar.cmd` in your WindowsApps folder (already on PATH), and never overwrites someone else's `qstar`. |
 | **Command palette / quick open** | `⌘P` for files (fuzzy), `>` for commands, `@` for symbols, `:` to go to a line. `⇧⌘P` opens directly into commands. |
 | **Find in files** | `⇧⌘F`. Respects `.gitignore`. |
 | **Themes & customization** | 20 built-in themes (Orion, Nebula, Aurora, Midnight, Supernova, Andromeda, Event Horizon, Quasar, Mars, Saturn, Neptune, Pulsar, Titan, Galaxy, Comet, Lunar, Polaris, Quasar Light, Cosmic Latte, Solstice; the two Quasar themes are black and white, like the icon), a **Custom theme** editor with color pickers for every UI and syntax color, drop-in JSON themes, accent colors, Glass/Solid window with Clear/Frosted/Tinted strength, fonts and sizes. All in Settings (gear in the title bar, or `⌘,`), applied instantly. |
@@ -133,13 +133,15 @@ Extensions run with your permissions, like any program you install: only install
 
 ## Remote SSH, Dev Containers and Live Share
 
-**Remote SSH.** The server needs `sh` and `tar` (`rsync` is used when available). QStar connects with your SSH keys and agent. If the server needs a password or passphrase, the error notification has **Sign In in Terminal**: sign in once there, and QStar reuses that connection (ControlMaster) for 30 minutes after it's last used. The status bar shows `SSH: host`; click it for New Terminal, Pull, Push All and Disconnect. Large generated folders (`node_modules`, `target`, `.venv`…) aren't mirrored; change the list with `"remote_exclude"` in settings.json. Files deleted or renamed in the explorer aren't removed on the server. Use a terminal on the server for that.
+**Remote SSH.** The server needs `sh` and `tar` (`rsync` is used when available). QStar connects with your SSH keys and agent. If the server needs a password or passphrase, the error notification has **Sign In in Terminal**: sign in once there, and QStar reuses that connection (ControlMaster) for 30 minutes after it's last used. Windows' OpenSSH can't share a connection, so there each step connects on its own with your key, and **Sign In in Terminal** adds your SSH key to the server instead (making one if you have none); you type the password that one time. The status bar shows `SSH: host`; click it for New Terminal, Pull, Push All and Disconnect. Large generated folders (`node_modules`, `target`, `.venv`…) aren't mirrored; change the list with `"remote_exclude"` in settings.json. Files deleted or renamed in the explorer aren't removed on the server. Use a terminal on the server for that.
 
 **Dev Containers.** Needs Docker Desktop, OrbStack or Colima. Supported `devcontainer.json` fields: `image`, `build` (`dockerfile`, `context`, `args`, `target`), `workspaceFolder`, `forwardPorts`, `postCreateCommand`, `postStartCommand`, `remoteUser` / `containerUser`, `containerEnv`, `mounts`, `runArgs`, `privileged`, `capAdd`, and the `${localWorkspaceFolder}`-style variables. Docker Compose configs and Dev Container *Features* aren't supported yet. The config comes with the project, so when it asks for more than a plain container (privileged mode, extra capabilities, mounts, `runArgs`, lifecycle commands, values copied from your Mac's environment with `${localEnv:…}`, or build files from outside the project) QStar lists those and waits for **Start Container**. Containers are named `qstar-<project>-<hash>` and kept between sessions; **Rebuild Container** recreates it.
 
 **Live Share.** Works on the same network (or across a VPN such as Tailscale). Traffic is encrypted and authenticated with a key derived from the invite link (ChaCha20-Poly1305), and the link itself never crosses the network, so treat the link like a password. Text files are shared; guests see the host's project tree (and can open, edit and save only those files), and each file syncs when opened. A guest's save asks the host to write the file. A guest's copy of the host's files runs nothing on its own: no language servers, git, gutter or blame (a Rust language server would build the host's `build.rs`), and no `.git` folder is accepted from a host. Set your display name with `"collab_name"` in settings.json.
 
 ## Keyboard
+
+On Windows, `⌘` is Ctrl and `⌥` is Alt (QStar's own labels say so there). In the terminal, Ctrl keys go to the shell; copy and paste with Ctrl+Shift+C / Ctrl+V, or Ctrl+C while text is selected.
 
 | | |
 |---|---|
@@ -206,7 +208,7 @@ Pick **Custom** in Settings and set any color, or click *Start from …* to copy
 
 ## Install
 
-QStar runs on **macOS 12 Monterey or later**, natively on both **Apple silicon and Intel** Macs: the app is universal. Windows and Linux versions are planned.
+QStar runs on **macOS 12 Monterey or later**, natively on both **Apple silicon and Intel** Macs (the app is universal), and on **Windows 10 (1809 or later) and Windows 11**, 64-bit. A Linux version is planned.
 
 With [Homebrew](https://brew.sh):
 
@@ -227,6 +229,14 @@ brew install --cask qstar
 That installs QStar.app and the `qstar` terminal command. QStar offers new versions itself (see Updates above); `brew upgrade --cask qstar` also works. Releases are built by GitHub Actions when a `v*` tag is pushed (`.github/workflows/release.yml`), which also updates `Casks/qstar.rb`.
 
 Or download `QStar-<version>-macos-universal.zip` from [Releases](https://github.com/sathwik-e/ide/releases). Read the next section first: macOS will block it.
+
+### Windows
+
+Download `QStar-<version>-windows-x64.zip` from [Releases](https://github.com/sathwik-e/ide/releases), unzip it, and put `QStar.exe` in a folder of your own, such as `%LOCALAPPDATA%\Programs\QStar` (QStar updates itself there, so it must be a folder you can write to). Then run it, and use **Install 'qstar' Command in PATH** from the command palette if you want the `qstar` command.
+
+QStar.exe isn't code-signed (that needs a paid certificate), so the first time you open it Windows SmartScreen says "Windows protected your PC". Click **More info → Run anyway**. Compare the zip with its `.sha256` first if you like: `Get-FileHash QStar-*-windows-x64.zip`.
+
+On Windows, the terminal is Windows PowerShell; Run uses Windows commands (`python`, `gcc`, `.exe` outputs) and offers `winget install …` for missing tools; Settings Sync goes through iCloud for Windows' iCloud Drive folder. Double-clicking a file or using **Open with** sends it to the QStar that's already open.
 
 ## Not notarized
 
@@ -272,7 +282,7 @@ QSTAR_COMPAT_OUT=compat/v0.7.0 cargo test write_compat_fixtures -- --ignored
 
 ## Build
 
-Requires Rust (stable) and Xcode command-line tools on macOS.
+Requires Rust (stable) and Xcode command-line tools on macOS. On Windows: Rust (stable, MSVC) with Visual Studio's C++ build tools and the Windows SDK; build there, since GPUI compiles its DirectX shaders with the SDK's `fxc.exe` (cross-compiling from a Mac doesn't work). `.github/workflows/windows.yml` builds, tests and packages the Windows zip; every release runs it.
 
 ```bash
 cargo run --release -- /path/to/project
@@ -311,6 +321,7 @@ src/
   viewer.rs        document viewers (PDF, media, fonts, notebooks, tables, docs, archives)
   ui.rs            shared UI pieces (file badges)
   cli.rs           the `qstar` terminal command (launcher script + installer)
+  instance.rs      Windows: one QStar at a time; later launches hand over their files
   opener.rs        routes Finder/`qstar` requests to windows; saves the window layout
   dap.rs           Debug Adapter Protocol client (stdio or TCP)
   debug.rs         picks and installs debug adapters, builds before debugging
@@ -346,6 +357,7 @@ script/
   release-macos.sh release zip + Homebrew cask update
   icon.py          draws the app icon (python3 script/icon.py; needs numpy + Pillow)
 Casks/qstar.rb     Homebrew cask
+build.rs           Windows: embeds QStar.exe's icon (assets/windows/QStar.ico) and version
 compat/            files from each release that must keep loading (see Compatibility)
 vendor/
   gpui-base        GPUI Kit base, patched: rainbow indent guides, public batch edits,

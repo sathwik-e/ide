@@ -6,6 +6,7 @@
 //! search, git and the explorer stay local and instant, while terminals, Run
 //! and the lifecycle commands execute inside the container.
 
+use crate::util::Canonical as _;
 use std::{
     collections::{BTreeMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -227,7 +228,7 @@ fn lexical(path: &Path) -> PathBuf {
 
 /// Whether `path` is outside `root` (following symlinks when it exists).
 fn outside_project(path: &Path, root: &Path) -> bool {
-    match (path.canonicalize(), root.canonicalize()) {
+    match (path.canon(), root.canon()) {
         (Ok(real), Ok(root)) => !real.starts_with(root),
         _ => !lexical(path).starts_with(lexical(root)),
     }

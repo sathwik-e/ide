@@ -13,6 +13,7 @@
 //! itself never crosses the network; a wrong token can't open the first
 //! sealed line, and tampered, replayed or reordered lines fail to open.
 
+use crate::util::Canonical as _;
 use std::{
     collections::{HashMap, HashSet},
     io::{self, BufRead, BufReader, Write},
@@ -205,7 +206,7 @@ pub fn safe_rel(path: &str) -> Option<String> {
 /// fine (they'll be created as ordinary folders and files).
 pub fn resolve_in(root: &Path, rel: &str) -> Option<PathBuf> {
     let rel = safe_rel(rel)?;
-    let root = root.canonicalize().ok()?;
+    let root = root.canon().ok()?;
     let mut at = root.clone();
     for part in Path::new(&rel).components() {
         let Component::Normal(name) = part else { return None };
@@ -213,7 +214,7 @@ pub fn resolve_in(root: &Path, rel: &str) -> Option<PathBuf> {
         match std::fs::symlink_metadata(&at) {
             Ok(meta) if meta.file_type().is_symlink() => {
                 // Dangling, or pointing outside: refuse.
-                let real = at.canonicalize().ok()?;
+                let real = at.canon().ok()?;
                 if !real.starts_with(&root) {
                     return None;
                 }
@@ -849,7 +850,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("qstar-collab-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        d.canonicalize().unwrap()
+        d.canon().unwrap()
     }
 
     #[test]

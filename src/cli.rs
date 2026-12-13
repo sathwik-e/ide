@@ -277,6 +277,8 @@ pub fn uninstall() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::util::Canonical as _;
 
     #[core::prelude::v1::test]
     #[cfg(unix)]
@@ -313,7 +315,7 @@ mod tests {
                 .unwrap();
             (String::from_utf8_lossy(&out.stdout).to_string(), out.status.code())
         };
-        let w = work.canonicalize().unwrap();
+        let w = work.canon().unwrap();
         let a = app.to_string_lossy().to_string();
         let e = w.display().to_string().replace(' ', "%20");
         assert_eq!(run(&[]).0, format!("-a\n{a}\n"));
@@ -337,7 +339,7 @@ mod tests {
             .env("PATH", format!("{}:/usr/bin:/bin", stub.display()))
             .output()
             .unwrap();
-        let real_app = app.canonicalize().unwrap().display().to_string();
+        let real_app = app.canon().unwrap().display().to_string();
         assert_eq!(String::from_utf8_lossy(&out.stdout), format!("-a\n{real_app}\nqstar://open?p={e}\n"));
 
         // An app path with shell syntax in it is only ever a path.

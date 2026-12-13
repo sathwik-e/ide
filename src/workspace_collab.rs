@@ -2,6 +2,7 @@
 //! and keep every open editor in step with the shared CRDT documents. The
 //! network and CRDT parts live in `crate::collab`.
 
+use crate::util::Canonical as _;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -73,7 +74,7 @@ impl Workspace {
     /// the guest's explicit choice.
     pub(super) fn is_collab_copy(&self, path: &Path) -> bool {
         let base = live_mirror_base();
-        path.starts_with(&base) || base.canonicalize().is_ok_and(|b| path.starts_with(b))
+        path.starts_with(&base) || base.canon().is_ok_and(|b| path.starts_with(b))
     }
 
     fn collab_note(&self, n: Notification, window: &mut Window, cx: &mut App) {
@@ -191,7 +192,7 @@ impl Workspace {
                     }
                     let _ = std::fs::write(&p, "");
                 }
-                let mirror = mirror.canonicalize().unwrap_or(mirror);
+                let mirror = mirror.canon().unwrap_or(mirror);
                 self.collab.root = Some(mirror.clone());
                 self.collab.peers = peers;
                 self.set_root(Some(mirror), window, cx);

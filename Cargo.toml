@@ -41,6 +41,8 @@ ring = "0.17"
 libc = "0.2"
 yrs = "0.25"
 base64 = "0.22"
+# Already in the tree; canonical paths without Windows' \\?\ prefix.
+dunce = "1"
 
 [build-dependencies]
 # Windows only: QStar.exe's icon and version (already used by GPUI).

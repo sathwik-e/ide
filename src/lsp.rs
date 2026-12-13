@@ -169,9 +169,24 @@ pub fn resolve(language: &str) -> Option<(&'static ServerSpec, PathBuf)> {
 }
 
 pub fn path_to_uri(path: &Path) -> String {
+    path_to_uri_for(&path.to_string_lossy(), cfg!(windows))
+}
+
+/// `file://` + the path, percent-encoded. A Windows path `C:\a\b` becomes
+/// `file:///C:/a/b`, and `\\server\share\x` becomes `file://server/share/x`.
+fn path_to_uri_for(path: &str, windows: bool) -> String {
+    let body = if windows {
+        let slashed = path.replace('\\', "/");
+        match slashed.strip_prefix("//") {
+            Some(unc) => unc.to_string(),
+            None => format!("/{slashed}"),
+        }
+    } else {
+        path.to_string()
+    };
     let mut out = String::from("file://");
-    for b in path.to_string_lossy().bytes() {
-        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+    for b in body.bytes() {
+        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) || (windows && b == b':') {
             out.push(b as char);
         } else {
             out.push_str(&format!("%{b:02X}"));
@@ -181,6 +196,10 @@ pub fn path_to_uri(path: &Path) -> String {
 }
 
 pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
+    uri_to_path_for(uri, cfg!(windows)).map(PathBuf::from)
+}
+
+fn uri_to_path_for(uri: &str, windows: bool) -> Option<String> {
     let rest = uri.strip_prefix("file://")?;
     let bytes = rest.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -196,7 +215,20 @@ pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
         out.push(bytes[i]);
         i += 1;
     }
-    Some(PathBuf::from(String::from_utf8_lossy(&out).into_owned()))
+    let path = String::from_utf8_lossy(&out).into_owned();
+    if !windows {
+        return Some(path);
+    }
+    // `/c:/a/b` (servers may send either case, and `%3A`) → `C:\a\b`;
+    // `server/share/x` (no leading slash: a host) → `\\server\share\x`.
+    let b = path.as_bytes();
+    Some(if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
+        format!("{}{}", (b[1] as char).to_ascii_uppercase(), path[2..].replace('/', "\\"))
+    } else if let Some(local) = path.strip_prefix('/') {
+        format!("\\{}", local.replace('/', "\\"))
+    } else {
+        format!("\\\\{}", path.replace('/', "\\"))
+    })
 }
 
 /// Messages the server sends that the UI cares about.
@@ -593,10 +625,23 @@ mod tests {
 
     #[test]
     fn percent_before_multibyte_char_does_not_panic() {
-        assert_eq!(uri_to_path("file:///tmp/%a€.txt").unwrap(), Path::new("/tmp/%a€.txt"));
+        assert_eq!(uri_to_path_for("file:///tmp/%a€.txt", false).unwrap(), "/tmp/%a€.txt");
     }
 
     #[test]
+    fn windows_uris() {
+        assert_eq!(path_to_uri_for("C:\\Users\\me\\my app\\main.rs", true), "file:///C:/Users/me/my%20app/main.rs");
+        assert_eq!(path_to_uri_for("\\\\server\\share\\a.c", true), "file://server/share/a.c");
+        let back = |u: &str| uri_to_path_for(u, true).unwrap();
+        assert_eq!(back("file:///C:/Users/me/my%20app/main.rs"), "C:\\Users\\me\\my app\\main.rs");
+        // As servers send them: lower-case drive, encoded colon.
+        assert_eq!(back("file:///c%3A/Users/me/a.rs"), "C:\\Users\\me\\a.rs");
+        assert_eq!(back("file://server/share/a.c"), "\\\\server\\share\\a.c");
+        assert_eq!(path_to_uri_for("/tmp/my dir/main.rs", false), "file:///tmp/my%20dir/main.rs");
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn uri_round_trip() {
         let p = Path::new("/tmp/my dir/main.rs");
         let uri = path_to_uri(p);

@@ -6267,6 +6267,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "dirs 6.0.0",
+ "dunce",
  "embed-resource",
  "env_logger",
  "gpui-kit",

@@ -2,6 +2,7 @@
 //! gutter clicks, breakpoints and real debug sessions (lldb-dap) inside the
 //! running app, writes a report and quits.
 
+use crate::util::Canonical as _;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{GutterClick, GutterLane, RopeExt as _};
@@ -39,7 +40,7 @@ impl Workspace {
         let base = std::env::temp_dir().join(format!("qstar-features-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("rs/src")).unwrap();
-        let dir = base.canonicalize().unwrap();
+        let dir = base.canon().unwrap();
         let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
         w("main.c", MAIN_C);
         w("notes.txt", "one\ntwo\nthree\n");
@@ -406,7 +407,7 @@ impl Workspace {
         let app = std::path::PathBuf::from(std::env::var_os("QSTAR_UPDATE_APP").expect("QSTAR_UPDATE_APP"));
         let file = std::env::temp_dir().join(format!("qstar-update-note-{}.txt", std::process::id()));
         std::fs::write(&file, "draft\n").unwrap();
-        let file = file.canonicalize().unwrap();
+        let file = file.canon().unwrap();
         self.open_path(file.clone(), window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let mut report: Vec<(bool, String)> = Vec::new();
@@ -491,7 +492,7 @@ impl Workspace {
         let dir = std::env::temp_dir().join(format!("qstar-misc-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let dir = dir.canonicalize().unwrap();
+        let dir = dir.canon().unwrap();
         let file = dir.join("draft.txt");
         std::fs::write(&file, "abc\n").unwrap();
         // This process only (nothing is written to settings.json): no
@@ -680,7 +681,7 @@ impl Workspace {
     /// server. Each writes `<role>-report` there and quits.
     pub(super) fn collab_selftest(&mut self, host: bool, window: &mut Window, cx: &mut Context<Self>) {
         let coord = std::path::PathBuf::from(std::env::var("QSTAR_TEST_COLLAB").expect("QSTAR_TEST_COLLAB"));
-        let project = coord.join("project").canonicalize().unwrap_or(coord.join("project"));
+        let project = coord.join("project").canon().unwrap_or(coord.join("project"));
         if host {
             self.set_root(Some(project.clone()), window, cx);
         }

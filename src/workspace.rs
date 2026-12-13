@@ -2,6 +2,7 @@
 //! panel, a right-hand tool panel (browser, HTTP client, optional AI) and a
 //! status bar. Every command is reachable from the keyboard and the palette.
 
+use crate::util::Canonical as _;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName as Lucide;
@@ -853,7 +854,7 @@ impl Workspace {
     }
 
     fn set_root(&mut self, root: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        let root = root.map(|p| p.canonicalize().unwrap_or(p));
+        let root = root.map(|p| p.canon().unwrap_or(p));
         self.explorer
             .update(cx, |e, cx| e.set_root(root.clone(), cx));
         self.search.update(cx, |s, cx| s.set_root(root.clone(), cx));
@@ -1109,7 +1110,7 @@ impl Workspace {
 
     fn set_diagnostics(&mut self, uri: &str, diagnostics: Vec<lsp_types::Diagnostic>, cx: &mut Context<Self>) {
         let Some(path) = lsp::uri_to_path(uri) else { return };
-        let path = path.canonicalize().unwrap_or(path);
+        let path = path.canon().unwrap_or(path);
         self.apply_diagnostics(&path, &diagnostics, cx);
         if diagnostics.is_empty() {
             self.diagnostics.remove(&path);
@@ -1165,7 +1166,7 @@ impl Workspace {
     /// Reload open, unmodified files that changed on disk.
     fn reload_changed(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         for path in paths {
-            let path = path.canonicalize().unwrap_or(path);
+            let path = path.canon().unwrap_or(path);
             let Some(b) = self.buffers.iter_mut().find(|b| b.path.as_ref() == Some(&path)) else { continue };
             if b.dirty {
                 continue;
@@ -1382,7 +1383,7 @@ impl Workspace {
 
     pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let started = std::time::Instant::now();
-        let path = path.canonicalize().unwrap_or(path);
+        let path = path.canon().unwrap_or(path);
         if path.is_dir() {
             self.set_root(Some(path), window, cx);
             return;

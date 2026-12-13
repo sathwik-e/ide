@@ -7,3 +7,6 @@
 > Compare the zip with the `.sha256` file below (`shasum -a 256 QStar-*.zip`), or build QStar from source. Details: [Not notarized](https://github.com/sathwik-e/ide#not-notarized).
 >
 > Runs on macOS 12 or later, natively on both Apple silicon and Intel Macs (one universal app). The `-macos-arm64.zip` is the same file under its old name, for copies of QStar before 0.7.3 to update from.
+
+> [!NOTE]
+> **Windows:** `QStar-<version>-windows-x64.zip` holds `QStar.exe` for Windows 10 (1809 or later) and 11, 64-bit. Unzip it into a folder of your own (such as `%LOCALAPPDATA%\Programs\QStar`); QStar updates itself there. It isn't code-signed, so SmartScreen says "Windows protected your PC" the first time: click **More info → Run anyway**. Check the zip with `Get-FileHash QStar-*-windows-x64.zip` against its `.sha256`. Details: [Windows](https://github.com/sathwik-e/ide#windows).

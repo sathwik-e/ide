@@ -3,6 +3,7 @@
 //! evaluation. Talks to debug adapters over DAP (see `crate::dap`) chosen by
 //! `crate::debug`.
 
+use crate::util::Canonical as _;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
@@ -853,7 +854,7 @@ impl Workspace {
                 let bp = &body["breakpoint"];
                 if let (Some(path), Some(line)) = (bp["source"]["path"].as_str(), bp["line"].as_u64()) {
                     let path = PathBuf::from(path);
-                    let path = path.canonicalize().unwrap_or(path);
+                    let path = path.canon().unwrap_or(path);
                     let key = (path.clone(), line as u32);
                     if bp["verified"].as_bool() == Some(false) {
                         self.debug.unverified.insert(key);
@@ -964,7 +965,7 @@ impl Workspace {
                             .filter_map(|f| {
                                 let path = f["source"]["path"].as_str().map(|p| {
                                     let p = PathBuf::from(p);
-                                    p.canonicalize().unwrap_or(p)
+                                    p.canon().unwrap_or(p)
                                 });
                                 Some(Frame {
                                     id: f["id"].as_i64()?,

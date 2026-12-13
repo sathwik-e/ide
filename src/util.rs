@@ -222,3 +222,16 @@ mod key_names {
         assert_eq!(super::shortcut("f5"), "f5");
     }
 }
+
+/// `canonicalize`, without the `\\?\` prefix Windows' version adds (the
+/// paths QStar keeps elsewhere, and many programs, don't have it). The same
+/// as std's on other systems.
+pub trait Canonical {
+    fn canon(&self) -> std::io::Result<std::path::PathBuf>;
+}
+
+impl Canonical for std::path::Path {
+    fn canon(&self) -> std::io::Result<std::path::PathBuf> {
+        dunce::canonicalize(self)
+    }
+}

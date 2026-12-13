@@ -2,6 +2,7 @@
 //! text editor up, reacting to edits, the blame timer, bookmarks, the TODOs
 //! panel and the text tools.
 
+use crate::util::Canonical as _;
 use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::component::{
@@ -876,7 +877,7 @@ impl Workspace {
         let base = std::env::temp_dir().join(format!("qstar-selftest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("assets")).unwrap();
-        let dir = base.canonicalize().unwrap();
+        let dir = base.canon().unwrap();
         let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
         w("index.html", "<div class=\"a\">\n  <p>hi</p>\n</div>\n");
         w("style.css", "a { color: #ff0000; background: rgb(0, 0, 255); }\n");

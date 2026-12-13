@@ -288,6 +288,9 @@ fn kill_group(pid: u32) {
         .status();
 }
 
+/// The Python command a new extension runs (Windows calls it `python`).
+const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
+
 fn invoke_with(plugin: &Plugin, run: &str, request: &Request, timeout: Duration) -> Result<Vec<Action>, String> {
     #[cfg(unix)]
     let mut cmd = {
@@ -301,10 +304,13 @@ fn invoke_with(plugin: &Plugin, run: &str, request: &Request, timeout: Duration)
         cmd.arg("-lc").arg(run);
         cmd
     };
+    // Windows: cmd /S /C "…" runs what's between the outer quotes exactly
+    // as written (handed over raw: Rust's quoting is for other programs).
     #[cfg(windows)]
     let mut cmd = {
+        use std::os::windows::process::CommandExt as _;
         let mut cmd = Command::new(std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into()));
-        cmd.arg("/C").arg(run);
+        cmd.raw_arg(format!("/D /S /C \"{run}\""));
         cmd
     };
     cmd.current_dir(&plugin.dir)
@@ -413,8 +419,8 @@ pub fn scaffold(root: &Path, display_name: &str) -> Result<PathBuf, String> {
         "description": "Describe what your tool does.",
         "author": "",
         "commands": [
-            { "id": "shout", "title": format!("{title}: Uppercase Selection"), "run": "python3 main.py shout" },
-            { "id": "stats", "title": format!("{title}: File Statistics"), "run": "python3 main.py stats" }
+            { "id": "shout", "title": format!("{title}: Uppercase Selection"), "run": format!("{PYTHON} main.py shout") },
+            { "id": "stats", "title": format!("{title}: File Statistics"), "run": format!("{PYTHON} main.py stats") }
         ],
         "hooks": { "on_save": null, "on_open": null },
         "languages": []
@@ -558,6 +564,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn scaffold_scan_and_invoke() {
         let root = tmp("scaffold");
         let dir = scaffold(&root, "My Tool").unwrap();
@@ -607,6 +614,41 @@ mod tests {
             let actions = invoke(&p, "python3 main.py shout", &req).unwrap();
             assert_eq!(actions, vec![Action::ReplaceSelection { text: "A".into() }]);
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Windows: commands run through cmd exactly as written, get the
+    /// request's details, and a timeout ends everything they started.
+    #[test]
+    #[cfg(windows)]
+    fn windows_extensions_run_through_cmd() {
+        let root = tmp("win");
+        let dir = scaffold(&root, "My Tool").unwrap();
+        let (plugins, _) = scan(&root);
+        let p = Plugin { dir: dir.clone(), manifest: plugins[0].manifest.clone() };
+        assert_eq!(p.manifest.commands[0].run, "python main.py shout");
+        let req = Request { event: "command".into(), command: Some("x".into()), ..Default::default() };
+        let actions = invoke(&p, r#"echo {"actions":[{"type":"insert","text":"hi there"}]}"#, &req).unwrap();
+        assert_eq!(actions, vec![Action::Insert { text: "hi there".into() }]);
+        let plain = invoke(&p, "echo %QSTAR_EVENT%", &req).unwrap();
+        assert_eq!(plain, vec![Action::Notify { message: "command".into(), level: None, title: None }]);
+        let err = invoke(&p, "echo broken 1>&2 & exit /b 3", &req).unwrap_err();
+        assert!(err.contains("broken"), "{err}");
+
+        let t = Instant::now();
+        let err = invoke_with(&p, "ping -n 30 127.0.0.1 > nul", &req, Duration::from_secs(1)).unwrap_err();
+        assert!(err.contains("stopped"), "{err}");
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+
+        let req = Request {
+            event: "command".into(),
+            command: Some("shout".into()),
+            text: Some("a b".into()),
+            selection: Some(Selection { start: 0, end: 1, text: "a".into() }),
+            ..Default::default()
+        };
+        let actions = invoke(&p, &p.manifest.commands[0].run, &req).unwrap();
+        assert_eq!(actions, vec![Action::ReplaceSelection { text: "A".into() }]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

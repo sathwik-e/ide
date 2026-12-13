@@ -2,6 +2,7 @@
 //! dropping on the Dock icon, `open -a QStar file`, the command line, or the
 //! Open dialog. Also decides how any file's bytes become something viewable.
 
+use crate::util::Canonical as _;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -356,7 +357,7 @@ pub fn bring_to_front(cx: &mut App) {
 
 /// The window whose project is `folder`, if one is open.
 fn window_showing(folder: &std::path::Path, cx: &mut App) -> Option<(AnyWindowHandle, WeakEntity<Workspace>)> {
-    let folder = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+    let folder = folder.canon().unwrap_or_else(|_| folder.to_path_buf());
     Windows::all(cx).into_iter().rev().find(|(_, ws)| {
         ws.upgrade().and_then(|ws| ws.read(cx).folder(cx)).as_deref() == Some(folder.as_path())
     })
