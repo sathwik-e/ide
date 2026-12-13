@@ -1,12 +1,14 @@
-# Build QStar for Windows (64-bit) on a Windows machine and keep the zip as
-# a download on the run. GPUI's DirectX shaders are compiled at build time
-# with fxc.exe from the Windows SDK, which only exists on Windows, so this
-# can't be cross-compiled from a Mac.
+# Build, test and package QStar for Windows (64-bit) on a Windows machine.
+# GPUI's DirectX shaders are compiled at build time with fxc.exe from the
+# Windows SDK, which only exists on Windows, so this can't be cross-compiled
+# from a Mac. The release workflow runs this for every tag and attaches the
+# zip to the release; on its own it keeps the zip as a download on the run.
 # Start it from the Actions tab, or: gh workflow run windows.yml
 name: Windows build
 
 on:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -19,6 +21,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
+      - name: Test
+        run: cargo test --release --locked
+
       - name: Build
         run: cargo build --release --locked
 
@@ -26,6 +31,7 @@ jobs:
         shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          "VERSION=$version" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/release/qstar.exe dist/QStar.exe
           $zip = "QStar-$version-windows-x64.zip"
@@ -33,6 +39,48 @@ jobs:
           $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           "$sha  $zip" | Out-File -Encoding ascii "$zip.sha256"
           Get-Content "$zip.sha256"
+
+      # The packaged QStar.exe: version, icon, the qstar command, and that it
+      # starts, keeps running, and takes files from a second launch.
+      - name: Check the packaged app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path dist/QStar.exe).Path
+          $reported = (& $exe --version | Out-String).Trim()
+          if ($reported -ne $env:VERSION) { throw "QStar.exe --version said '$reported', expected $env:VERSION" }
+          $info = (Get-Item $exe).VersionInfo
+          if ($info.ProductVersion -ne $env:VERSION) { throw "version resource says '$($info.ProductVersion)'" }
+          Add-Type -Namespace QStarCheck -Name Res -MemberDefinition @'
+          [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+          public static extern IntPtr LoadLibraryEx(string file, IntPtr reserved, uint flags);
+          [DllImport("kernel32.dll", SetLastError = true)]
+          public static extern IntPtr FindResource(IntPtr module, IntPtr name, IntPtr type);
+          '@
+          $module = [QStarCheck.Res]::LoadLibraryEx($exe, [IntPtr]::Zero, 2)
+          # Icon group 1 (RT_GROUP_ICON = 14): what Explorer and GPUI's windows show.
+          if ([QStarCheck.Res]::FindResource($module, [IntPtr]1, [IntPtr]14) -eq [IntPtr]::Zero) { throw 'QStar.exe has no icon' }
+
+          & $exe --install-shell-command | Out-String | Write-Output
+          $cmd = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\qstar.cmd'
+          $v = (& cmd /c $cmd -v | Out-String).Trim()
+          if ($v -ne $env:VERSION) { throw "qstar -v said '$v'" }
+
+          $log = Join-Path $env:APPDATA 'qstar\qstar.log'
+          $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 25
+          if ($app.HasExited) {
+            if (Test-Path $log) { Get-Content $log }
+            throw "QStar exited with code $($app.ExitCode) right after starting"
+          }
+          $file = Join-Path $env:RUNNER_TEMP 'opened from a second launch.txt'
+          Set-Content -Path $file -Value 'hello'
+          $second = Start-Process -FilePath $exe -ArgumentList "`"$file`"" -PassThru
+          if (-not $second.WaitForExit(20000)) { throw 'A second QStar.exe kept running instead of handing its file over' }
+          Start-Sleep -Seconds 3
+          if ($app.HasExited) { throw 'QStar exited after a second launch' }
+          Get-Content $log
+          Stop-Process -Id $app.Id
 
       - uses: actions/upload-artifact@v4
         with:

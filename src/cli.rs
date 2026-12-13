@@ -91,6 +91,58 @@ fi
 exec open -a "$APP" "${url%&}"
 "#;
 
+/// Windows: a batch file in a folder Windows puts on PATH, which starts
+/// QStar.exe with the arguments (QStar hands them to the copy already
+/// running). `start` returns at once, as `open` does on macOS.
+const WINDOWS_SCRIPT: &str = "@echo off\r
+rem QStar command line launcher (installed by QStar; safe to delete).\r
+setlocal\r
+set \"QSTAR=@EXE@\"\r
+if not exist \"%QSTAR%\" (\r
+  echo qstar: QStar.exe isn't at %QSTAR% any more. Install the command again from QStar. 1>&2\r
+  exit /b 1\r
+)\r
+if /i \"%~1\"==\"-h\" goto usage\r
+if /i \"%~1\"==\"--help\" goto usage\r
+if /i \"%~1\"==\"-v\" goto version\r
+if /i \"%~1\"==\"--version\" goto version\r
+start \"\" \"%QSTAR%\" %*\r
+exit /b 0\r
+\r
+:version\r
+for /f \"usebackq delims=\" %%v in (`\"\"%QSTAR%\" --version\"`) do echo %%v\r
+exit /b 0\r
+\r
+:usage\r
+echo Usage: qstar [options] [paths...]\r
+echo.\r
+echo   qstar                 bring QStar to the front\r
+echo   qstar .               open the current folder\r
+echo   qstar file.py         open a file in the front window\r
+echo   qstar file.py:12:5    open a file at line 12, column 5\r
+echo.\r
+echo Options:\r
+echo   -n, --new-window      open in a new window\r
+echo   -v, --version         print the version\r
+echo   -h, --help            show this help\r
+exit /b 0\r
+";
+
+/// The Windows launcher for `exe` (`%` doubled, as batch files need).
+pub fn windows_script(exe: &Path) -> String {
+    WINDOWS_SCRIPT.replace("@EXE@", &exe.to_string_lossy().replace('%', "%%"))
+}
+
+/// Where the launcher goes: /usr/local/bin on macOS; on Windows the
+/// WindowsApps folder in the user's profile, which Windows keeps on PATH.
+pub fn target() -> PathBuf {
+    if cfg!(windows) {
+        dirs::data_local_dir().unwrap_or_default().join("Microsoft").join("WindowsApps").join("qstar.cmd")
+    } else {
+        PathBuf::from(TARGET)
+    }
+}
+
 /// The script with the app's location filled in, single-quoted: inside
 /// double quotes the shell would still run `$(…)` or backticks in the path.
 pub fn script(app: &Path) -> String {
@@ -148,8 +200,23 @@ fn run_as_admin(command: &str, prompt: &str) -> Result<(), String> {
 
 /// Install the launcher. Returns where it went.
 pub fn install() -> Result<PathBuf, String> {
+    if cfg!(windows) {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        return install_windows(&target(), &exe);
+    }
     let app = app_bundle().ok_or("Couldn't find QStar.app. Move it to /Applications first.")?;
     install_to(Path::new(TARGET), &app, true)
+}
+
+pub fn install_windows(target: &Path, exe: &Path) -> Result<PathBuf, String> {
+    if !ours_or_free(target) {
+        return Err(format!("{} already exists and isn't QStar's; leaving it alone.", target.display()));
+    }
+    if let Some(dir) = target.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(target, windows_script(exe)).map_err(|e| e.to_string())?;
+    Ok(target.to_path_buf())
 }
 
 pub fn install_to(target: &Path, app: &Path, allow_admin: bool) -> Result<PathBuf, String> {
@@ -191,7 +258,7 @@ pub fn install_to(target: &Path, app: &Path, allow_admin: bool) -> Result<PathBu
 }
 
 pub fn uninstall() -> Result<(), String> {
-    let target = Path::new(TARGET);
+    let target = &target();
     if !target.exists() {
         return Ok(());
     }
@@ -212,6 +279,7 @@ mod tests {
     use super::*;
 
     #[core::prelude::v1::test]
+    #[cfg(unix)]
     fn installs_without_clobbering_and_parses_arguments() {
         let dir = std::env::temp_dir().join(format!("qstar-cli-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -287,5 +355,37 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out.stdout), format!("-a\n{}\n", odd.display()));
         assert!(!marker.exists(), "the launcher ran code from the app's path");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Windows: the batch launcher prints help, asks QStar.exe for its
+    /// version (here Python stands in, through a folder with a space), and
+    /// says so when the program it points at is gone.
+    #[test]
+    #[cfg(windows)]
+    fn windows_launcher_runs_in_cmd() {
+        let dir = std::env::temp_dir().join(format!("qstar-cli-win-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let python = crate::formatter::find_tool("python").expect("python on the Windows runner");
+        let link = dir.join("tools with space");
+        let made = std::process::Command::new("cmd").arg("/c").arg("mklink").arg("/J").arg(&link).arg(python.parent().unwrap()).output().unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stdout));
+        let exe = link.join(python.file_name().unwrap());
+        let target = dir.join("bin").join("qstar.cmd");
+        assert_eq!(install_windows(&target, &exe).unwrap(), target);
+        let run = |args: &[&str]| std::process::Command::new("cmd").arg("/c").arg(&target).args(args).output().unwrap();
+        let help = run(&["--help"]);
+        assert!(String::from_utf8_lossy(&help.stdout).contains("Usage: qstar"));
+        let version = run(&["-v"]);
+        assert!(String::from_utf8_lossy(&version.stdout).starts_with("Python 3"), "{:?}", version);
+        // Someone else's qstar.cmd is left alone; ours is replaced.
+        std::fs::write(dir.join("other.cmd"), "@echo mine\r\n").unwrap();
+        assert!(install_windows(&dir.join("other.cmd"), &exe).is_err());
+        assert!(install_windows(&target, &dir.join("gone").join("QStar.exe")).is_ok());
+        let gone = run(&["."]);
+        assert_eq!(gone.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&gone.stderr).contains("isn't at"), "{:?}", gone);
+        let _ = std::process::Command::new("cmd").arg("/c").arg("rmdir").arg(&link).status();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

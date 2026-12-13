@@ -88,6 +88,22 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 
 /// The parts of a GitHub release QStar needs.
 pub fn release_from_json(v: &Value) -> Result<Release, String> {
+    // Releases from 0.7.3 on are universal (Apple silicon and Intel); they
+    // also carry the zip under its old arm64 name, for copies before 0.7.3.
+    // Older releases only have the arm64 zip, which an Intel Mac can't run.
+    // Windows builds are x64 only.
+    let builds: &[&str] = if cfg!(windows) {
+        &["windows-x64"]
+    } else if cfg!(target_arch = "aarch64") {
+        &["macos-universal", "macos-arm64"]
+    } else {
+        &["macos-universal"]
+    };
+    release_for(v, builds)
+}
+
+/// The release's zip for the first of `builds` it has, with its checksum.
+fn release_for(v: &Value, builds: &[&str]) -> Result<Release, String> {
     let tag = v["tag_name"].as_str().ok_or("The release has no version tag.")?;
     let version = tag.trim_start_matches('v').to_string();
     parse(&version).ok_or_else(|| format!("Unexpected release version {tag}"))?;
@@ -99,15 +115,8 @@ pub fn release_from_json(v: &Value) -> Result<Release, String> {
             .as_str()
             .map(String::from)
     };
-    // Releases from 0.7.3 on are universal (Apple silicon and Intel); they
-    // also carry the zip under its old arm64 name, for copies before 0.7.3.
-    // Older releases only have the arm64 zip, which an Intel Mac can't run.
-    let mut builds = vec!["universal"];
-    if cfg!(target_arch = "aarch64") {
-        builds.push("arm64");
-    }
     for build in builds {
-        let name = format!("QStar-{version}-macos-{build}.zip");
+        let name = format!("QStar-{version}-{build}.zip");
         if let (Some(zip), Some(sha)) = (url(&name), url(&format!("{name}.sha256"))) {
             return Ok(Release {
                 page: v["html_url"].as_str().unwrap_or("https://github.com/sathwik-e/ide/releases/latest").to_string(),
@@ -117,7 +126,7 @@ pub fn release_from_json(v: &Value) -> Result<Release, String> {
             });
         }
     }
-    Err(format!("The release has no QStar-{version}-macos-universal.zip."))
+    Err(format!("The release has no QStar-{version}-{}.zip.", builds[0]))
 }
 
 fn agent(secs: u64) -> ureq::Agent {
@@ -150,6 +159,8 @@ pub fn fetch_latest() -> Result<Release, String> {
 pub enum Install {
     Homebrew { brew: PathBuf },
     Bundle(PathBuf),
+    /// Windows: the QStar.exe from a release zip.
+    Exe(PathBuf),
     /// Not inside QStar.app (`cargo run`).
     Unbundled,
 }
@@ -165,6 +176,12 @@ fn running_bundle() -> Option<PathBuf> {
 }
 
 pub fn install_kind() -> Install {
+    if cfg!(windows) {
+        return match running_exe() {
+            Some(exe) => Install::Exe(exe),
+            None => Install::Unbundled,
+        };
+    }
     let Some(app) = running_bundle() else { return Install::Unbundled };
     if std::env::var_os("QSTAR_UPDATE_APP").is_some() {
         return Install::Bundle(app);
@@ -195,11 +212,22 @@ pub fn bundle_version(app: &Path) -> Option<String> {
 }
 
 fn sha256(path: &Path) -> Result<String, String> {
-    let out = Command::new("/usr/bin/shasum").args(["-a", "256"]).arg(path).output().map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err("Couldn't checksum the download.".into());
+    let data = std::fs::read(path).map_err(|e| format!("Couldn't checksum the download: {e}"))?;
+    let digest = ring::digest::digest(&ring::digest::SHA256, &data);
+    Ok(digest.as_ref().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The release's published checksum.
+fn expected_sha(release: &Release) -> Result<String, String> {
+    let expected = String::from_utf8_lossy(&download(&release.sha, 4096)?)
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    if expected.len() != 64 {
+        return Err("The release's checksum file is unreadable.".to_string());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or_default().to_lowercase())
+    Ok(expected)
 }
 
 fn download(url: &str, limit: u64) -> Result<Vec<u8>, String> {
@@ -221,14 +249,7 @@ pub fn install_bundle(release: &Release, app: &Path) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir(&staging).map_err(|e| format!("QStar can't write to {}: {e}", parent.display()))?;
     let result = (|| {
-        let expected = String::from_utf8_lossy(&download(&release.sha, 4096)?)
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_lowercase();
-        if expected.len() != 64 {
-            return Err("The release's checksum file is unreadable.".to_string());
-        }
+        let expected = expected_sha(release)?;
         let zip = staging.join("QStar.zip");
         std::fs::write(&zip, download(&release.zip, 500 * 1024 * 1024)?).map_err(|e| e.to_string())?;
         if sha256(&zip)? != expected {
@@ -254,6 +275,82 @@ pub fn install_bundle(release: &Release, app: &Path) -> Result<(), String> {
             return Err(format!("Couldn't replace {}: {e}", app.display()));
         }
         let _ = std::fs::remove_dir_all(&old);
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&staging);
+    result
+}
+
+/// The QStar.exe this process runs from, when it's the one from a release
+/// zip (`cargo` builds `qstar.exe`, which only links to the release page).
+/// `QSTAR_UPDATE_EXE` lets tests name a stand-in.
+fn running_exe() -> Option<PathBuf> {
+    if let Some(exe) = std::env::var_os("QSTAR_UPDATE_EXE") {
+        return Some(PathBuf::from(exe));
+    }
+    let exe = std::env::current_exe().ok()?;
+    (exe.file_name()? == "QStar.exe").then_some(exe)
+}
+
+/// Where the copy an update replaced waits until QStar next starts: Windows
+/// can't delete a program while it runs, only rename it.
+fn replaced_exe(exe: &Path) -> PathBuf {
+    exe.with_file_name("QStar.old.exe")
+}
+
+/// Delete the copy the last update replaced, now that it isn't running.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn remove_replaced() {
+    if let Some(exe) = running_exe() {
+        let _ = std::fs::remove_file(replaced_exe(&exe));
+    }
+}
+
+/// The version a QStar.exe reports.
+fn exe_version(exe: &Path) -> Option<String> {
+    let out = Command::new(exe).arg("--version").stdin(std::process::Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Windows: download `release`, check it, and put its QStar.exe where `exe`
+/// is. The running program is renamed out of the way (Windows allows that),
+/// and comes back if the swap fails.
+pub fn install_exe(release: &Release, exe: &Path) -> Result<(), String> {
+    install_exe_with(release, exe, exe_version)
+}
+
+fn install_exe_with(release: &Release, exe: &Path, version_of: impl Fn(&Path) -> Option<String>) -> Result<(), String> {
+    let parent = exe.parent().ok_or("QStar.exe has no folder.")?;
+    let staging = parent.join(format!(".QStar-update-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir(&staging).map_err(|e| format!("QStar can't write to {}: {e}", parent.display()))?;
+    let result = (|| {
+        let expected = expected_sha(release)?;
+        let zip = staging.join("QStar.zip");
+        std::fs::write(&zip, download(&release.zip, 500 * 1024 * 1024)?).map_err(|e| e.to_string())?;
+        if sha256(&zip)? != expected {
+            return Err("The download doesn't match the published checksum, so it wasn't installed.".into());
+        }
+        // Windows 10 and later ship bsdtar, which reads zips.
+        let tar = std::env::var_os("SystemRoot")
+            .map(|root| PathBuf::from(root).join("System32").join("tar.exe"))
+            .filter(|t| t.is_file())
+            .unwrap_or_else(|| PathBuf::from("tar"));
+        let ok = Command::new(tar).arg("-xf").arg(&zip).arg("-C").arg(&staging).status().is_ok_and(|s| s.success());
+        let new_exe = staging.join("QStar.exe");
+        if !ok || !new_exe.is_file() {
+            return Err("The download didn't contain QStar.exe.".into());
+        }
+        if version_of(&new_exe).as_deref() != Some(release.version.as_str()) {
+            return Err(format!("The download isn't QStar {}.", release.version));
+        }
+        let old = replaced_exe(exe);
+        let _ = std::fs::remove_file(&old);
+        std::fs::rename(exe, &old).map_err(|e| format!("Couldn't replace {}: {e}", exe.display()))?;
+        if let Err(e) = std::fs::rename(&new_exe, exe) {
+            let _ = std::fs::rename(&old, exe);
+            return Err(format!("Couldn't replace {}: {e}", exe.display()));
+        }
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&staging);
@@ -385,6 +482,7 @@ pub fn install(cx: &mut App) {
         match &kind {
             Install::Homebrew { brew } => install_homebrew(&r, brew),
             Install::Bundle(app) => install_bundle(&r, app),
+            Install::Exe(exe) => install_exe(&r, exe),
             Install::Unbundled => Ok(()),
         }
     });
@@ -420,21 +518,49 @@ pub fn restart(cx: &mut App) {
         notify(cx, "Not restarted", Notification::warning(format!("{files} unsaved changes. Save them, then restart.")));
         return;
     }
-    let Some(app) = running_bundle() else { return };
-    // Wait (up to a minute) for this process to exit, then open the app.
-    let script = r#"i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done; kill -0 "$1" 2>/dev/null || /usr/bin/open "$2""#;
-    let spawned = Command::new("/bin/sh")
-        .args(["-c", script, "qstar-relaunch", &std::process::id().to_string()])
-        .arg(&app)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    let spawned = if cfg!(windows) {
+        let Some(exe) = running_exe() else { return };
+        relaunch_windows(&exe)
+    } else {
+        let Some(app) = running_bundle() else { return };
+        // Wait (up to a minute) for this process to exit, then open the app.
+        let script = r#"i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done; kill -0 "$1" 2>/dev/null || /usr/bin/open "$2""#;
+        Command::new("/bin/sh")
+            .args(["-c", script, "qstar-relaunch", &std::process::id().to_string()])
+            .arg(&app)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+    };
     if let Err(e) = spawned {
         notify(cx, "Update ready", Notification::warning(format!("Couldn't restart: {e}. Quit and reopen QStar.")));
         return;
     }
     cx.defer(|cx| cx.dispatch_action(&crate::workspace::Quit));
+}
+
+/// Windows: wait (up to a minute) for this process to exit, then start
+/// `exe` again, from a hidden PowerShell.
+fn relaunch_windows(exe: &Path) -> std::io::Result<std::process::Child> {
+    let script = format!(
+        "Wait-Process -Id {} -Timeout 60 -ErrorAction SilentlyContinue; if (-not (Get-Process -Id {} -ErrorAction SilentlyContinue)) {{ Start-Process -FilePath {} }}",
+        std::process::id(),
+        std::process::id(),
+        crate::runner::Shell::PowerShell.quote(&exe.to_string_lossy())
+    );
+    let mut cmd = Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn()
 }
 
 /// Check shortly after launch and every few hours while QStar runs.
@@ -488,6 +614,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn reads_a_github_release() {
         let v = serde_json::json!({
             "tag_name": "v0.6.0",
@@ -504,6 +631,29 @@ mod tests {
     }
 
     #[test]
+    fn picks_the_windows_zip_on_windows() {
+        let v = serde_json::json!({
+            "tag_name": "v0.7.9",
+            "assets": [
+                {"name": "QStar-0.7.9-macos-universal.zip", "browser_download_url": "https://x/mac-zip"},
+                {"name": "QStar-0.7.9-macos-universal.zip.sha256", "browser_download_url": "https://x/mac-sha"},
+                {"name": "QStar-0.7.9-windows-x64.zip", "browser_download_url": "https://x/win-zip"},
+                {"name": "QStar-0.7.9-windows-x64.zip.sha256", "browser_download_url": "https://x/win-sha"}
+            ]
+        });
+        let r = release_for(&v, &["windows-x64"]).unwrap();
+        assert_eq!((r.zip.as_str(), r.sha.as_str()), ("https://x/win-zip", "https://x/win-sha"));
+        // A release without a Windows build isn't offered to Windows.
+        let mac_only = serde_json::json!({"tag_name": "v0.7.8", "assets": [
+            {"name": "QStar-0.7.8-macos-universal.zip", "browser_download_url": "https://x/mac-zip"},
+            {"name": "QStar-0.7.8-macos-universal.zip.sha256", "browser_download_url": "https://x/mac-sha"}
+        ]});
+        let err = release_for(&mac_only, &["windows-x64"]).unwrap_err();
+        assert!(err.contains("QStar-0.7.8-windows-x64.zip"), "{err}");
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
     fn prefers_the_universal_build() {
         // 0.7.3 on: a universal zip, plus the same zip under the old arm64 name.
         let v = serde_json::json!({
@@ -526,6 +676,7 @@ mod tests {
     }
 
     /// A fake QStar.app at `dir` with the given version, ad-hoc signed.
+    #[cfg(target_os = "macos")]
     fn fake_app(dir: &Path, version: &str) -> PathBuf {
         let app = dir.join("QStar.app");
         std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
@@ -568,12 +719,14 @@ mod tests {
         dir
     }
 
+    #[cfg(target_os = "macos")]
     fn zipped(app: &Path, out: &Path) -> Vec<u8> {
         assert!(Command::new("/usr/bin/ditto").args(["-c", "-k", "--keepParent"]).arg(app).arg(out).status().unwrap().success());
         std::fs::read(out).unwrap()
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn installs_a_verified_bundle_in_place() {
         let dir = scratch("ok");
         let new_app = fake_app(&dir.join("build"), "9.9.9");
@@ -590,6 +743,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn refuses_a_download_that_fails_the_checksum() {
         let dir = scratch("bad");
         let new_app = fake_app(&dir.join("build"), "9.9.9");
@@ -606,6 +760,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn refuses_a_download_with_the_wrong_version() {
         let dir = scratch("ver");
         let new_app = fake_app(&dir.join("build"), "9.9.8");
@@ -616,6 +771,51 @@ mod tests {
         let release = Release { version: "9.9.9".into(), page: String::new(), zip: format!("{base}/zip"), sha: format!("{base}/sha") };
         assert!(install_bundle(&release, &installed).unwrap_err().contains("isn't QStar 9.9.9"));
         assert_eq!(bundle_version(&installed).as_deref(), Some("0.1.0"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Windows: a release zip's QStar.exe replaces the running one. A real
+    /// running program stands in for QStar (Windows won't delete a running
+    /// program, but lets it be renamed); "--version" is read from a file
+    /// beside the stand-in.
+    #[test]
+    #[cfg(windows)]
+    fn replaces_the_running_exe() {
+        let dir = scratch("exe");
+        let build = dir.join("build");
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::write(build.join("QStar.exe"), b"new program").unwrap();
+        let zip_path = dir.join("QStar-9.9.9-windows-x64.zip");
+        let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("tar.exe");
+        assert!(Command::new(&tar).arg("-a").arg("-cf").arg(&zip_path).arg("-C").arg(&build).arg("QStar.exe").status().unwrap().success());
+        let sha = format!("{}  QStar-9.9.9-windows-x64.zip\n", sha256(&zip_path).unwrap());
+        let base = serve(vec![("/zip", std::fs::read(&zip_path).unwrap()), ("/sha", sha.into_bytes()), ("/bad", format!("{}  x\n", "0".repeat(64)).into_bytes())]);
+
+        let installed = dir.join("app");
+        std::fs::create_dir_all(&installed).unwrap();
+        let exe = installed.join("QStar.exe");
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        std::fs::copy(system.join("PING.EXE"), &exe).unwrap();
+        let mut running = Command::new(&exe).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let version_of = |p: &Path| Some(if std::fs::read(p).ok()? == b"new program" { "9.9.9".to_string() } else { "0.1.0".to_string() });
+
+        // A wrong checksum or version leaves the program alone.
+        let bad = Release { version: "9.9.9".into(), page: String::new(), zip: format!("{base}/zip"), sha: format!("{base}/bad") };
+        assert!(install_exe_with(&bad, &exe, version_of).unwrap_err().contains("checksum"));
+        let wrong = Release { version: "9.9.8".into(), page: String::new(), zip: format!("{base}/zip"), sha: format!("{base}/sha") };
+        assert!(install_exe_with(&wrong, &exe, version_of).unwrap_err().contains("isn't QStar 9.9.8"));
+        assert_ne!(std::fs::read(&exe).unwrap(), b"new program");
+
+        let release = Release { version: "9.9.9".into(), page: String::new(), zip: format!("{base}/zip"), sha: format!("{base}/sha") };
+        assert!(running.try_wait().unwrap().is_none(), "the stand-in should still be running");
+        install_exe_with(&release, &exe, version_of).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new program");
+        assert!(replaced_exe(&exe).is_file(), "the running copy was moved aside");
+        let mut left: Vec<_> = std::fs::read_dir(&installed).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, vec![std::ffi::OsString::from("QStar.exe"), std::ffi::OsString::from("QStar.old.exe")]);
+        let _ = running.kill();
+        let _ = running.wait();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

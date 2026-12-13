@@ -226,11 +226,29 @@ impl TerminalView {
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
         let m = ks.modifiers;
-        if m.platform {
+        // macOS: ⌘C/⌘V/⌘K/⌘A. Windows (where Ctrl keys belong to the shell):
+        // Ctrl+Shift+C/V, Ctrl+V, and Ctrl+C while text is selected; with
+        // nothing selected Ctrl+C interrupts, as in Windows Terminal.
+        let command_key = if cfg!(windows) {
+            m.control
+                && !m.alt
+                && match ks.key.as_str() {
+                    "v" => true,
+                    "c" => m.shift || self.term.lock().selection.as_ref().is_some_and(|s| !s.is_empty()),
+                    _ => false,
+                }
+        } else {
+            m.platform
+        };
+        if command_key {
             match ks.key.as_str() {
                 "c" => {
-                    if let Some(text) = self.term.lock().selection_to_string() {
+                    let mut term = self.term.lock();
+                    if let Some(text) = term.selection_to_string() {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                    if cfg!(windows) {
+                        term.selection = None;
                     }
                 }
                 "v" => {

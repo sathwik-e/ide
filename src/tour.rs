@@ -43,7 +43,7 @@ pub fn bind_keys(cx: &mut App) {
 
 /// (title, what the step is about)
 const STEPS: &[(&str, &str)] = &[
-    ("Welcome to QStar", "A fast, native code editor for the Mac. This takes about a minute."),
+    ("Welcome to QStar", if cfg!(windows) { "A fast, native code editor. This takes about a minute." } else { "A fast, native code editor for the Mac. This takes about a minute." }),
     ("Pick a look", "Choose a theme. It applies right away, and you can change it whenever you like."),
     ("Make the code yours", "How code looks in the editor."),
     ("What's inside", "Everything is built in. No setup, no extensions needed to start."),
@@ -178,7 +178,7 @@ impl Tour {
         } else {
             crate::ai::save_setup(cx, id, &key, None);
             self.key_input.update(cx, |s, cx| s.set_value("", window, cx));
-            self.key_note = Some((true, format!("Saved. {name} is ready: press ⌘I.").into()));
+            self.key_note = Some((true, crate::util::keys_in(&format!("Saved. {name} is ready: press ⌘I.")).into()));
         }
         cx.notify();
     }
@@ -330,7 +330,7 @@ impl Tour {
                                     .justify_between()
                                     .gap_2()
                                     .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(name))
-                                    .child(div().text_xs().text_color(theme.muted_foreground).child(keys)),
+                                    .child(div().text_xs().text_color(theme.muted_foreground).child(crate::util::keys(keys))),
                             )
                             .child(div().text_xs().text_color(theme.muted_foreground).child(text)),
                     )
@@ -350,7 +350,7 @@ impl Tour {
         let on = s.ai.enabled;
         let switch = row(
             "AI assistant",
-            "Off unless you turn it on. When it's on, ⌘I opens it beside your code.",
+            crate::util::keys("Off unless you turn it on. When it's on, ⌘I opens it beside your code."),
             toggle("tour-ai", on, |s, v| s.ai.enabled = v),
             cx,
         );
@@ -376,7 +376,7 @@ impl Tour {
                         .pt_4()
                         .child(point(Lucide::Sparkles, "Ask about your code", "Explain a file, track down a bug, or draft a test, in a panel beside the editor."))
                         .child(point(Lucide::KeyRound, "Your provider, your key", "Claude, ChatGPT or Gemini, with an API key from that provider's site."))
-                        .child(point(Lucide::ShieldCheck, "Nothing sent until you ask", "Your key stays on this Mac and is never synced; questions go only to the provider you pick.")),
+                        .child(point(Lucide::ShieldCheck, "Nothing sent until you ask", if cfg!(windows) { "Your key stays on this PC and is never synced; questions go only to the provider you pick." } else { "Your key stays on this Mac and is never synced; questions go only to the provider you pick." })),
                 )
                 .child(
                     div()
@@ -408,7 +408,7 @@ impl Tour {
             .text_sm()
             .child(div().size(px(8.)).rounded_full().bg(if ready { theme.success } else { theme.warning }))
             .child(if ready {
-                format!("Ready. Press ⌘I and ask {name} about your code.")
+                crate::util::keys_in(&format!("Ready. Press ⌘I and ask {name} about your code."))
             } else {
                 format!("Needs a {name} API key.")
             });
@@ -462,7 +462,7 @@ impl Tour {
                     .gap_3()
                     .items_center()
                     .child(number("3"))
-                    .child(div().text_sm().child("Press ⌘I and ask about the file you're working on.")),
+                    .child(div().text_sm().child(crate::util::keys("Press ⌘I and ask about the file you're working on."))),
             );
         v_flex()
             .gap_1()
@@ -490,9 +490,10 @@ impl Tour {
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .child(format!(
-                                "Your key is saved in settings.json on this Mac, readable only by you, and never synced. \
+                                "Your key is saved in settings.json on {this}, readable only by you, and never synced. \
                                  Nothing is sent until you ask a question, and then only to {name}, with the open file \
-                                 unless you switch that off in the assistant."
+                                 unless you switch that off in the assistant.",
+                                this = if cfg!(windows) { "this PC" } else { "this Mac" }
                             )),
                     )
                     // Turning it on unfolds the setup.
@@ -524,12 +525,12 @@ impl Tour {
         };
         v_flex()
             .gap_1()
-            .child(item(Lucide::Settings, "Settings  ⌘,", "Every option with a switch: editor, terminal, formatting, auto save, Live Server and more."))
+            .child(item(Lucide::Settings, crate::util::keys("Settings  ⌘,"), "Every option with a switch: editor, terminal, formatting, auto save, Live Server and more."))
             .child(item(Lucide::Paintbrush, "Your own theme", "Settings → Custom theme: start from any theme and pick each color, code colors included."))
             .child(item(Lucide::Braces, "settings.json", "The same settings as a file, for anything not in the window. Command palette → Settings: Edit settings.json."))
             .child(item(Lucide::Puzzle, "Extensions", "Add commands written in any language. Command palette → Extensions: Create New Extension, or install one from a git URL."))
-            .child(item(Lucide::Cloud, "Settings Sync", "Keep settings and themes the same on every Mac through iCloud. API keys never leave this Mac."))
-            .child(item(Lucide::Keyboard, "Keyboard shortcuts", "Help → Keyboard Shortcuts, or ⌘K ⌘S."))
+            .child(item(Lucide::Cloud, "Settings Sync", if cfg!(windows) { "Keep settings and themes the same on every computer through iCloud. API keys never leave this PC." } else { "Keep settings and themes the same on every Mac through iCloud. API keys never leave this Mac." }))
+            .child(item(Lucide::Keyboard, "Keyboard shortcuts", crate::util::keys("Help → Keyboard Shortcuts, or ⌘K ⌘S.")))
             .child(
                 h_flex().pt_3().child(
                     Button::new("tour-open-settings")
@@ -565,7 +566,7 @@ impl Tour {
             .gap_5()
             .py_4()
             .child(svg().path("brand/qstar.svg").size(px(44.)).text_color(theme.foreground))
-            .child(v_flex().child(key("⌘P", "Open any file")).child(key("⇧⌘P", "Find any command")))
+            .child(v_flex().child(key(crate::util::keys("⌘P"), "Open any file")).child(key(crate::util::keys("⇧⌘P"), "Find any command")))
             .child(
                 div()
                     .text_xs()

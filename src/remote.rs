@@ -6,6 +6,7 @@
 //! terminals and Run execute on the server. One multiplexed SSH connection
 //! (ControlMaster) is shared by everything, so you sign in once.
 
+use crate::runner::Shell;
 use std::{
     collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
@@ -166,8 +167,13 @@ pub fn control_path() -> String {
     .clone()
 }
 
-/// Shared-connection options.
+/// Shared-connection options. Windows' OpenSSH can't share a connection
+/// (ControlMaster needs Unix sockets), so there each command connects on
+/// its own, signed in with a key.
 pub fn control_opts() -> Vec<String> {
+    if cfg!(windows) {
+        return vec!["-o".into(), "ServerAliveInterval=30".into()];
+    }
     vec![
         "-o".into(),
         "ControlMaster=auto".into(),
@@ -237,7 +243,17 @@ fn run(cmd: &mut Command) -> Result<String, String> {
 }
 
 fn ssh_bin() -> PathBuf {
-    crate::formatter::find_tool("ssh").unwrap_or_else(|| PathBuf::from("/usr/bin/ssh"))
+    let fallback = if cfg!(windows) { "ssh" } else { "/usr/bin/ssh" };
+    crate::formatter::find_tool("ssh").unwrap_or_else(|| PathBuf::from(fallback))
+}
+
+/// A terminal line that runs ssh with `args` (the last one is the script
+/// for the server).
+fn ssh_line(args: Vec<String>) -> String {
+    match Shell::LOCAL {
+        Shell::Posix => std::iter::once("ssh".to_string()).chain(args.iter().map(|a| sh_quote(a))).collect::<Vec<_>>().join(" "),
+        Shell::PowerShell => Shell::PowerShell.program(&ssh_bin().to_string_lossy(), &args),
+    }
 }
 
 /// Check the connection without prompting and turn `dir` into an absolute
@@ -260,12 +276,29 @@ pub fn sign_in_line(host: &str, port: Option<u16>) -> String {
     if let Some(p) = port {
         args.extend(["-p".into(), p.to_string()]);
     }
-    let args: Vec<String> = args.iter().map(|a| sh_quote(a)).collect();
+    args.push(host.to_string());
+    if Shell::LOCAL == Shell::PowerShell {
+        return windows_key_line(args);
+    }
+    args.push("echo; echo \"Signed in to $(hostname). Go back to QStar and connect again.\"".into());
+    ssh_line(args)
+}
+
+/// Windows can't keep a signed-in connection open for QStar to share, so
+/// signing in there means adding an SSH key to the server: an existing one
+/// (`~/.ssh/id_*.pub`) or a new one. The password is asked for this once.
+fn windows_key_line(mut args: Vec<String>) -> String {
+    args.push(
+        "umask 077; mkdir -p ~/.ssh && tr -d '\\r' >> ~/.ssh/authorized_keys && echo && echo \"QStar's key was added on $(hostname). Go back to QStar and connect again.\""
+            .into(),
+    );
+    let send = Shell::PowerShell.program(&ssh_bin().to_string_lossy(), &args);
     format!(
-        "ssh {} {} {}",
-        args.join(" "),
-        sh_quote(host),
-        sh_quote("echo; echo \"Signed in to $(hostname). Go back to QStar and connect again.\"")
+        "$qsDir = Join-Path $HOME '.ssh'; New-Item -ItemType Directory -Force -Path $qsDir | Out-Null; \
+         $qsKey = Get-ChildItem -LiteralPath $qsDir -Filter 'id_*.pub' | Select-Object -First 1; \
+         if (-not $qsKey) {{ Write-Host 'Making an SSH key. Press Enter at the passphrase questions to leave it empty.'; \
+         ssh-keygen -t ed25519 -f (Join-Path $qsDir 'id_ed25519'); $qsKey = Get-Item -LiteralPath (Join-Path $qsDir 'id_ed25519.pub') }}; \
+         if ($qsKey) {{ Get-Content -LiteralPath $qsKey.FullName | {send} }}"
     )
 }
 
@@ -451,16 +484,18 @@ impl SshTarget {
         sh_quote(&self.remote_dir) == self.remote_dir
     }
 
-    fn ssh_prefix(&self) -> String {
-        let mut parts = vec!["ssh".to_string(), "-t".to_string()];
-        parts.extend(ssh_args(&self.host, self.port, false).iter().map(|a| sh_quote(a)));
-        parts.join(" ")
+    /// A terminal line that runs `script` on the server, with a terminal.
+    fn ssh_terminal_line(&self, script: String) -> String {
+        let mut args = vec!["-t".to_string()];
+        args.extend(ssh_args(&self.host, self.port, false));
+        args.push(script);
+        ssh_line(args)
     }
 
     /// A terminal line that opens a login shell in the remote folder.
     pub fn shell_line(&self) -> String {
         let script = format!("cd {} && exec \"${{SHELL:-/bin/sh}}\" -l", sh_quote(&self.remote_dir));
-        format!("{} {}", self.ssh_prefix(), sh_quote(&script))
+        self.ssh_terminal_line(script)
     }
 
     /// A terminal line that runs `command` (written for the mirror) on the
@@ -472,7 +507,7 @@ impl SshTarget {
         // A login shell, so the server's PATH (cargo, nvm, conda…) applies.
         let inner = format!("cd {} && {command}", sh_quote(&cwd));
         let script = format!("exec \"${{SHELL:-/bin/sh}}\" -lc {}", sh_quote(&inner));
-        format!("{} {}", self.ssh_prefix(), sh_quote(&script))
+        self.ssh_terminal_line(script)
     }
 }
 
@@ -546,6 +581,7 @@ mod tests {
     use super::*;
 
     /// Runs the upload exactly as the server's login shell would.
+    #[cfg(unix)]
     fn run_upload(shell: &str, remote: &Path, data: &[u8], claimed: usize) -> std::process::Output {
         let script = format!("sh -c {}", sh_quote(&upload_script(&remote.to_string_lossy(), claimed)));
         let mut child = Command::new(shell)
@@ -561,6 +597,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn uploads_replace_files_only_when_complete() {
         let dir = std::env::temp_dir().join(format!("qstar remote upload {}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -629,6 +666,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn connection_socket_is_private() {
         let path = control_path();
         assert!(path.ends_with("/%C") || path == "/tmp/qstar-ssh-%C", "{path}");
@@ -757,5 +795,20 @@ mod tests {
 
         let _ = run(Command::new(ssh_bin()).args(ssh_args(&host, port, true)).arg(format!("rm -rf {}", sh_quote(&abs))));
         let _ = std::fs::remove_dir_all(&mirror);
+    }
+
+    /// The lines QStar types into the Windows terminal for SSH are valid
+    /// PowerShell, and the sign-in line finds or makes a key.
+    #[test]
+    #[cfg(windows)]
+    fn windows_lines_parse_in_powershell() {
+        use crate::runner::windows_runs::parses;
+        let t = SshTarget { host: "me@box".into(), port: Some(2222), remote_dir: "/home/me/it's app".into(), mirror: std::env::temp_dir().join("m") };
+        for line in [t.shell_line(), t.run_line(None, "python3 -u '/home/me/it'\\''s app/a.py'"), sign_in_line("me@box", Some(2222))] {
+            assert!(line.contains("--% "), "{line}");
+            assert!(!line.contains("ControlMaster"), "Windows' ssh can't share connections: {line}");
+            assert!(parses(&line), "{line}");
+        }
+        assert!(sign_in_line("me@box", None).contains("authorized_keys"));
     }
 }

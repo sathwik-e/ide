@@ -31,6 +31,10 @@ impl Incoming {
         self.0.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.0.lock().map(|v| v.is_empty()).unwrap_or(true)
+    }
+
     /// Take the items before the first new-window request, leaving the rest
     /// queued (the first window claims only what was meant for it).
     pub fn take_leading(&self) -> Vec<Item> {
@@ -339,6 +343,14 @@ pub fn deliver(cx: &mut App) {
                 }
             });
         }
+    }
+}
+
+/// Activate QStar and its front window.
+pub fn bring_to_front(cx: &mut App) {
+    cx.activate(true);
+    if let Some((window, _)) = Windows::front(cx) {
+        let _ = window.update(cx, |_, window, _| window.activate_window());
     }
 }
 

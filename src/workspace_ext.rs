@@ -43,9 +43,9 @@ actions!(
 
 pub fn key_bindings() -> Vec<KeyBinding> {
     vec![
-        KeyBinding::new("cmd-alt-k", ToggleBookmark, None),
-        KeyBinding::new("cmd-alt-l", NextBookmark, None),
-        KeyBinding::new("cmd-alt-j", PrevBookmark, None),
+        KeyBinding::new(crate::util::shortcut("cmd-alt-k"), ToggleBookmark, None),
+        KeyBinding::new(crate::util::shortcut("cmd-alt-l"), NextBookmark, None),
+        KeyBinding::new(crate::util::shortcut("cmd-alt-j"), PrevBookmark, None),
     ]
 }
 

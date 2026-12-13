@@ -154,3 +154,71 @@ mod tests {
         }
     }
 }
+
+/// A key binding as written for the Mac (`cmd-s`), for this computer: on
+/// Windows `cmd` (which GPUI reads as the Windows key) becomes `ctrl`.
+/// Bindings are made once at startup, so the Windows copies are leaked.
+pub fn shortcut(binding: &'static str) -> &'static str {
+    if cfg!(windows) { Box::leak(binding.replace("cmd-", "ctrl-").into_boxed_str()) } else { binding }
+}
+
+/// Shortcut names in text (tooltips, hints) for this computer: the Mac's
+/// `⇧⌘P` is `Ctrl+Shift+P` on Windows. Each text is converted once.
+pub fn keys(text: &'static str) -> &'static str {
+    if !cfg!(windows) {
+        return text;
+    }
+    use std::{collections::HashMap, sync::Mutex};
+    static SEEN: std::sync::OnceLock<Mutex<HashMap<&'static str, &'static str>>> = std::sync::OnceLock::new();
+    let mut seen = SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    seen.entry(text).or_insert_with(|| Box::leak(windows_keys(text).into_boxed_str()))
+}
+
+/// [`keys`] for text made at run time.
+pub fn keys_in(text: &str) -> String {
+    if cfg!(windows) { windows_keys(text) } else { text.to_string() }
+}
+
+fn windows_keys(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let (mut ctrl, mut alt, mut shift) = (false, false, false);
+    for c in text.chars() {
+        match c {
+            '⌘' | '⌃' => ctrl = true,
+            '⌥' => alt = true,
+            '⇧' => shift = true,
+            _ => {
+                for (on, name) in [(ctrl, "Ctrl+"), (alt, "Alt+"), (shift, "Shift+")] {
+                    if on {
+                        out.push_str(name);
+                    }
+                }
+                let held = ctrl || alt || shift;
+                (ctrl, alt, shift) = (false, false, false);
+                match c {
+                    '↩' if held => out.push_str("Enter"),
+                    _ => out.push(c),
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod key_names {
+    #[test]
+    fn mac_shortcuts_read_as_windows_ones() {
+        let w = super::windows_keys;
+        assert_eq!(w("⇧⌘P"), "Ctrl+Shift+P");
+        assert_eq!(w("Inspector  ⌥⌘I"), "Inspector  Ctrl+Alt+I");
+        assert_eq!(w("Source Control  ⌃⇧G"), "Source Control  Ctrl+Shift+G");
+        assert_eq!(w("Message (⌘↩ to commit)"), "Message (Ctrl+Enter to commit)");
+        assert_eq!(w("⌘K ⌘\\"), "Ctrl+K Ctrl+\\");
+        assert_eq!(w("⌥↑ ⌥↓"), "Alt+↑ Alt+↓");
+        assert_eq!(w("Step Out (⇧F11)"), "Step Out (Shift+F11)");
+        assert_eq!(w("Settings  ⌘,"), "Settings  Ctrl+,");
+        assert_eq!(w("no keys here ↩"), "no keys here ↩");
+        assert_eq!(super::shortcut("f5"), "f5");
+    }
+}

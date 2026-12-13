@@ -481,21 +481,25 @@ pub fn run_args(dc: &DevContainer, root: &Path) -> Vec<String> {
 
 /// A terminal line that runs `command` (or a login shell) in the container.
 pub fn exec_line(docker: &Path, dc: &DevContainer, name: &str, cwd: &str, command: Option<&str>) -> String {
-    let mut parts = vec![sh_quote(&docker.to_string_lossy()), "exec".into(), "-it".into()];
+    let mut args: Vec<String> = vec!["exec".into(), "-it".into()];
     if let Some(u) = &dc.user {
-        parts.extend(["-u".into(), sh_quote(u)]);
+        args.extend(["-u".into(), u.clone()]);
     }
-    parts.extend(["-w".into(), sh_quote(cwd), sh_quote(name)]);
+    args.extend(["-w".into(), cwd.to_string(), name.to_string()]);
     match command {
-        Some(c) => parts.extend(["/bin/sh".into(), "-lc".into(), sh_quote(c)]),
+        Some(c) => args.extend(["/bin/sh".into(), "-lc".into(), c.to_string()]),
         // bash when the image has it, sh otherwise.
-        None => parts.extend([
+        None => args.extend([
             "/bin/sh".into(),
             "-c".into(),
-            sh_quote("if command -v bash >/dev/null 2>&1; then exec bash -l; else exec sh -l; fi"),
+            "if command -v bash >/dev/null 2>&1; then exec bash -l; else exec sh -l; fi".into(),
         ]),
     }
-    parts.join(" ")
+    let docker = docker.to_string_lossy();
+    match crate::runner::Shell::LOCAL {
+        crate::runner::Shell::Posix => std::iter::once(sh_quote(&docker)).chain(args.iter().map(|a| sh_quote(a))).collect::<Vec<_>>().join(" "),
+        shell => shell.program(&docker, &args),
+    }
 }
 
 /// Map a path in the project to the container.
@@ -506,8 +510,13 @@ pub fn container_path(dc: &DevContainer, root: &Path, local: &Path) -> Option<St
 
 pub fn docker_bin() -> Option<PathBuf> {
     crate::formatter::find_tool("docker").or_else(|| {
-        ["/usr/local/bin/docker", "/opt/homebrew/bin/docker", "/Applications/Docker.app/Contents/Resources/bin/docker"]
-            .into_iter()
+        let known: &[&str] = if cfg!(windows) {
+            &[r"C:\Program Files\Docker\Docker\resources\bin\docker.exe"]
+        } else {
+            &["/usr/local/bin/docker", "/opt/homebrew/bin/docker", "/Applications/Docker.app/Contents/Resources/bin/docker"]
+        };
+        known
+            .iter()
             .map(PathBuf::from)
             .find(|p| p.exists())
     })

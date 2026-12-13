@@ -14,6 +14,8 @@ mod explorer;
 mod ext;
 mod formatter;
 mod git;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod instance;
 mod http_client;
 mod icons;
 mod live_server;
@@ -109,6 +111,11 @@ pub fn apply_theme(settings: &Settings, cx: &mut App) {
 }
 
 fn main() {
+    // `QStar --version` (the `qstar -v` command and the updater ask).
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     // Used when building the app bundle: the launcher shipped inside it.
     if std::env::args().any(|a| a == "--print-bundled-launcher") {
         use std::io::Write as _;
@@ -134,6 +141,19 @@ fn main() {
         }
     }
 
+    // Windows starts a new QStar for each opened file: hand the paths to the
+    // one already running (before touching its log) and stop here.
+    #[cfg(windows)]
+    let (from_args, testing) = {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let testing = args.iter().any(|a| a.starts_with("--selftest") || a == "--bench-tabs");
+        let items = std::env::current_dir().map(|cwd| instance::items_from_args(&args, &cwd)).unwrap_or_default();
+        if !testing && instance::forward(&Settings::dir(), &items) {
+            return;
+        }
+        (items, testing)
+    };
+
     // Log to a file as well: a Finder-launched app has nowhere to print.
     let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
     let _ = std::fs::create_dir_all(Settings::dir());
@@ -146,6 +166,19 @@ fn main() {
     // possibly before the window exists; they're queued and delivered.
     let incoming = opener::Incoming::default();
     let (wake_tx, wake_rx) = smol::channel::unbounded::<()>();
+    #[cfg(windows)]
+    {
+        if let Ok(mut q) = incoming.0.lock() {
+            q.extend(from_args);
+        }
+        if !testing {
+            let wake = wake_tx.clone();
+            instance::listen(&Settings::dir(), incoming.clone(), move || {
+                let _ = wake.try_send(());
+            });
+        }
+        update::remove_replaced();
+    }
     let app = gpui_kit::application().with_assets(assets::Assets);
     {
         let incoming = incoming.clone();
@@ -171,7 +204,13 @@ fn main() {
             cx.set_global(incoming.clone());
             cx.spawn(async move |cx| {
                 while wake_rx.recv().await.is_ok() {
-                    let _ = cx.update(|cx| opener::deliver(cx));
+                    let _ = cx.update(|cx| {
+                        // Started again with nothing to open: come to the front.
+                        if cfg!(windows) && cx.try_global::<opener::Incoming>().is_some_and(|q| q.is_empty()) {
+                            opener::bring_to_front(cx);
+                        }
+                        opener::deliver(cx)
+                    });
                 }
             })
             .detach();

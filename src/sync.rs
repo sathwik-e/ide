@@ -15,11 +15,16 @@ use serde_json::{Value, json};
 
 use crate::settings::Settings;
 
-/// iCloud Drive's folder on this Mac, if iCloud Drive is on.
+/// iCloud Drive's folder on this computer, if iCloud Drive is on (on
+/// Windows, through the iCloud app, in the user's folder).
 pub fn icloud_drive() -> Option<PathBuf> {
-    let dir = dirs::home_dir()?.join("Library/Mobile Documents/com~apple~CloudDocs");
+    let home = dirs::home_dir()?;
+    let dir = if cfg!(windows) { home.join("iCloudDrive") } else { home.join("Library/Mobile Documents/com~apple~CloudDocs") };
     dir.is_dir().then_some(dir)
 }
+
+/// What this computer is called in messages.
+const THIS: &str = if cfg!(windows) { "this PC" } else { "this Mac" };
 
 pub fn folder() -> Option<PathBuf> {
     // Tests point sync at a scratch folder instead of iCloud Drive.
@@ -34,13 +39,16 @@ fn now_ms() -> u64 {
 }
 
 fn device() -> String {
-    std::process::Command::new("/usr/sbin/scutil")
-        .args(["--get", "ComputerName"])
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "this Mac".into())
+    let name = if cfg!(windows) {
+        std::env::var("COMPUTERNAME").ok()
+    } else {
+        std::process::Command::new("/usr/sbin/scutil")
+            .args(["--get", "ComputerName"])
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    name.filter(|n| !n.is_empty()).unwrap_or_else(|| THIS.into())
 }
 
 /// Settings that hold secrets, wherever they are: `api_key` today, and the
@@ -155,7 +163,7 @@ pub fn read_remote(dir: &Path) -> Option<Remote> {
 fn write_remote(dir: &Path, settings: &Value) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let doc = json!({
-        "about": "QStar settings shared between your Macs. API keys are not included.",
+        "about": "QStar settings shared between your computers. API keys are not included.",
         "modified": now_ms(),
         "device": device(),
         "settings": settings,
@@ -306,14 +314,18 @@ pub fn status() -> String {
 
 fn status_now() -> String {
     let Some(dir) = folder() else {
-        return "iCloud Drive is off on this Mac. Turn it on in System Settings → Apple Account → iCloud.".into();
+        return if cfg!(windows) {
+            "iCloud Drive isn't set up on this PC. Install iCloud for Windows and turn on iCloud Drive.".into()
+        } else {
+            "iCloud Drive is off on this Mac. Turn it on in System Settings → Apple Account → iCloud.".into()
+        };
     };
     match read_remote(&dir) {
         Some(r) => {
             let ago = crate::ext::git_lines::relative_time((r.modified / 1000) as i64, (now_ms() / 1000) as i64);
-            format!("Last change {ago} on {}. API keys stay on each Mac.", r.device)
+            format!("Last change {ago} on {}. API keys stay on each computer.", r.device)
         }
-        None => "Settings and custom themes sync through iCloud Drive. API keys stay on each Mac.".into(),
+        None => "Settings and custom themes sync through iCloud Drive. API keys stay on each computer.".into(),
     }
 }
 

@@ -1,5 +1,6 @@
 # Push a tag like v0.5.0 to build QStar.app, attach it to a GitHub release
-# and point the Homebrew cask at it.
+# and point the Homebrew cask at it. The Windows build is made and tested at
+# the same time and attached to the same release.
 name: Release
 
 on:
@@ -68,3 +69,31 @@ jobs:
           git add Casks/qstar.rb
           git commit -m "Cask: QStar $GITHUB_REF_NAME"
           git push origin HEAD:main
+
+  windows:
+    uses: ./.github/workflows/windows.yml
+
+  # Attach the Windows zip once the Mac job has created the release. Never
+  # pushes anything to main.
+  windows-publish:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: QStar-windows-x64
+          path: dist
+      - name: Attach the Windows zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NAME="QStar-$VERSION-windows-x64.zip"
+          test -f "dist/$NAME" || { echo "The Windows build made $(ls dist), not $NAME"; exit 1; }
+          # As for the Mac zip: a re-run keeps a zip that's already published.
+          if gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep -qx "$NAME"; then
+            echo "$NAME is already on the release; keeping it."
+          else
+            gh release upload "$GITHUB_REF_NAME" "dist/$NAME" "dist/$NAME.sha256"
+          fi

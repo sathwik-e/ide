@@ -62,6 +62,14 @@ impl Target {
         }
     }
 
+    /// Where the local file `local` is on the server or in the container.
+    fn path_inside(&self, local: &Path) -> Option<String> {
+        match self {
+            Target::Ssh(t) => t.remote_path(local),
+            Target::Container { dc, root, .. } => devcontainer::container_path(dc, root, local),
+        }
+    }
+
     pub fn label(&self) -> String {
         match self {
             Target::Ssh(t) => format!("SSH: {}", t.label()),
@@ -443,6 +451,12 @@ impl Workspace {
         }
     }
 
+    /// Where Run for `path` happens when that's on an SSH server or in a
+    /// container: the file's path there.
+    pub(super) fn remote_run_path(&self, path: &Path) -> Option<String> {
+        self.remote.target.as_ref().filter(|t| path.starts_with(t.root())).and_then(|t| t.path_inside(path))
+    }
+
     /// Run `command` (planned for the local file `path`) on the target.
     /// Returns false when working locally.
     pub(super) fn remote_run(&mut self, path: &Path, command: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -453,7 +467,8 @@ impl Workspace {
         let local_cwd = Some(target.root().to_path_buf())
             .filter(|r| path.starts_with(r))
             .or_else(|| path.parent().map(Path::to_path_buf));
-        let command = crate::runner::for_remote(path, command.to_string());
+        let there = target.path_inside(path).unwrap_or_else(|| path.to_string_lossy().to_string());
+        let command = crate::runner::for_remote(Path::new(&there), command.to_string());
         let command = command.as_str();
         let line = match target {
             Target::Ssh(t) => t.run_line(local_cwd.as_deref(), command),

@@ -844,6 +844,7 @@ mod tests {
         assert_eq!(parse_invite("qstar://nohost/tok"), None);
     }
 
+    #[cfg(unix)]
     fn scratch(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("qstar-collab-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -852,6 +853,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn resolve_stays_inside_the_folder() {
         let base = scratch("resolve");
         let root = base.join("root");

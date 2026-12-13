@@ -53,7 +53,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("f5", StartDebugging, None),
         KeyBinding::new("shift-f5", StopDebugging, None),
-        KeyBinding::new("cmd-shift-f5", RestartDebugging, None),
+        KeyBinding::new(crate::util::shortcut("cmd-shift-f5"), RestartDebugging, None),
         KeyBinding::new("f6", PauseDebugging, None),
         KeyBinding::new("f10", StepOver, None),
         KeyBinding::new("f11", StepInto, None),
@@ -1381,9 +1381,9 @@ impl Workspace {
             })
             .child(tool("dbg-over", Lucide::Redo2, "Step Over (F10)", paused).on_click(cx.listener(|this, _, window, cx| this.dbg_command("next", window, cx))))
             .child(tool("dbg-into", Lucide::ArrowDownToLine, "Step Into (F11)", paused).on_click(cx.listener(|this, _, window, cx| this.dbg_command("stepIn", window, cx))))
-            .child(tool("dbg-out", Lucide::ArrowUpFromLine, "Step Out (⇧F11)", paused).on_click(cx.listener(|this, _, window, cx| this.dbg_command("stepOut", window, cx))))
-            .child(tool("dbg-restart", Lucide::RotateCcw, "Restart (⇧⌘F5)", session.is_some()).on_click(cx.listener(|this, _, window, cx| this.dbg_restart(window, cx))))
-            .child(tool("dbg-stop", Lucide::Square, "Stop (⇧F5)", session.is_some()).on_click(cx.listener(|this, _, _, cx| this.dbg_stop(cx))))
+            .child(tool("dbg-out", Lucide::ArrowUpFromLine, crate::util::keys("Step Out (⇧F11)"), paused).on_click(cx.listener(|this, _, window, cx| this.dbg_command("stepOut", window, cx))))
+            .child(tool("dbg-restart", Lucide::RotateCcw, crate::util::keys("Restart (⇧⌘F5)"), session.is_some()).on_click(cx.listener(|this, _, window, cx| this.dbg_restart(window, cx))))
+            .child(tool("dbg-stop", Lucide::Square, crate::util::keys("Stop (⇧F5)"), session.is_some()).on_click(cx.listener(|this, _, _, cx| this.dbg_stop(cx))))
             .child(div().w(px(1.)).h(px(14.)).mx_1p5().bg(theme.border))
             .child(
                 div()

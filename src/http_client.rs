@@ -450,7 +450,7 @@ impl Render for HttpPanel {
                     .icon(Lucide::Send)
                     .label("Send")
                     .loading(self.sending)
-                    .tooltip("Send (⌘↩)")
+                    .tooltip(crate::util::keys("Send (⌘↩)"))
                     .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
             )
             .child(
@@ -532,7 +532,7 @@ impl Render for HttpPanel {
                 .gap_1()
                 .text_color(theme.muted_foreground)
                 .child(div().text_sm().child("No response yet"))
-                .child(div().text_xs().opacity(0.7).child("⌘↩ to send"))
+                .child(div().text_xs().opacity(0.7).child(crate::util::keys("⌘↩ to send")))
                 .into_any_element()
         } else if self.response_tab == ResponseTab::Headers {
             let headers = self.response.as_ref().map(|r| r.headers.clone()).unwrap_or_default();

@@ -367,7 +367,7 @@ pub struct GitPanel {
 
 impl GitPanel {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let message = cx.new(|cx| InputState::new(window, cx).placeholder("Message (⌘↩ to commit)"));
+        let message = cx.new(|cx| InputState::new(window, cx).placeholder(crate::util::keys("Message (⌘↩ to commit)")));
         let sub = cx.subscribe_in(&message, window, |this, _, event, window, cx| {
             if let InputEvent::PressEnter { secondary: true, .. } = event {
                 this.commit(window, cx);
@@ -776,6 +776,7 @@ global\0filter.mine.clean\nz\0local\0filter.flag\0";
     /// in its name, plus an external diff and a textconv driver) must not
     /// get them run by anything QStar does on its own.
     #[core::prelude::v1::test]
+    #[cfg(unix)]
     fn background_git_runs_nothing_from_the_repository() {
         let dir = std::env::temp_dir().join(format!("qstar-git-trap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

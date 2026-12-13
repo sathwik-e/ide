@@ -18,10 +18,10 @@ actions!(split, [SplitEditor, FocusLeftEditor, FocusRightEditor, MoveTabToOtherS
 
 pub fn key_bindings() -> Vec<KeyBinding> {
     vec![
-        KeyBinding::new("cmd-\\", SplitEditor, None),
-        KeyBinding::new("cmd-1", FocusLeftEditor, None),
-        KeyBinding::new("cmd-2", FocusRightEditor, None),
-        KeyBinding::new("cmd-k cmd-\\", CloseSplit, None),
+        KeyBinding::new(crate::util::shortcut("cmd-\\"), SplitEditor, None),
+        KeyBinding::new(crate::util::shortcut("cmd-1"), FocusLeftEditor, None),
+        KeyBinding::new(crate::util::shortcut("cmd-2"), FocusRightEditor, None),
+        KeyBinding::new(crate::util::shortcut("cmd-k cmd-\\"), CloseSplit, None),
     ]
 }
 
@@ -189,7 +189,7 @@ impl Workspace {
                 .xsmall()
                 .ghost()
                 .icon(Lucide::Columns2)
-                .tooltip("Split Editor (⌘\\)")
+                .tooltip(crate::util::keys("Split Editor (⌘\\)"))
                 .on_click(cx.listener(|this, _, window, cx| this.split_editor(window, cx)))
                 .into_any_element();
         }
@@ -198,7 +198,7 @@ impl Workspace {
                 .xsmall()
                 .ghost()
                 .icon(Lucide::X)
-                .tooltip("Close Split (⌘K ⌘\\)")
+                .tooltip(crate::util::keys("Close Split (⌘K ⌘\\)"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.unsplit();
                     if let Some(ix) = this.pane_active[0].and_then(|id| this.buffers.iter().position(|b| b.id == id)) {
@@ -230,7 +230,7 @@ impl Workspace {
                         .gap_3()
                         .text_xs()
                         .text_color(theme.muted_foreground.opacity(0.7))
-                        .child("⌘P Go to File")
+                        .child(crate::util::keys("⌘P Go to File"))
                         .child("or drag a tab"),
                 )
                 .into_any_element(),

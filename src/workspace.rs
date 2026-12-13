@@ -144,61 +144,61 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(split_glue::key_bindings());
     cx.bind_keys(debug_glue::key_bindings());
     cx.bind_keys([
-        KeyBinding::new("cmd-shift-n", NewWindow, None),
-        KeyBinding::new("cmd-o", OpenFolder, None),
-        KeyBinding::new("cmd-shift-o", GoToSymbol, None),
-        KeyBinding::new("cmd-n", NewFile, None),
-        KeyBinding::new("cmd-s", Save, None),
-        KeyBinding::new("cmd-alt-s", SaveAll, None),
-        KeyBinding::new("cmd-w", CloseTab, None),
-        KeyBinding::new("cmd-p", QuickOpen, None),
-        KeyBinding::new("cmd-shift-p", CommandPalette, None),
+        KeyBinding::new(crate::util::shortcut("cmd-shift-n"), NewWindow, None),
+        KeyBinding::new(crate::util::shortcut("cmd-o"), OpenFolder, None),
+        KeyBinding::new(crate::util::shortcut("cmd-shift-o"), GoToSymbol, None),
+        KeyBinding::new(crate::util::shortcut("cmd-n"), NewFile, None),
+        KeyBinding::new(crate::util::shortcut("cmd-s"), Save, None),
+        KeyBinding::new(crate::util::shortcut("cmd-alt-s"), SaveAll, None),
+        KeyBinding::new(crate::util::shortcut("cmd-w"), CloseTab, None),
+        KeyBinding::new(crate::util::shortcut("cmd-p"), QuickOpen, None),
+        KeyBinding::new(crate::util::shortcut("cmd-shift-p"), CommandPalette, None),
         KeyBinding::new("ctrl-g", GoToLine, None),
-        KeyBinding::new("cmd-b", ToggleSidebar, None),
-        KeyBinding::new("cmd-shift-e", ShowExplorer, None),
-        KeyBinding::new("cmd-shift-f", FindInFiles, None),
-        KeyBinding::new("cmd-j", ToggleTerminal, None),
+        KeyBinding::new(crate::util::shortcut("cmd-b"), ToggleSidebar, None),
+        KeyBinding::new(crate::util::shortcut("cmd-shift-e"), ShowExplorer, None),
+        KeyBinding::new(crate::util::shortcut("cmd-shift-f"), FindInFiles, None),
+        KeyBinding::new(crate::util::shortcut("cmd-j"), ToggleTerminal, None),
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("ctrl-shift-`", NewTerminal, None),
-        KeyBinding::new("cmd-shift-b", ToggleBrowser, None),
-        KeyBinding::new("cmd-alt-h", ToggleHttp, None),
-        KeyBinding::new("cmd-i", ToggleAi, None),
+        KeyBinding::new(crate::util::shortcut("cmd-shift-b"), ToggleBrowser, None),
+        KeyBinding::new(crate::util::shortcut("cmd-alt-h"), ToggleHttp, None),
+        KeyBinding::new(crate::util::shortcut("cmd-i"), ToggleAi, None),
         KeyBinding::new("ctrl-alt-n", RunFile, None),
-        KeyBinding::new("cmd-r", RunFile, None),
+        KeyBinding::new(crate::util::shortcut("cmd-r"), RunFile, None),
         KeyBinding::new("shift-alt-f", FormatDocument, None),
         KeyBinding::new("alt-l", ToggleLiveServer, None),
-        KeyBinding::new("cmd-,", OpenSettings, None),
+        KeyBinding::new(crate::util::shortcut("cmd-,"), OpenSettings, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PrevTab, None),
-        KeyBinding::new("cmd-alt-right", NextTab, None),
-        KeyBinding::new("cmd-alt-left", PrevTab, None),
+        KeyBinding::new(crate::util::shortcut("cmd-alt-right"), NextTab, None),
+        KeyBinding::new(crate::util::shortcut("cmd-alt-left"), PrevTab, None),
         KeyBinding::new("alt-z", ToggleSoftWrap, None),
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-enter", crate::http_client::SendRequest, Some("HttpPanel")),
-        KeyBinding::new("cmd-shift-t", ReopenClosedTab, None),
-        KeyBinding::new("cmd-=", ZoomIn, None),
-        KeyBinding::new("cmd-+", ZoomIn, None),
-        KeyBinding::new("cmd--", ZoomOut, None),
-        KeyBinding::new("cmd-0", ZoomReset, None),
-        KeyBinding::new("cmd-shift-v", ToggleMarkdownPreview, None),
-        KeyBinding::new("cmd-alt-r", RunTask, None),
-        KeyBinding::new("cmd-k cmd-s", ShowShortcuts, None),
-        KeyBinding::new("cmd-k z", ToggleZenMode, None),
+        KeyBinding::new(crate::util::shortcut("cmd-q"), Quit, None),
+        KeyBinding::new(crate::util::shortcut("cmd-enter"), crate::http_client::SendRequest, Some("HttpPanel")),
+        KeyBinding::new(crate::util::shortcut("cmd-shift-t"), ReopenClosedTab, None),
+        KeyBinding::new(crate::util::shortcut("cmd-="), ZoomIn, None),
+        KeyBinding::new(crate::util::shortcut("cmd-+"), ZoomIn, None),
+        KeyBinding::new(crate::util::shortcut("cmd--"), ZoomOut, None),
+        KeyBinding::new(crate::util::shortcut("cmd-0"), ZoomReset, None),
+        KeyBinding::new(crate::util::shortcut("cmd-shift-v"), ToggleMarkdownPreview, None),
+        KeyBinding::new(crate::util::shortcut("cmd-alt-r"), RunTask, None),
+        KeyBinding::new(crate::util::shortcut("cmd-k cmd-s"), ShowShortcuts, None),
+        KeyBinding::new(crate::util::shortcut("cmd-k z"), ToggleZenMode, None),
         KeyBinding::new("ctrl-shift-g", ShowSourceControl, None),
-        KeyBinding::new("cmd-shift-m", ShowProblems, None),
-        KeyBinding::new("cmd-alt-i", ToggleInspector, None),
+        KeyBinding::new(crate::util::shortcut("cmd-shift-m"), ShowProblems, None),
+        KeyBinding::new(crate::util::shortcut("cmd-alt-i"), ToggleInspector, None),
         // Editor commands, bound in the code editor's context so they win over
         // the engine's defaults where they overlap.
-        KeyBinding::new("cmd-/", ToggleComment, Some(EDITOR_CTX)),
+        KeyBinding::new(crate::util::shortcut("cmd-/"), ToggleComment, Some(EDITOR_CTX)),
         KeyBinding::new("alt-up", MoveLineUp, Some(EDITOR_CTX)),
         KeyBinding::new("alt-down", MoveLineDown, Some(EDITOR_CTX)),
         KeyBinding::new("shift-alt-up", DuplicateLineUp, Some(EDITOR_CTX)),
         KeyBinding::new("shift-alt-down", DuplicateLineDown, Some(EDITOR_CTX)),
-        KeyBinding::new("cmd-shift-k", DeleteLine, Some(EDITOR_CTX)),
-        KeyBinding::new("cmd-d", SelectNextOccurrence, Some(EDITOR_CTX)),
+        KeyBinding::new(crate::util::shortcut("cmd-shift-k"), DeleteLine, Some(EDITOR_CTX)),
+        KeyBinding::new(crate::util::shortcut("cmd-d"), SelectNextOccurrence, Some(EDITOR_CTX)),
         KeyBinding::new("f12", gpui_kit::component::input::GoToDefinition, Some(EDITOR_CTX)),
-        KeyBinding::new("cmd-alt-f", gpui_kit::component::input::Replace, Some(EDITOR_CTX)),
-        KeyBinding::new("cmd-shift-f", FindInFiles, Some(EDITOR_CTX)),
+        KeyBinding::new(crate::util::shortcut("cmd-alt-f"), gpui_kit::component::input::Replace, Some(EDITOR_CTX)),
+        KeyBinding::new(crate::util::shortcut("cmd-shift-f"), FindInFiles, Some(EDITOR_CTX)),
     ]);
 }
 
@@ -869,7 +869,7 @@ impl Workspace {
         }
         self.files_index.clear();
         if let (Some(r), Some(term)) = (root.as_ref(), self.terminals.first().cloned()) {
-            let cd = format!("cd '{}'", r.to_string_lossy().replace('\'', "'\\''"));
+            let cd = runner::Shell::LOCAL.cd(r);
             term.update(cx, |t, _| t.run(&cd, true));
         }
         self.branch = root.as_deref().and_then(read_branch);
@@ -1312,7 +1312,7 @@ impl Workspace {
                                 .justify_between()
                                 .text_sm()
                                 .child(div().child(*label))
-                                .child(div().text_color(theme.muted_foreground).child(*keys))
+                                .child(div().text_color(theme.muted_foreground).child(crate::util::keys(keys)))
                         }))
                 })),
             )
@@ -2076,7 +2076,13 @@ impl Workspace {
             self.save_buffer(ix, false, window, cx);
         }
         let settings = Settings::get(cx).clone();
-        let command = match runner::plan(&path, &settings.runner_executor_map) {
+        // On an SSH server or in a container the command is for its shell,
+        // with the file's path there.
+        let planned = match self.remote_run_path(&path) {
+            Some(there) => runner::plan_remote(&path, &there, &settings.runner_executor_map),
+            None => runner::plan(&path, &settings.runner_executor_map),
+        };
+        let command = match planned {
             Some(runner::RunPlan::Live) => return self.start_live(Some(path), window, cx),
             Some(runner::RunPlan::Preview) => {
                 if self.tool != Some(Tool::Preview) {
@@ -2150,10 +2156,10 @@ impl Workspace {
                 t
             }
         };
-        let cd = cwd
-            .map(|d| format!("cd '{}' && ", d.to_string_lossy().replace('\'', "'\\''")))
-            .unwrap_or_default();
-        let line = format!("{cd}{command}");
+        let line = match cwd {
+            Some(dir) => runner::Shell::LOCAL.in_dir(&dir, &command),
+            None => command,
+        };
         term.update(cx, |t, _| t.run(&line, settings.runner_clear_before_run));
         // Keep typing focus in the terminal so programs can read input.
         term.focus_handle(cx).focus(window, cx);
@@ -2623,7 +2629,7 @@ impl Workspace {
                 h_flex()
                     .gap_2()
                     .child(capsule().child(
-                        tool("tb-sidebar", Lucide::PanelLeft, self.sidebar_visible, "Sidebar  ⌘B").on_click(cx.listener(|this, _, _, cx| {
+                        tool("tb-sidebar", Lucide::PanelLeft, self.sidebar_visible, crate::util::keys("Sidebar  ⌘B")).on_click(cx.listener(|this, _, _, cx| {
                             this.sidebar_visible = !this.sidebar_visible;
                             cx.notify();
                         })),
@@ -2678,7 +2684,7 @@ impl Workspace {
                                     .small()
                                     .icon(Lucide::Play)
                                     .label("Run")
-                                    .tooltip("Run File  ⌘R")
+                                    .tooltip(crate::util::keys("Run File  ⌘R"))
                                     .on_click(cx.listener(|this, _, window, cx| this.run_file(window, cx))),
                             )
                         })
@@ -2693,7 +2699,7 @@ impl Workspace {
                                         Some(l) => format!("Live :{}", l.port),
                                         None => "Preview".to_string(),
                                     })
-                                    .tooltip(if self.live.is_some() { "Stop Live Server  ⌥L" } else { "Go Live  ⌥L" })
+                                    .tooltip(if self.live.is_some() { crate::util::keys("Stop Live Server  ⌥L") } else { crate::util::keys("Go Live  ⌥L") })
                                     .on_click(cx.listener(|this, _, window, cx| this.toggle_live(window, cx))),
                             )
                         })
@@ -2706,7 +2712,7 @@ impl Workspace {
                                     .icon(Lucide::GitBranch)
                                     .label(label)
                                     .selected(self.sidebar_mode == SidebarMode::Git && self.sidebar_visible)
-                                    .tooltip("Source Control  ⌃⇧G")
+                                    .tooltip(crate::util::keys("Source Control  ⌃⇧G"))
                                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowSourceControl), cx)),
                             )
                         })
@@ -2729,16 +2735,16 @@ impl Workspace {
                     .pr_3()
                     .child(
                         capsule()
-                            .child(tool("tb-term", Lucide::SquareTerminal, self.terminal_visible, "Terminal  ⌘J").on_click(cx.listener(|this, _, window, cx| this.toggle_terminal(window, cx))))
-                            .child(tool("tb-inspector", Lucide::PanelRight, self.tool == Some(Tool::Inspector), "Inspector  ⌥⌘I").on_click(cx.listener(|this, _, window, cx| this.show_tool(Tool::Inspector, window, cx))))
-                            .child(tool("tb-browser", Lucide::Globe, self.tool == Some(Tool::Browser), "Browser  ⇧⌘B").on_click(cx.listener(|this, _, window, cx| this.show_tool(Tool::Browser, window, cx))))
-                            .child(tool("tb-http", Lucide::Send, self.tool == Some(Tool::Http), "HTTP Client  ⌥⌘H").on_click(cx.listener(|this, _, window, cx| this.show_tool(Tool::Http, window, cx))))
+                            .child(tool("tb-term", Lucide::SquareTerminal, self.terminal_visible, crate::util::keys("Terminal  ⌘J")).on_click(cx.listener(|this, _, window, cx| this.toggle_terminal(window, cx))))
+                            .child(tool("tb-inspector", Lucide::PanelRight, self.tool == Some(Tool::Inspector), crate::util::keys("Inspector  ⌥⌘I")).on_click(cx.listener(|this, _, window, cx| this.show_tool(Tool::Inspector, window, cx))))
+                            .child(tool("tb-browser", Lucide::Globe, self.tool == Some(Tool::Browser), crate::util::keys("Browser  ⇧⌘B")).on_click(cx.listener(|this, _, window, cx| this.show_tool(Tool::Browser, window, cx))))
+                            .child(tool("tb-http", Lucide::Send, self.tool == Some(Tool::Http), crate::util::keys("HTTP Client  ⌥⌘H")).on_click(cx.listener(|this, _, window, cx| this.show_tool(Tool::Http, window, cx))))
                             .when(ai_on, |d| {
-                                d.child(tool("tb-ai", Lucide::Sparkles, self.tool == Some(Tool::Ai), "Assistant  ⌘I").on_click(cx.listener(|this, _, window, cx| this.show_tool(Tool::Ai, window, cx))))
+                                d.child(tool("tb-ai", Lucide::Sparkles, self.tool == Some(Tool::Ai), crate::util::keys("Assistant  ⌘I")).on_click(cx.listener(|this, _, window, cx| this.show_tool(Tool::Ai, window, cx))))
                             }),
                     )
                     .child(capsule().child(
-                        tool("tb-settings", Lucide::Settings, settings_open, "Settings  ⌘,").on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
+                        tool("tb-settings", Lucide::Settings, settings_open, crate::util::keys("Settings  ⌘,")).on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
                     )),
             )
     }
@@ -2807,13 +2813,13 @@ impl Workspace {
                         d.child(
                             h_flex()
                                 .gap(px(1.))
-                                .child(mode_btn("sb-mode-files", Lucide::Files, SidebarMode::Files, "Explorer  ⇧⌘E").on_click(
+                                .child(mode_btn("sb-mode-files", Lucide::Files, SidebarMode::Files, crate::util::keys("Explorer  ⇧⌘E")).on_click(
                                     cx.listener(|this, _, _, cx| {
                                         this.sidebar_mode = SidebarMode::Files;
                                         cx.notify();
                                     }),
                                 ))
-                                .child(mode_btn("sb-mode-search", Lucide::Search, SidebarMode::Search, "Search  ⇧⌘F").on_click(
+                                .child(mode_btn("sb-mode-search", Lucide::Search, SidebarMode::Search, crate::util::keys("Search  ⇧⌘F")).on_click(
                                     cx.listener(|this, _, window, cx| {
                                         this.sidebar_mode = SidebarMode::Search;
                                         let q = this.search.read(cx).input();
@@ -2824,7 +2830,7 @@ impl Workspace {
                                 .child(
                                     div()
                                         .relative()
-                                        .child(mode_btn("sb-mode-git", Lucide::GitBranch, SidebarMode::Git, "Source Control  ⌃⇧G").on_click(
+                                        .child(mode_btn("sb-mode-git", Lucide::GitBranch, SidebarMode::Git, crate::util::keys("Source Control  ⌃⇧G")).on_click(
                                             cx.listener(|this, _, _, cx| {
                                                 this.sidebar_mode = SidebarMode::Git;
                                                 this.git.update(cx, |g, cx| g.refresh(cx));
@@ -3032,11 +3038,11 @@ impl Workspace {
             .child(
                 v_flex()
                     .gap_2p5()
-                    .child(hint("⌘P", "Go to File"))
-                    .child(hint("⇧⌘P", "Commands"))
-                    .child(hint("⌘N", "New File"))
-                    .child(hint("⇧⌘N", "New Window"))
-                    .child(hint("⌘J", "Terminal")),
+                    .child(hint(crate::util::keys("⌘P"), "Go to File"))
+                    .child(hint(crate::util::keys("⇧⌘P"), "Commands"))
+                    .child(hint(crate::util::keys("⌘N"), "New File"))
+                    .child(hint(crate::util::keys("⇧⌘N"), "New Window"))
+                    .child(hint(crate::util::keys("⌘J"), "Terminal")),
             )
             .when(!has_root && !recent.is_empty(), |d| {
                 d.child(
@@ -3358,7 +3364,7 @@ impl Workspace {
                             .ghost()
                             .xsmall()
                             .icon(IconName::Plus)
-                            .tooltip("New Terminal  ⌃⇧`")
+                            .tooltip(crate::util::keys("New Terminal  ⌃⇧`"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.new_terminal(None, window, cx);
                             })),
@@ -3369,7 +3375,7 @@ impl Workspace {
                             .ghost()
                             .xsmall()
                             .icon(IconName::ChevronDown)
-                            .tooltip("Hide  ⌘J")
+                            .tooltip(crate::util::keys("Hide  ⌘J"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.terminal_visible = false;
                                 cx.notify();
@@ -3754,7 +3760,7 @@ impl Workspace {
                         .child(gpui_kit::component::Icon::new(Lucide::TextWrap).size(px(12.)))
                         .child("Wrap")
                         .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("Word Wrap  ⌥Z").build(window, cx)
+                            gpui_kit::component::tooltip::Tooltip::new(crate::util::keys("Word Wrap  ⌥Z")).build(window, cx)
                         })
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSoftWrap), cx))
                         .into_any_element(),
@@ -3787,7 +3793,7 @@ impl Workspace {
                     .format_error
                     .clone()
                     .map(|e| format!("Formatting failed: {}", e.lines().next().unwrap_or("")))
-                    .unwrap_or_else(|| "Format Document  ⇧⌥F".into())
+                    .unwrap_or_else(|| crate::util::keys("Format Document  ⇧⌥F").into())
                     .into();
                 right.push(
                     item("sb-fmt")
@@ -3833,7 +3839,7 @@ impl Workspace {
                     .child(gpui_kit::component::Icon::new(Lucide::RadioTower).size(px(12.)))
                     .child("Go Live")
                     .tooltip(|window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new("Start Live Server  ⌥L").build(window, cx)
+                        gpui_kit::component::tooltip::Tooltip::new(crate::util::keys("Start Live Server  ⌥L")).build(window, cx)
                     })
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_live(window, cx)))
                     .into_any_element(),
@@ -3894,7 +3900,7 @@ impl Workspace {
                                 .child(branch)
                                 .when(changes > 0, |d| d.child(format!("· {changes}")))
                                 .tooltip(|window, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new("Source Control  ⌃⇧G").build(window, cx)
+                                    gpui_kit::component::tooltip::Tooltip::new(crate::util::keys("Source Control  ⌃⇧G")).build(window, cx)
                                 })
                                 .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowSourceControl), cx)),
                         )
@@ -3908,7 +3914,7 @@ impl Workspace {
                                 .child(gpui_kit::component::Icon::new(IconName::TriangleAlert).size(px(12.)))
                                 .child(warnings.to_string())
                                 .tooltip(|window, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new("Problems  ⇧⌘M").build(window, cx)
+                                    gpui_kit::component::tooltip::Tooltip::new(crate::util::keys("Problems  ⇧⌘M")).build(window, cx)
                                 })
                                 .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowProblems), cx)),
                         )

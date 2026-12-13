@@ -8,6 +8,10 @@ pub struct ProjectTask {
     pub command: String,
 }
 
+/// Windows names the Python command `python` (`python3` there is usually
+/// only the Microsoft Store stand-in).
+const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
+
 fn task(label: impl Into<String>, command: impl Into<String>) -> ProjectTask {
     ProjectTask { label: label.into(), command: command.into() }
 }
@@ -16,7 +20,7 @@ fn task(label: impl Into<String>, command: impl Into<String>) -> ProjectTask {
 /// the label shows the name as written; the command quotes it, so a name
 /// like `test;curl …|sh` is only ever a name.
 fn named(runner: &str, name: &str) -> ProjectTask {
-    task(format!("{runner} {name}"), format!("{runner} {}", crate::runner::shell_quote(name)))
+    task(format!("{runner} {name}"), format!("{runner} {}", crate::runner::Shell::LOCAL.quote(name)))
 }
 
 pub fn detect(root: &Path) -> Vec<ProjectTask> {
@@ -86,10 +90,10 @@ pub fn detect(root: &Path) -> Vec<ProjectTask> {
 
     if root.join("pyproject.toml").exists() || root.join("requirements.txt").exists() {
         if root.join("requirements.txt").exists() {
-            out.push(task("pip install -r requirements.txt", "python3 -m pip install -r requirements.txt"));
+            out.push(task("pip install -r requirements.txt", format!("{PYTHON} -m pip install -r requirements.txt")));
         }
         if root.join("tests").is_dir() || root.join("pytest.ini").exists() {
-            out.push(task("pytest", "python3 -m pytest"));
+            out.push(task("pytest", format!("{PYTHON} -m pytest")));
         }
     }
 

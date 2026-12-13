@@ -458,7 +458,7 @@ impl Render for SettingsView {
                     )
                     .child(
                         section("Editor", cx)
-                            .child(row("Word wrap", "Wrap long lines to the window  ⌥Z", toggle("set-wrap", s.soft_wrap, |s, v| s.soft_wrap = v), cx))
+                            .child(row("Word wrap", crate::util::keys("Wrap long lines to the window  ⌥Z"), toggle("set-wrap", s.soft_wrap, |s, v| s.soft_wrap = v), cx))
                             .child(row("Rainbow indent guides", "Color each indentation level", toggle("set-rainbow", s.rainbow_indent, |s, v| s.rainbow_indent = v), cx))
                             .child(row("Line numbers", "Show the gutter", toggle("set-lines", s.line_numbers, |s, v| s.line_numbers = v), cx))
                             .child(row(
@@ -525,13 +525,17 @@ impl Render for SettingsView {
                     )
                     .child(
                         section("Code Runner", cx)
-                            .child(row("Save before running", "Saves the file when you press ⌘R", toggle("set-run-save", s.runner_save_before_run, |s, v| s.runner_save_before_run = v), cx))
+                            .child(row("Save before running", crate::util::keys("Saves the file when you press ⌘R"), toggle("set-run-save", s.runner_save_before_run, |s, v| s.runner_save_before_run = v), cx))
                             .child(row("Clear terminal before running", "Start each run with a clean screen", toggle("set-run-clear", s.runner_clear_before_run, |s, v| s.runner_clear_before_run = v), cx)),
                     )
                     .child(
                         section("Sync", cx).child(row(
-                            "Sync settings across your Macs",
-                            "Settings and custom themes, through iCloud Drive. API keys stay on each Mac.",
+                            if cfg!(windows) { "Sync settings across your computers" } else { "Sync settings across your Macs" },
+                            if cfg!(windows) {
+                                "Settings and custom themes, through iCloud Drive (iCloud for Windows). API keys stay on each computer."
+                            } else {
+                                "Settings and custom themes, through iCloud Drive. API keys stay on each Mac."
+                            },
                             Switch::new("set-sync").checked(s.sync).on_click(|value: &bool, _, cx| {
                                 let on = *value;
                                 Settings::update(cx, |s| s.sync = on);
@@ -556,7 +560,7 @@ impl Render for SettingsView {
                     .child(
                         section("Assistant", cx).child(row(
                             "Enable AI assistant",
-                            "Optional. Claude, ChatGPT or Gemini with your own key  ⌘I",
+                            crate::util::keys("Optional. Claude, ChatGPT or Gemini with your own key  ⌘I"),
                             toggle("set-ai", s.ai.enabled, |s, v| s.ai.enabled = v),
                             cx,
                         )),

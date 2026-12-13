@@ -410,9 +410,12 @@ mod tests {
         assert_eq!(percent_decode("/%a€"), "/%a€");
         assert_eq!(percent_decode("/caf%C3%A9"), "/café");
     }
+    #[cfg(unix)]
     use std::io::{Read, Write};
+    #[cfg(unix)]
     use std::net::TcpStream;
 
+    #[cfg(unix)]
     fn get(port: u16, path: &str) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
         write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").unwrap();
@@ -422,6 +425,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn serves_injects_and_reloads() {
         let dir = std::env::temp_dir().join(format!("ide-live-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("sub dir")).unwrap();

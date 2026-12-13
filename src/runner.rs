@@ -32,7 +32,7 @@ pub struct MissingTool {
 /// (command template, required tool, install hint)
 type Runner = (&'static str, &'static str, &'static str);
 
-fn by_extension(ext: &str) -> Option<Runner> {
+fn posix_by_extension(ext: &str) -> Option<Runner> {
     Some(match ext {
         // scripting
         "py" | "pyw" => ("python3 -u $file", "python3", "brew install python"),
@@ -127,7 +127,7 @@ fn by_extension(ext: &str) -> Option<Runner> {
 }
 
 /// Project files that have a natural "run".
-fn by_file_name(name: &str) -> Option<Runner> {
+fn posix_by_file_name(name: &str) -> Option<Runner> {
     Some(match name {
         "makefile" | "gnumakefile" => ("cd $dir && make", "make", "xcode-select --install"),
         "justfile" => ("cd $dir && just", "just", "brew install just"),
@@ -149,6 +149,255 @@ fn by_file_name(name: &str) -> Option<Runner> {
     })
 }
 
+// Windows: commands for PowerShell (QStar's terminal there), Windows
+// program names (`python`, `gcc`, `.exe` outputs) and winget installs.
+// Steps joined by ` && ` run only while the previous one succeeded; each
+// word holding a placeholder is quoted as a whole (`$fileNameWithoutExt.exe`
+// becomes `'my app.exe'`).
+const WINGET_NODE: &str = "winget install -e --id OpenJS.NodeJS.LTS";
+const WINGET_PYTHON: &str = "winget install -e --id Python.Python.3.13";
+const WINGET_GCC: &str = "winget install -e --id BrechtSanders.WinLibs.POSIX.UCRT";
+const WINGET_RUST: &str = "winget install -e --id Rustlang.Rustup";
+const WINGET_DOTNET: &str = "winget install -e --id Microsoft.DotNet.SDK.8";
+const WINGET_DOCKER: &str = "winget install -e --id Docker.DockerDesktop";
+
+fn windows_by_extension(ext: &str) -> Option<Runner> {
+    Some(match ext {
+        // scripting
+        "py" | "pyw" => ("python -u $file", "python", WINGET_PYTHON),
+        "js" | "mjs" | "cjs" => ("node $file", "node", WINGET_NODE),
+        "ts" | "mts" | "cts" | "tsx" | "jsx" => ("npx --yes tsx $file", "npx", WINGET_NODE),
+        "rb" => ("ruby $file", "ruby", "winget install -e --id RubyInstallerTeam.Ruby.3.4"),
+        "php" => ("php $file", "php", "winget install -e --id PHP.PHP.8.4"),
+        "pl" | "pm" => ("perl $file", "perl", "winget install -e --id StrawberryPerl.StrawberryPerl"),
+        "lua" => ("lua $file", "lua", "winget install -e --id DEVCOM.Lua"),
+        "sh" | "bash" => ("bash $file", "bash", "winget install -e --id Git.Git"),
+        "nu" => ("nu $file", "nu", "winget install -e --id Nushell.Nushell"),
+        "ps1" => ("powershell -NoProfile -ExecutionPolicy Bypass -File $file", "powershell", ""),
+        "r" => ("Rscript $file", "Rscript", "winget install -e --id RProject.R"),
+        "jl" => ("julia $file", "julia", "winget install -e --id Julialang.Julia"),
+        "coffee" => ("npx --yes coffee $file", "npx", WINGET_NODE),
+        "ipynb" => (
+            "jupyter nbconvert --to notebook --execute --stdout $file > $null && Write-Output 'Notebook ran successfully'",
+            "jupyter",
+            "pip install jupyter",
+        ),
+        // compiled to a program in the file's folder
+        "c" => ("Set-Location -LiteralPath $dir && gcc $fileName -o $fileNameWithoutExt.exe && .\\$fileNameWithoutExt.exe", "gcc", WINGET_GCC),
+        "cpp" | "cc" | "cxx" | "c++" => (
+            "Set-Location -LiteralPath $dir && g++ -std=c++20 $fileName -o $fileNameWithoutExt.exe && .\\$fileNameWithoutExt.exe",
+            "g++",
+            WINGET_GCC,
+        ),
+        "rs" => ("Set-Location -LiteralPath $dir && rustc $fileName -o $fileNameWithoutExt.exe && .\\$fileNameWithoutExt.exe", "rustc", WINGET_RUST),
+        "go" => ("go run $file", "go", "winget install -e --id GoLang.Go"),
+        "swift" => ("swift $file", "swift", "winget install -e --id Swift.Toolchain"),
+        "java" => ("java $file", "java", "winget install -e --id EclipseAdoptium.Temurin.21.JDK"),
+        "kt" => (
+            "Set-Location -LiteralPath $dir && kotlinc $fileName -include-runtime -d $fileNameWithoutExt.jar && java -jar $fileNameWithoutExt.jar",
+            "kotlinc",
+            "",
+        ),
+        "kts" => ("kotlinc -script $file", "kotlinc", ""),
+        "scala" | "sc" => ("scala-cli run $file", "scala-cli", "winget install -e --id VirtusLab.ScalaCLI"),
+        "dart" => ("dart run $file", "dart", "winget install -e --id Google.DartSDK"),
+        "cs" | "csx" => ("dotnet script $file", "dotnet", "winget install -e --id Microsoft.DotNet.SDK.8; dotnet tool install -g dotnet-script"),
+        "fs" | "fsx" => ("dotnet fsi $file", "dotnet", WINGET_DOTNET),
+        "hs" | "lhs" => ("runghc $file", "runghc", ""),
+        "ml" => ("ocaml $file", "ocaml", "winget install -e --id OCaml.opam"),
+        "clj" | "cljc" => ("clojure -M $file", "clojure", ""),
+        "ex" | "exs" => ("elixir $file", "elixir", ""),
+        "erl" => ("escript $file", "escript", "winget install -e --id Erlang.ErlangOTP"),
+        "gleam" => ("Set-Location -LiteralPath $dir && gleam run", "gleam", "winget install -e --id Gleam.Gleam"),
+        "nim" => ("nim compile --verbosity:0 --hints:off --run $file", "nim", "winget install -e --id nim.nim"),
+        "zig" => ("zig run $file", "zig", "winget install -e --id zig.zig"),
+        "rkt" => ("racket $file", "racket", "winget install -e --id Racket.Racket"),
+        "lisp" | "lsp" | "cl" => ("sbcl --script $file", "sbcl", "winget install -e --id SBCL.SBCL"),
+        "el" => ("emacs --script $file", "emacs", "winget install -e --id GNU.Emacs"),
+        "ll" => ("lli $file", "lli", "winget install -e --id LLVM.LLVM"),
+        "wat" | "wasm" => ("wasmtime $file", "wasmtime", "winget install -e --id BytecodeAlliance.Wasmtime"),
+        // data & documents
+        "sql" => ("Get-Content -Raw -LiteralPath $file | sqlite3 :memory:", "sqlite3", "winget install -e --id SQLite.SQLite"),
+        "json" => ("python -m json.tool $file", "python", WINGET_PYTHON),
+        "tex" => (
+            "Set-Location -LiteralPath $dir && latexmk -pdf -interaction=nonstopmode $fileName && Invoke-Item -LiteralPath $fileNameWithoutExt.pdf",
+            "latexmk",
+            "winget install -e --id MiKTeX.MiKTeX",
+        ),
+        "dot" | "gv" => (
+            "Set-Location -LiteralPath $dir && dot -Tsvg $fileName -o $fileNameWithoutExt.svg && Invoke-Item -LiteralPath $fileNameWithoutExt.svg",
+            "dot",
+            "winget install -e --id Graphviz.Graphviz",
+        ),
+        "mmd" => (
+            "Set-Location -LiteralPath $dir && npx --yes -p @mermaid-js/mermaid-cli mmdc -i $fileName -o $fileNameWithoutExt.svg && Invoke-Item -LiteralPath $fileNameWithoutExt.svg",
+            "npx",
+            WINGET_NODE,
+        ),
+        "http" | "rest" => ("Get-Content -LiteralPath $file", "powershell", ""),
+        _ => return None,
+    })
+}
+
+fn windows_by_file_name(name: &str) -> Option<Runner> {
+    Some(match name {
+        "makefile" | "gnumakefile" => ("Set-Location -LiteralPath $dir && make", "make", "winget install -e --id ezwinports.make"),
+        "justfile" => ("Set-Location -LiteralPath $dir && just", "just", "winget install -e --id Casey.Just"),
+        "dockerfile" => ("Set-Location -LiteralPath $dir && docker build -t $dirName .", "docker", WINGET_DOCKER),
+        "docker-compose.yml" | "docker-compose.yaml" | "compose.yml" | "compose.yaml" => {
+            ("Set-Location -LiteralPath $dir && docker compose up", "docker", WINGET_DOCKER)
+        }
+        "package.json" => ("Set-Location -LiteralPath $dir && npm start", "npm", WINGET_NODE),
+        "cargo.toml" => ("Set-Location -LiteralPath $dir && cargo run", "cargo", WINGET_RUST),
+        "go.mod" => ("Set-Location -LiteralPath $dir && go run .", "go", "winget install -e --id GoLang.Go"),
+        "package.swift" => ("Set-Location -LiteralPath $dir && swift run", "swift", "winget install -e --id Swift.Toolchain"),
+        "build.gradle" | "build.gradle.kts" => ("Set-Location -LiteralPath $dir && gradle run", "gradle", ""),
+        "pom.xml" => ("Set-Location -LiteralPath $dir && mvn -q exec:java", "mvn", ""),
+        "mix.exs" => ("Set-Location -LiteralPath $dir && mix run", "mix", ""),
+        "deno.json" | "deno.jsonc" => ("Set-Location -LiteralPath $dir && deno task start", "deno", "winget install -e --id DenoLand.Deno"),
+        "gemfile" => ("Set-Location -LiteralPath $dir && bundle install", "bundle", "winget install -e --id RubyInstallerTeam.Ruby.3.4"),
+        "requirements.txt" => ("Set-Location -LiteralPath $dir && python -m pip install -r requirements.txt", "python", WINGET_PYTHON),
+        _ => return None,
+    })
+}
+
+/// The shell a command line is written for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shell {
+    /// sh, bash or zsh: QStar's terminal on macOS, SSH servers, containers.
+    Posix,
+    /// Windows PowerShell 5.1 (QStar's terminal on Windows). Lines written
+    /// for it also work in PowerShell 7.
+    PowerShell,
+}
+
+impl Shell {
+    /// The shell of QStar's own terminal on this computer.
+    pub const LOCAL: Shell = if cfg!(windows) { Shell::PowerShell } else { Shell::Posix };
+
+    fn by_extension(self, ext: &str) -> Option<Runner> {
+        match self {
+            Shell::Posix => posix_by_extension(ext),
+            Shell::PowerShell => windows_by_extension(ext),
+        }
+    }
+
+    fn by_file_name(self, name: &str) -> Option<Runner> {
+        match self {
+            Shell::Posix => posix_by_file_name(name),
+            Shell::PowerShell => windows_by_file_name(name),
+        }
+    }
+
+    /// One word, quoted only when it needs it.
+    pub fn quote(self, s: &str) -> String {
+        match self {
+            Shell::Posix => shell_quote(s),
+            Shell::PowerShell => ps_quote(s),
+        }
+    }
+
+    /// A line that runs `words` as one command (the first is the program).
+    pub fn words(self, words: &[String]) -> String {
+        let quoted: Vec<String> = words.iter().map(|w| self.quote(w)).collect();
+        let line = quoted.join(" ");
+        // PowerShell reads a quoted first word as a string, not a command.
+        if self == Shell::PowerShell && line.starts_with('\'') { format!("& {line}") } else { line }
+    }
+
+    /// `cd` into `dir`, as a whole line.
+    pub fn cd(self, dir: &Path) -> String {
+        let dir = dir.to_string_lossy();
+        match self {
+            Shell::Posix => format!("cd '{}'", dir.replace('\'', "'\\''")),
+            Shell::PowerShell => format!("Set-Location -LiteralPath {}", ps_quote_always(&dir)),
+        }
+    }
+
+    /// `command`, run in `dir` (and not at all if `dir` can't be entered).
+    pub fn in_dir(self, dir: &Path, command: &str) -> String {
+        match self {
+            Shell::Posix => format!("{} && {command}", self.cd(dir)),
+            Shell::PowerShell => format!("{}; if ($?) {{ {command} }}", self.cd(dir)),
+        }
+    }
+
+    /// A line that runs `program` with exactly `args`, whatever characters
+    /// they hold. PowerShell 5.1 drops double quotes inside arguments it
+    /// hands to programs, so there the arguments go after `--%` (passed on
+    /// as written) in the quoting Windows programs read. After `--%`
+    /// PowerShell still expands `%NAME%` when NAME is an environment
+    /// variable; the lines QStar builds never contain one.
+    pub fn program(self, program: &str, args: &[String]) -> String {
+        match self {
+            Shell::Posix => std::iter::once(shell_quote(program)).chain(args.iter().map(|a| shell_quote(a))).collect::<Vec<_>>().join(" "),
+            Shell::PowerShell => {
+                let mut line = format!("& {} --%", ps_quote_always(program));
+                for a in args {
+                    line.push(' ');
+                    line.push_str(&windows_arg_quote(a));
+                }
+                line
+            }
+        }
+    }
+
+    fn expand(self, template: &str, path: &Path) -> Option<String> {
+        match self {
+            Shell::Posix => expand(template, path),
+            Shell::PowerShell => expand_powershell(template, path),
+        }
+    }
+}
+
+/// Characters PowerShell reads as a single quote: ' and the curly ones.
+const PS_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
+
+fn ps_quote_always(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for c in s.chars() {
+        if PS_QUOTES.contains(&c) {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out.push('\'');
+    out
+}
+
+/// Quote for PowerShell: inside '…' nothing is special except the quote
+/// itself, which is doubled.
+pub(crate) fn ps_quote(s: &str) -> String {
+    let plain = !s.is_empty() && !s.starts_with('-') && s.chars().all(|c| c.is_ascii_alphanumeric() || "\\/._:-".contains(c));
+    if plain { s.to_string() } else { ps_quote_always(s) }
+}
+
+/// Quote one argument the way Windows programs split their command line
+/// (CommandLineToArgvW and the C runtime): in "…", with backslashes
+/// doubled only where they come before a quote.
+pub(crate) fn windows_arg_quote(s: &str) -> String {
+    if !s.is_empty() && !s.contains([' ', '\t', '\n', '"']) {
+        return s.to_string();
+    }
+    let mut out = String::from("\"");
+    let mut slashes = 0;
+    for c in s.chars() {
+        if c == '\\' {
+            slashes += 1;
+            continue;
+        }
+        // Backslashes count double only right before a quote.
+        let n = if c == '"' { slashes * 2 + 1 } else { slashes };
+        out.extend(std::iter::repeat_n('\\', n));
+        out.push(c);
+        slashes = 0;
+    }
+    out.extend(std::iter::repeat_n('\\', slashes * 2));
+    out.push('"');
+    out
+}
+
 const OPEN_EXTERNALLY: &[&str] = &[
     "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "key", "pages", "numbers", "odt", "ods", "odp", "rtf",
     "epub", "mp3", "wav", "flac", "m4a", "aac", "ogg", "mp4", "mov", "m4v", "mkv", "avi", "webm", "app", "dmg",
@@ -163,7 +412,9 @@ pub(crate) fn shell_quote(s: &str) -> String {
     }
 }
 
-fn expand(template: &str, path: &Path) -> Option<String> {
+/// The values of `$file`, `$dir` and the other placeholders for `path`,
+/// longest name first (so `$file` doesn't eat `$fileName`).
+fn placeholders(path: &Path) -> Option<[(&'static str, String); 5]> {
     let dir = path.parent()?.to_string_lossy().to_string();
     let dir_name = path
         .parent()
@@ -173,26 +424,31 @@ fn expand(template: &str, path: &Path) -> Option<String> {
     let file_name = path.file_name()?.to_string_lossy().to_string();
     let stem = path.file_stem()?.to_string_lossy().to_string();
     let file = path.to_string_lossy().to_string();
-    // One pass over the template, longest placeholder first at each `$`, so
-    // `$file` doesn't eat `$fileName`. A substituted value is never scanned
-    // again: a file or folder named `$file;…` must not be expanded a second
-    // time, outside its quotes.
-    let values = [
+    Some([
         ("$fileNameWithoutExt", stem),
         ("$fileName", file_name),
         ("$dirName", dir_name),
         ("$dir", dir),
         ("$file", file),
-    ];
+    ])
+}
+
+/// Replace the placeholders in `template` with `quote(value)`, in one pass:
+/// a substituted value is never scanned again, so a file or folder named
+/// `$file;…` can't be expanded a second time, outside its quotes. Also says
+/// whether anything was replaced.
+fn substitute(template: &str, values: &[(&'static str, String)], quote: impl Fn(&str) -> String) -> (String, bool) {
     let mut out = String::with_capacity(template.len() + 64);
+    let mut replaced = false;
     let mut rest = template;
     while let Some(at) = rest.find('$') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
         match values.iter().find(|(name, _)| rest.starts_with(name)) {
             Some((name, value)) => {
-                out.push_str(&shell_quote(value));
+                out.push_str(&quote(value));
                 rest = &rest[name.len()..];
+                replaced = true;
             }
             None => {
                 out.push('$');
@@ -201,7 +457,40 @@ fn expand(template: &str, path: &Path) -> Option<String> {
         }
     }
     out.push_str(rest);
-    Some(out)
+    (out, replaced)
+}
+
+fn expand(template: &str, path: &Path) -> Option<String> {
+    Some(substitute(template, &placeholders(path)?, shell_quote).0)
+}
+
+/// A template as a PowerShell line. Each word holding a placeholder is
+/// quoted as a whole, and steps joined by ` && ` (which Windows PowerShell
+/// lacks) become `a; if ($?) { b }`.
+fn expand_powershell(template: &str, path: &Path) -> Option<String> {
+    let values = placeholders(path)?;
+    let steps: Vec<String> = template
+        .split(" && ")
+        .map(|step| {
+            let words: Vec<String> = step
+                .split(' ')
+                .filter(|w| !w.is_empty())
+                .enumerate()
+                .map(|(i, word)| {
+                    let (text, replaced) = substitute(word, &values, str::to_string);
+                    if !replaced {
+                        return text;
+                    }
+                    let quoted = ps_quote(&text);
+                    if i == 0 && quoted.starts_with('\'') { format!("& {quoted}") } else { quoted }
+                })
+                .collect();
+            words.join(" ")
+        })
+        .collect();
+    let mut steps = steps.into_iter().rev();
+    let last = steps.next()?;
+    Some(steps.fold(last, |inner, step| format!("{step}; if ($?) {{ {inner} }}")))
 }
 
 /// The command a shebang line names, as words: `#!/usr/bin/env python3` →
@@ -244,29 +533,69 @@ fn is_executable(path: &Path) -> bool {
     path.is_file() && matches!(ext_of(path).as_str(), "exe" | "bat" | "cmd" | "com")
 }
 
-/// macOS ships stand-in `java`/`javac` commands in /usr/bin that only print
-/// "Unable to locate a Java Runtime" until a JDK is installed.
-fn is_placeholder(tool: &str) -> bool {
-    match tool {
-        "java" | "javac" => !std::process::Command::new("/usr/libexec/java_home")
+/// Whether the `tool` found at `found` is only a stand-in for a missing one.
+/// macOS ships `java`/`javac` commands in /usr/bin that only print "Unable
+/// to locate a Java Runtime" until a JDK is installed. Windows has `python`
+/// and `python3` commands that only open the Microsoft Store until Python
+/// is installed from there.
+fn is_placeholder(tool: &str, found: &Path) -> bool {
+    if cfg!(target_os = "macos") && matches!(tool, "java" | "javac") {
+        return !std::process::Command::new("/usr/libexec/java_home")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
             .map(|s| s.success())
-            .unwrap_or(false),
-        _ => false,
+            .unwrap_or(false);
     }
+    if cfg!(windows) && tool.starts_with("python") {
+        return is_store_python_stub(found);
+    }
+    false
+}
+
+/// The Store's `python.exe` stand-ins live in …\Microsoft\WindowsApps; a
+/// Python installed from the Store sits beside them in a
+/// `PythonSoftwareFoundation.Python.3.x_…` folder.
+fn is_store_python_stub(found: &Path) -> bool {
+    let Some(dir) = found.parent() else { return false };
+    if !dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("WindowsApps")) {
+        return false;
+    }
+    let installed = std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("PythonSoftwareFoundation.Python."))
+    });
+    !installed
 }
 
 fn ext_of(path: &Path) -> String {
     path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
 }
 
-/// Decide how to run `path`. `None` means nothing sensible is known.
+/// Decide how to run `path` in QStar's own terminal. `None` means nothing
+/// sensible is known.
 pub fn plan(path: &Path, overrides: &BTreeMap<String, String>) -> Option<RunPlan> {
+    plan_as(path, path, overrides, Shell::LOCAL)
+}
+
+/// Decide how to run the local file `path`, which is `there` on an SSH
+/// server or in a container: a POSIX command naming `there`.
+pub fn plan_remote(path: &Path, there: &str, overrides: &BTreeMap<String, String>) -> Option<RunPlan> {
+    plan_as(path, Path::new(there), overrides, Shell::Posix)
+}
+
+#[cfg(test)]
+fn plan_for(path: &Path, overrides: &BTreeMap<String, String>, shell: Shell) -> Option<RunPlan> {
+    plan_as(path, path, overrides, shell)
+}
+
+/// Plan for the file at `path` (read for its #! line), naming it `shown`
+/// in the command.
+fn plan_as(path: &Path, shown: &Path, overrides: &BTreeMap<String, String>, shell: Shell) -> Option<RunPlan> {
     let ext = ext_of(path);
     if let Some(template) = overrides.get(&ext) {
-        return expand(template, path).map(RunPlan::Command);
+        return shell.expand(template, shown).map(RunPlan::Command);
     }
     match ext.as_str() {
         "html" | "htm" | "xhtml" => return Some(RunPlan::Live),
@@ -274,20 +603,23 @@ pub fn plan(path: &Path, overrides: &BTreeMap<String, String>) -> Option<RunPlan
         _ => {}
     }
     let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
-    if let Some((template, _, _)) = by_file_name(&name) {
-        return expand(template, path).map(RunPlan::Command);
+    if let Some((template, _, _)) = shell.by_file_name(&name) {
+        return shell.expand(template, shown).map(RunPlan::Command);
     }
-    if let Some((template, _, _)) = by_extension(&ext) {
-        return expand(template, path).map(RunPlan::Command);
+    if let Some((template, _, _)) = shell.by_extension(&ext) {
+        return shell.expand(template, shown).map(RunPlan::Command);
     }
-    if let Some(words) = shebang(path) {
+    if let Some(mut words) = shebang(path) {
+        if shell == Shell::PowerShell {
+            words = windows_interpreter(words)?;
+        }
         // Each word quoted, so the line runs the interpreter it names and
         // nothing else (`;`, `$(…)` or `|` in it stay plain text).
-        let words: Vec<String> = words.iter().map(|w| shell_quote(w)).collect();
-        return Some(RunPlan::Command(format!("{} {}", words.join(" "), shell_quote(&path.to_string_lossy()))));
+        words.push(shown.to_string_lossy().to_string());
+        return Some(RunPlan::Command(shell.words(&words)));
     }
     if is_executable(path) {
-        return Some(RunPlan::Command(shell_quote(&path.to_string_lossy())));
+        return Some(RunPlan::Command(shell.words(&[shown.to_string_lossy().to_string()])));
     }
     if OPEN_EXTERNALLY.contains(&ext.as_str()) {
         return Some(RunPlan::OpenExternally);
@@ -295,12 +627,26 @@ pub fn plan(path: &Path, overrides: &BTreeMap<String, String>) -> Option<RunPlan
     None
 }
 
+/// A shebang's interpreter as Windows names it: `/usr/bin/python3 -u` is
+/// `python -u`; settings that only `env` understands are dropped.
+fn windows_interpreter(words: Vec<String>) -> Option<Vec<String>> {
+    let mut words = words.into_iter();
+    let mut program = words.next()?;
+    if program == "env" {
+        // `env -i`, `env -S …` or `env NAME=value prog`: keep just `prog …`.
+        program = words.by_ref().find(|w| !w.starts_with('-') && !w.contains('='))?;
+    }
+    let name = program.rsplit('/').next().unwrap_or(&program).to_string();
+    let name = if name == "python3" { "python".to_string() } else { name };
+    Some(std::iter::once(name).chain(words).collect())
+}
+
 /// Run's command for a file on a server or in a container. Those may have
 /// no bash (Alpine and other BusyBox images), so the default `.sh` runner
 /// uses bash where it exists and sh otherwise. Every other command, and a
 /// runner set in settings, is used as it is.
 pub fn for_remote(path: &Path, command: String) -> String {
-    let default_sh = by_extension("sh").and_then(|(template, _, _)| expand(template, path));
+    let default_sh = posix_by_extension("sh").and_then(|(template, _, _)| expand(template, path));
     if ext_of(path) != "sh" || default_sh.as_deref() != Some(command.as_str()) {
         return command;
     }
@@ -352,8 +698,9 @@ pub fn missing_tool(path: &Path, overrides: &BTreeMap<String, String>, find: imp
         return None;
     }
     let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
-    let (_, tool, install) = by_file_name(&name).or_else(|| by_extension(&ext))?;
-    if find(tool).is_some() && !is_placeholder(tool) {
+    let shell = Shell::LOCAL;
+    let (_, tool, install) = shell.by_file_name(&name).or_else(|| shell.by_extension(&ext))?;
+    if find(tool).is_some_and(|found| !is_placeholder(tool, &found)) {
         return None;
     }
     Some(MissingTool { tool, install })
@@ -417,6 +764,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn sh_files_on_servers_fall_back_to_sh_without_bash() {
         let dir = std::env::temp_dir().join(format!("qstar-remote-sh-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -453,6 +801,81 @@ mod tests {
     }
 
     #[test]
+    fn powershell_commands_for_windows() {
+        let ps = |path: &str| match plan_for(Path::new(path), &none(), Shell::PowerShell) {
+            Some(RunPlan::Command(c)) => c,
+            other => panic!("{path}: {other:?}"),
+        };
+        assert_eq!(ps("/tmp/a.py"), "python -u /tmp/a.py");
+        // Steps run only while the previous one worked, and a quoted
+        // program needs `&` to be run.
+        assert_eq!(
+            ps("/tmp/my app/it's.c"),
+            "Set-Location -LiteralPath '/tmp/my app'; if ($?) { gcc 'it''s.c' -o 'it''s.exe'; if ($?) { & '.\\it''s.exe' } }"
+        );
+        assert_eq!(ps("/p/main.rs"), "Set-Location -LiteralPath /p; if ($?) { rustc main.rs -o main.exe; if ($?) { .\\main.exe } }");
+        // Placeholders in names stay inside their quotes; curly quotes too.
+        assert_eq!(ps("/x/$file;calc.py"), "python -u '/x/$file;calc.py'");
+        assert_eq!(ps("/x/\u{2019}x.py"), "python -u '/x/\u{2019}\u{2019}x.py'");
+        assert_eq!(ps("/d/q.sql"), "Get-Content -Raw -LiteralPath /d/q.sql | sqlite3 :memory:");
+        assert_eq!(ps("/d/a b/Makefile"), "Set-Location -LiteralPath '/d/a b'; if ($?) { make }");
+        // Windows has no python3 or /usr/bin; settings only env reads go.
+        let dir = std::env::temp_dir().join(format!("qstar-ps-shebang-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("tool");
+        std::fs::write(&script, "#!/usr/bin/env -S PYTHONUTF8=1 python3 -u\nprint(1)\n").unwrap();
+        let cmd = match plan_for(&script, &none(), Shell::PowerShell) {
+            Some(RunPlan::Command(c)) => c,
+            other => panic!("{other:?}"),
+        };
+        // (Words from a #! line starting with - are quoted: harmless, and
+        // PowerShell can't mistake one for `--%`.)
+        assert_eq!(cmd, format!("python '-u' {}", ps_quote(&script.to_string_lossy())));
+        std::fs::write(&script, "#!/bin/bash\necho hi\n").unwrap();
+        assert!(matches!(plan_for(&script, &none(), Shell::PowerShell), Some(RunPlan::Command(c)) if c.starts_with("bash ")));
+        let _ = std::fs::remove_dir_all(dir);
+        // An override is written for PowerShell there.
+        let mut map = BTreeMap::new();
+        map.insert("py".to_string(), "uv run $file && Write-Output done".to_string());
+        assert_eq!(
+            plan_for(Path::new("/x/my a.py"), &map, Shell::PowerShell),
+            Some(RunPlan::Command("uv run '/x/my a.py'; if ($?) { Write-Output done }".into()))
+        );
+        // Every POSIX runner that makes sense on Windows has a twin.
+        for ext in ["py", "js", "ts", "rb", "php", "pl", "lua", "sh", "r", "jl", "c", "cpp", "rs", "go", "java", "kt", "dart", "cs", "zig", "sql", "json", "ps1"] {
+            assert!(windows_by_extension(ext).is_some(), "no Windows runner for .{ext}");
+        }
+    }
+
+    #[test]
+    fn lines_for_each_shell() {
+        let dir = Path::new("/w/it's here");
+        assert_eq!(Shell::Posix.in_dir(dir, "make"), "cd '/w/it'\\''s here' && make");
+        assert_eq!(Shell::PowerShell.in_dir(dir, "make"), "Set-Location -LiteralPath '/w/it''s here'; if ($?) { make }");
+        assert_eq!(Shell::PowerShell.cd(Path::new("/w/x")), "Set-Location -LiteralPath '/w/x'");
+        let args: Vec<String> = ["-t", "me@box", "cd '/a b' && exec \"$SHELL\" -l"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(Shell::Posix.program("ssh", &args), "ssh -t me@box 'cd '\\''/a b'\\'' && exec \"$SHELL\" -l'");
+        assert_eq!(
+            Shell::PowerShell.program("C:\\Windows\\System32\\OpenSSH\\ssh.exe", &args),
+            "& 'C:\\Windows\\System32\\OpenSSH\\ssh.exe' --% -t me@box \"cd '/a b' && exec \\\"$SHELL\\\" -l\""
+        );
+        assert_eq!(Shell::PowerShell.words(&["C:\\My Tools\\x.exe".into(), "a".into()]), "& 'C:\\My Tools\\x.exe' a");
+    }
+
+    #[test]
+    fn windows_argument_quoting() {
+        let q = windows_arg_quote;
+        assert_eq!(q("plain"), "plain");
+        assert_eq!(q("C:\\dir\\"), "C:\\dir\\");
+        assert_eq!(q(""), "\"\"");
+        assert_eq!(q("a b"), "\"a b\"");
+        assert_eq!(q("dir with space\\"), "\"dir with space\\\\\"");
+        assert_eq!(q("say \"hi\""), "\"say \\\"hi\\\"\"");
+        assert_eq!(q("a\\\"b"), "\"a\\\\\\\"b\"");
+        assert_eq!(q("back\\slash x"), "\"back\\slash x\"");
+    }
+
+    #[test]
     fn overrides_win_and_unknown_is_none() {
         let mut map = BTreeMap::new();
         map.insert("py".to_string(), "uv run $file".to_string());
@@ -471,6 +894,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn runs_by_shebang_and_executable_bit() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("qstar-run-{}", std::process::id()));
@@ -500,7 +924,7 @@ mod tests {
             "scala", "dart", "cs", "hs", "ml", "clj", "ex", "erl", "nim", "zig", "cr", "f90", "cob", "adb", "rkt", "lisp",
             "wasm", "sql", "tex", "dot", "ipynb", "odin", "gleam", "raku",
         ] {
-            assert!(by_extension(ext).is_some(), "no runner for .{ext}");
+            assert!(posix_by_extension(ext).is_some(), "no runner for .{ext}");
         }
     }
 }
@@ -563,5 +987,120 @@ mod real_runs {
         eprintln!("ran for real: {}", ran.join(", "));
         assert!(ran.len() >= 5, "expected several toolchains on a dev Mac, ran {ran:?}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Windows: the commands Run and QStar's terminal lines produce, run in
+/// real Windows PowerShell 5.1 with real toolchains (the CI Windows runner
+/// has Python, Node, GCC, Go, Rust and Java).
+#[cfg(all(test, windows))]
+pub(crate) mod windows_runs {
+    use super::*;
+
+    /// Run `line` in Windows PowerShell, as typed into QStar's terminal.
+    pub(crate) fn powershell(line: &str, cwd: &Path) -> (String, String) {
+        use base64::Engine as _;
+        let utf16: Vec<u8> = line.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(utf16);
+        let out = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encoded])
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        (String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string())
+    }
+
+    /// Whether Windows PowerShell can parse `line` (without running it).
+    pub(crate) fn parses(line: &str) -> bool {
+        let check = format!(
+            "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput({}, [ref]$null, [ref]$e); $e.Count",
+            ps_quote_always(line)
+        );
+        powershell(&check, &std::env::temp_dir()).0.trim() == "0"
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        // A ' and [ ] in the folder name: PowerShell quoting and wildcards.
+        let dir = std::env::temp_dir().join(format!("qstar {name}'s [1] {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn runs_real_programs_in_powershell() {
+        let dir = scratch("run");
+        let samples: &[(&str, &str, &str)] = &[
+            ("hello.py", "print('hello from python')", "hello from python"),
+            ("hello.js", "console.log('hello from js')", "hello from js"),
+            ("hello.c", "#include <stdio.h>\nint main(void){puts(\"hello from c\");return 0;}", "hello from c"),
+            ("hello.cpp", "#include <iostream>\nint main(){std::cout<<\"hello from c++\\n\";}", "hello from c++"),
+            ("hello.rs", "fn main(){println!(\"hello from rust\");}", "hello from rust"),
+            ("hello.go", "package main\nimport \"fmt\"\nfunc main(){fmt.Println(\"hello from go\")}", "hello from go"),
+            ("Hello.java", "class Hello{public static void main(String[] a){System.out.println(\"hello from java\");}}", "hello from java"),
+            ("hello.rb", "puts 'hello from ruby'", "hello from ruby"),
+            ("hello.ps1", "Write-Output 'hello from powershell'", "hello from powershell"),
+            ("data.json", "{\"hello\":\"from json\"}", "from json"),
+            ("it's mine.py", "print('hello from a quoted name')", "hello from a quoted name"),
+            ("script", "#!/usr/bin/env python3\nprint('hello from shebang')", "hello from shebang"),
+        ];
+        let mut ran = Vec::new();
+        for (name, code, expect) in samples {
+            let path = dir.join(name);
+            std::fs::write(&path, code).unwrap();
+            let Some(RunPlan::Command(cmd)) = plan(&path, &BTreeMap::new()) else { panic!("no run plan for {name}") };
+            if missing_tool(&path, &BTreeMap::new(), crate::formatter::find_tool).is_some() {
+                eprintln!("skipped {name}: its toolchain isn't installed");
+                continue;
+            }
+            // As Run types it: in the project folder, then the command.
+            let line = Shell::LOCAL.in_dir(&dir, &cmd);
+            let (stdout, stderr) = powershell(&line, &std::env::temp_dir());
+            assert!(stdout.contains(expect), "{name}: `{line}`\nstdout: {stdout}\nstderr: {stderr}");
+            ran.push(*name);
+        }
+        eprintln!("ran for real: {}", ran.join(", "));
+        for needed in ["hello.py", "hello.js", "hello.ps1", "it's mine.py"] {
+            assert!(ran.contains(&needed), "{needed} should run on the Windows runner; ran {ran:?}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failed_step_stops_the_rest() {
+        let dir = scratch("steps");
+        let line = Shell::PowerShell.in_dir(&dir.join("missing"), "Write-Output 'should not run'");
+        let (stdout, _) = powershell(&line, &std::env::temp_dir());
+        assert!(!stdout.contains("should not run"), "{stdout}");
+        let line = Shell::PowerShell.in_dir(&dir, "(Get-Location).Path");
+        assert_eq!(powershell(&line, &std::env::temp_dir()).0.trim(), dir.to_string_lossy());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Lines for ssh and docker pass every argument through unchanged.
+    #[test]
+    fn program_lines_pass_arguments_exactly() {
+        let python = crate::formatter::find_tool("python").expect("python on the Windows runner");
+        let args: Vec<String> = [
+            "-c",
+            "import sys, json; print(json.dumps(sys.argv[1:]))",
+            "a b",
+            "it's",
+            "say \"hi\" to $HOME",
+            "pi|pe & semi; <in> >out",
+            "C:\\dir with space\\",
+            "back\\slash",
+            "exec \"${SHELL:-/bin/sh}\" -lc 'cd /a && ls'",
+            "--%",
+            "",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let line = Shell::PowerShell.program(&python.to_string_lossy(), &args);
+        assert!(parses(&line), "{line}");
+        let (stdout, stderr) = powershell(&line, &std::env::temp_dir());
+        let got: Vec<String> = serde_json::from_str(stdout.trim()).unwrap_or_else(|e| panic!("{e}: {stdout} {stderr}\n{line}"));
+        assert_eq!(got, args[2..].to_vec(), "{line}");
     }
 }

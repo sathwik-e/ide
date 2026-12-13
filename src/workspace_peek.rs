@@ -264,7 +264,7 @@ impl Workspace {
                             .xsmall()
                             .ghost()
                             .icon(Lucide::ChevronUp)
-                            .tooltip("Previous Change (⇧⌥F5)")
+                            .tooltip(crate::util::keys("Previous Change (⇧⌥F5)"))
                             .on_click(cx.listener(|this, _, window, cx| this.peek_step(false, window, cx))),
                     )
                     .child(
@@ -272,7 +272,7 @@ impl Workspace {
                             .xsmall()
                             .ghost()
                             .icon(Lucide::ChevronDown)
-                            .tooltip("Next Change (⌥F5)")
+                            .tooltip(crate::util::keys("Next Change (⌥F5)"))
                             .on_click(cx.listener(|this, _, window, cx| this.peek_step(true, window, cx))),
                     )
                     .child(
