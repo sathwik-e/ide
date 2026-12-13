@@ -70,8 +70,17 @@ impl Project {
         self.qstar_dir()
     }
 
+    /// The database clangd reads: QStar's copy of UnrealBuildTool's, with
+    /// every file's flags written out (see [`convert_database`]).
     pub fn database(&self) -> PathBuf {
         self.database_dir().join("compile_commands.json")
+    }
+
+    /// The database as UnrealBuildTool writes it. Its entries point at
+    /// response files that the next build rewrites (for its precompiled
+    /// header) and a Clean deletes, so clangd never reads this one.
+    pub fn ubt_database(&self) -> PathBuf {
+        self.qstar_dir().join("UBT").join("compile_commands.json")
     }
 
     /// UnrealBuildTool's log for the runs QStar starts; problems are read
@@ -354,14 +363,16 @@ fn launcher_version(app_or_dir: &str) -> Option<&str> {
     app_or_dir.strip_prefix("UE_").filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()))
 }
 
-/// Every engine found: launcher installs (by version), engines in the
-/// install folders, and registered source builds (by id). Each folder once.
+/// Every engine found, by the ids projects name it with: launcher installs
+/// and engines in the install folders by version, registered builds by id.
+/// One folder can be under several ids (the launcher's 5.8 is often also
+/// registered by id); see [`distinct`].
 pub fn installed(places: &Places) -> Vec<(String, Engine)> {
     let mut out: Vec<(String, Engine)> = Vec::new();
     let mut seen = HashSet::new();
     let mut add = |id: String, dir: &Path, out: &mut Vec<(String, Engine)>| {
         if let Some(e) = Engine::at(dir) {
-            if seen.insert(e.root.clone()) {
+            if seen.insert((normalize_id(&id), e.root.clone())) {
                 out.push((id, e));
             }
         }
@@ -392,6 +403,12 @@ pub fn installed(places: &Places) -> Vec<(String, Engine)> {
         add(id, &dir, &mut out);
     }
     out
+}
+
+/// Each engine once.
+pub fn distinct(all: &[(String, Engine)]) -> Vec<Engine> {
+    let mut seen = HashSet::new();
+    all.iter().filter(|(_, e)| seen.insert(e.root.clone())).map(|(_, e)| e.clone()).collect()
 }
 
 /// Why no single engine was found.
@@ -429,7 +446,7 @@ pub fn find_engine(association: &str, project_dir: &Path, places: &Places) -> Re
                 return Ok(e);
             }
         }
-        let mut engines: Vec<Engine> = all.into_iter().map(|(_, e)| e).collect();
+        let mut engines = distinct(&all);
         return match engines.len() {
             0 => Err(EngineError::NotFound("No Unreal Engine is installed (looked for the Epic Games Launcher's installs and registered source builds).".into())),
             1 => Ok(engines.remove(0)),
@@ -514,7 +531,7 @@ pub fn ubt(engine: &Engine, project: &Project, target: &str, action: Action, hos
 pub fn project_files(engine: &Engine, project: &Project, host: Host) -> Command {
     Command {
         program: engine.build_script(host),
-        args: vec!["-ProjectFiles".into(), project_arg(project), "-Game".into(), "-Progress".into(), log_arg(project)],
+        args: vec!["-ProjectFiles".into(), project_arg(project), "-Game".into(), "-Progress".into(), "-WaitMutex".into(), log_arg(project)],
     }
 }
 
@@ -530,11 +547,138 @@ pub fn clang_database(engine: &Engine, project: &Project, target: &str, host: Ho
             target.to_string(),
             host.ubt_name().to_string(),
             "Development".into(),
-            format!("-OutputDir={}", project.database_dir().to_string_lossy()),
+            format!("-OutputDir={}", project.ubt_database().parent().unwrap_or(&project.qstar_dir()).to_string_lossy()),
             "-WaitMutex".into(),
             log_arg(project),
         ],
     }
+}
+
+/// Split a response file or command line into arguments: whitespace
+/// separates them, double quotes group (and may start mid-argument, as in
+/// `-I"Some Dir"`). Backslashes are kept: they are Windows separators here.
+pub fn split_args(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let (mut quoted, mut any) = (false, false);
+    for c in text.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if any {
+                    out.push(std::mem::take(&mut cur));
+                    any = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                any = true;
+            }
+        }
+    }
+    if any {
+        out.push(cur);
+    }
+    out
+}
+
+/// One database entry's compiler arguments with its `@response` files read
+/// in, minus what only the build needs (outputs, dependency files, the
+/// precompiled header, which clangd's own clang can't read). `None` when a
+/// response file is gone.
+pub fn expand_args(args: &[String], directory: &Path, read: &dyn Fn(&Path) -> Option<String>) -> Option<Vec<String>> {
+    let mut all = Vec::new();
+    for a in args {
+        match a.strip_prefix('@') {
+            Some(rsp) => all.extend(split_args(&read(&directory.join(rsp))?)),
+            None => all.push(a.clone()),
+        }
+    }
+    let mut out = Vec::with_capacity(all.len());
+    let mut it = all.into_iter().peekable();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-o" | "-MF" | "-MT" | "-MQ" | "-include-pch" => {
+                it.next();
+            }
+            "-Xclang" if it.peek().is_some_and(|n| n.contains("pch")) => {
+                it.next();
+            }
+            "-MD" | "-MMD" | "-fpch-validate-input-files-content" => {}
+            _ if a.starts_with("-MF") || a.starts_with("/Fo") || a.starts_with("/Fp") || a.starts_with("/Yu") => {}
+            _ => out.push(a),
+        }
+    }
+    Some(out)
+}
+
+/// Write the database clangd reads from UnrealBuildTool's: each entry's
+/// flags inline, and the forced-include headers that live in the build's
+/// own folders (`Definitions.h`, which a Clean deletes) copied next to it.
+/// Returns how many files it covers.
+pub fn convert_database(project: &Project) -> std::io::Result<usize> {
+    use serde_json::{Value, json};
+    let bad = |e: String| std::io::Error::new(std::io::ErrorKind::InvalidData, e);
+    let text = std::fs::read_to_string(project.ubt_database())?;
+    let entries: Vec<Value> = serde_json::from_str(&text).map_err(|e| bad(e.to_string()))?;
+    let build = project.dir.join("Intermediate").join("Build");
+    let includes = project.qstar_dir().join("Include");
+    let mut copies: std::collections::HashMap<String, String> = Default::default();
+    let _ = std::fs::remove_dir_all(&includes);
+    let mut out = Vec::with_capacity(entries.len());
+    for e in &entries {
+        let (Some(file), Some(directory)) = (e.get("file").and_then(Value::as_str), e.get("directory").and_then(Value::as_str)) else {
+            continue;
+        };
+        let args: Vec<String> = match (e.get("arguments").and_then(Value::as_array), e.get("command").and_then(Value::as_str)) {
+            (Some(a), _) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+            (None, Some(c)) => split_args(c),
+            _ => continue,
+        };
+        let read = |p: &Path| std::fs::read_to_string(p).ok();
+        let Some(mut args) = expand_args(&args, Path::new(directory), &read) else {
+            // The build already removed this file's flags: keep it as UBT
+            // wrote it.
+            out.push(e.clone());
+            continue;
+        };
+        for i in 0..args.len() {
+            // `-include <path>`, `/FI <path>`, or joined: `/FI<path>`.
+            let (prefix, path) = match ["-include", "/FI"].iter().find(|p| args[i].starts_with(**p)) {
+                Some(p) if args[i].len() > p.len() => (*p, args[i][p.len()..].to_string()),
+                _ if i > 0 && (args[i - 1] == "-include" || args[i - 1] == "/FI") => ("", args[i].clone()),
+                _ => continue,
+            };
+            if !Path::new(&path).starts_with(&build) {
+                continue;
+            }
+            let to = match copies.get(&path) {
+                Some(to) => to.clone(),
+                None => {
+                    let src = Path::new(&path);
+                    let module = src.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    let name = src.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    let to = includes.join(format!("{}.{module}.{name}", copies.len()));
+                    std::fs::create_dir_all(&includes)?;
+                    // Already gone (a Clean ran first): leave the path.
+                    let to = if std::fs::copy(src, &to).is_ok() { to.to_string_lossy().to_string() } else { path.clone() };
+                    copies.insert(path, to.clone());
+                    to
+                }
+            };
+            args[i] = format!("{prefix}{to}");
+        }
+        out.push(json!({"directory": directory, "file": file, "arguments": args}));
+    }
+    let count = out.len();
+    let dest = project.database();
+    let tmp = dest.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&Value::Array(out)).map_err(|e| bad(e.to_string()))?)?;
+    std::fs::rename(&tmp, &dest)?;
+    Ok(count)
 }
 
 /// Open the project in the Unreal Editor.
@@ -687,11 +831,12 @@ pub fn parse_problem(line: &str) -> Option<Problem> {
 }
 
 /// The part of a build log written by the latest UnrealBuildTool run: from
-/// its last `Log started at` line. `None` when there's no such line (a
-/// fragment an earlier run flushed after the log was cleared, say), unless
-/// the log was too long to read whole.
+/// its last `Log started at` line (builds and project files write one), or
+/// else its last `Setting temp directory` line (the first a Clean writes).
+/// `None` when there's neither (a fragment an earlier run flushed after the
+/// log was cleared, say), unless the log was too long to read whole.
 pub fn current_run(text: &str, whole: bool) -> Option<&str> {
-    match text.rfind("Log started at") {
+    match text.rfind("Log started at").or_else(|| text.rfind("Setting temp directory to")) {
         Some(at) => Some(&text[text[..at].rfind('\n').map_or(0, |n| n + 1)..]),
         None if !whole => Some(text),
         None => None,
@@ -779,8 +924,9 @@ pub fn processes() -> Vec<Process> {
 /// editor, and the project's own game builds (`QGame`, `QGame-Mac-Shipping`,
 /// `UnrealGame`), not Unreal's helper processes.
 pub fn unreal_processes(all: &[Process], project: Option<&str>) -> Vec<Process> {
-    const HELPERS: [&str; 8] = [
+    const HELPERS: [&str; 9] = [
         "ShaderCompileWorker",
+        "UnrealEditorServices",
         "CrashReportClient",
         "UnrealCEFSubProcess",
         "EpicWebHelper",
@@ -928,6 +1074,19 @@ IMPLEMENT_PRIMARY_GAME_MODULE(FQGameModule, QGame, "QGame");
 mod tests {
     use super::*;
 
+    fn walk(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(walk(&p));
+            } else {
+                out.push(p);
+            }
+        }
+        out
+    }
+
     fn temp(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("qstar-ue-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1005,6 +1164,7 @@ mod tests {
         std::fs::create_dir_all(&project).unwrap();
 
         assert_eq!(installed(&places).len(), 4);
+        assert_eq!(distinct(&installed(&places)).len(), 4);
         assert_eq!(find_engine("5.8", &project, &places).unwrap().root, shared.join("UE_5.8"));
         assert_eq!(find_engine("5.8", &project, &places).unwrap().version.as_deref(), Some("5.8.2"));
         assert_eq!(find_engine("5.6", &project, &places).unwrap().root, launched, "from the launcher's list");
@@ -1025,6 +1185,15 @@ mod tests {
         fake_engine(&only.join("UE_5.8"), 5, 8);
         let one = Places { install_dirs: vec![only.clone()], ..Default::default() };
         assert_eq!(find_engine("", &project, &one).unwrap().root, only.join("UE_5.8"));
+        // The launcher's engine registered by id too (as on a Mac where the
+        // editor wrote Install.ini): found by either, and still one engine.
+        let ini2 = base.join("Install2.ini");
+        let ue58 = shared.join("UE_5.8");
+        std::fs::write(&ini2, format!("[Installations]\n52CFE56A-BF43-82AA-DF27-FF9B5B6844DF={0}\n{{178D9055-5544-F963-9A8A-BF8A7CF9257A}}={0}\n", ue58.to_string_lossy())).unwrap();
+        let both = Places { install_ini: Some(ini2), install_dirs: vec![shared.join("UE_5.8").parent().unwrap().to_path_buf()], ..Default::default() };
+        assert_eq!(find_engine("{178d9055-5544-f963-9a8a-bf8a7cf9257a}", &project, &both).unwrap().root, ue58);
+        assert_eq!(find_engine("52CFE56A-BF43-82AA-DF27-FF9B5B6844DF", &project, &both).unwrap().root, ue58);
+        assert_eq!(find_engine("5.8", &project, &both).unwrap().root, ue58);
         // A project inside a source build's folder uses that engine.
         let native = source.join("Games").join("Native");
         std::fs::create_dir_all(&native).unwrap();
@@ -1062,7 +1231,7 @@ mod tests {
         assert!(clean.args.contains(&"-Clean".to_string()) && clean.args[0] == "QGame");
         let db = clang_database(&engine, &project, "QGameEditor", Host::Mac);
         assert_eq!(db.args[0], "-Mode=GenerateClangDatabase");
-        assert!(db.args.contains(&"-OutputDir=/Users/me/Unreal Projects/QGame/Intermediate/QStar".to_string()));
+        assert!(db.args.contains(&"-OutputDir=/Users/me/Unreal Projects/QGame/Intermediate/QStar/UBT".to_string()));
         let files = project_files(&engine, &project, Host::Mac);
         assert_eq!(files.args[..3], ["-ProjectFiles".to_string(), "-project=/Users/me/Unreal Projects/QGame/QGame.uproject".into(), "-Game".into()]);
         assert_eq!(
@@ -1092,6 +1261,60 @@ mod tests {
         assert!(line.contains(" --% QGameEditor Win64 Development \"-project="), "{line}");
         assert!(line.contains("QGame.uproject\" -WaitMutex"), "the project path stays one argument: {line}");
         assert!(engine.editor(Host::Win64).to_string_lossy().ends_with("UnrealEditor.exe"));
+    }
+
+    #[test]
+    fn splits_response_files() {
+        assert_eq!(
+            split_args("-I\".\"\n-I\"/a b/c\"  -DX=1\r\n-include \"/p q/Definitions.h\"\n\"\" @\"/r s/x.rsp\" C:\\Src\\y.cpp"),
+            ["-I.", "-I/a b/c", "-DX=1", "-include", "/p q/Definitions.h", "", "@/r s/x.rsp", "C:\\Src\\y.cpp"]
+        );
+        let args: Vec<String> = ["clang++", "@x.rsp"].map(String::from).to_vec();
+        let rsp = "-c\n-pipe\n-I\"../Inc\"\n-include-pch \"/b/SharedPCH.h.gch\"\n-Xclang -fno-pch-timestamp\n-fpch-validate-input-files-content\n\
+                   -include \"/b/Definitions.h\"\n\"/s/A.cpp\"\n-MD -MF\"/b/A.cpp.d\"\n-o \"/b/A.cpp.o\"";
+        let read = |p: &Path| (p == Path::new("/e/Source/x.rsp")).then(|| rsp.to_string());
+        assert_eq!(
+            expand_args(&args, Path::new("/e/Source"), &read).unwrap(),
+            ["clang++", "-c", "-pipe", "-I../Inc", "-include", "/b/Definitions.h", "/s/A.cpp"]
+        );
+        assert_eq!(expand_args(&args, Path::new("/elsewhere"), &read), None);
+    }
+
+    /// UnrealBuildTool's database points at response files that the next
+    /// build rewrites and a Clean deletes; QStar's copy doesn't.
+    #[test]
+    fn converts_the_compile_database() {
+        let base = temp("db");
+        let dir = base.join("Unreal Projects").join("QGame");
+        sample::write(&dir, "5.8").unwrap();
+        let project = load(&dir).unwrap();
+        let obj = dir.join("Intermediate/Build/Mac/arm64/UnrealEditor/Development/QGame");
+        std::fs::create_dir_all(&obj).unwrap();
+        std::fs::write(obj.join("Definitions.h"), "#define QGAME_API\n").unwrap();
+        let cpp = dir.join("Source/QGame/Private/Spinner.cpp");
+        let rsp = obj.join("Spinner.cpp.o.rsp");
+        std::fs::write(&rsp, format!("-I\"../Inc\"\n-include \"{}\"\n\"{}\"\n-o \"{}\"\n", obj.join("Definitions.h").display(), cpp.display(), obj.join("Spinner.cpp.o").display()))
+            .unwrap();
+        std::fs::create_dir_all(project.ubt_database().parent().unwrap()).unwrap();
+        let entries = serde_json::json!([
+            {"file": cpp, "command": format!("/usr/bin/clang++ @\"{}\"", rsp.display()), "directory": "/Engine/Source"},
+            {"file": obj.join("Module.QGame.gen.cpp"), "command": format!("/usr/bin/clang++ @\"{}\"", obj.join("gone.rsp").display()), "directory": "/Engine/Source"},
+            {"file": cpp, "arguments": ["clang-cl", format!("/FI{}", obj.join("Definitions.h").display()), "/c"], "directory": "/Engine/Source"},
+        ]);
+        std::fs::write(project.ubt_database(), entries.to_string()).unwrap();
+        assert_eq!(convert_database(&project).unwrap(), 3);
+        // A build rewrites the response file, a Clean deletes the folder.
+        std::fs::remove_dir_all(&obj).unwrap();
+        let db: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(project.database()).unwrap()).unwrap();
+        let args: Vec<&str> = db[0]["arguments"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+        let copy = project.qstar_dir().join("Include/0.QGame.Definitions.h");
+        assert_eq!(args, ["/usr/bin/clang++", "-I../Inc", "-include", copy.to_str().unwrap(), cpp.to_str().unwrap()]);
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "#define QGAME_API\n");
+        assert_eq!(db[0]["directory"], "/Engine/Source");
+        assert!(db[1]["command"].as_str().unwrap().contains("gone.rsp"), "kept as written when its flags are gone");
+        assert_eq!(db[2]["arguments"], serde_json::json!(["clang-cl", format!("/FI{}", copy.display()), "/c"]), "MSVC's joined /FI");
+        assert!(!project.qstar_dir().join("compile_commands.json.tmp").exists());
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
@@ -1136,15 +1359,19 @@ mod tests {
         assert_eq!(current_run(two, true), Some("Log started at 2\n[1/2] Compile\n"));
         assert_eq!(parse_log(current_run(two, true).unwrap()), (vec![], None));
         assert_eq!(current_run("Result: Succeeded\nTotal execution time: 1s\n", true), None);
+        let clean = "Setting temp directory to '/tmp/UnrealBuildTool/e42'\nCleaning QGameEditor binaries...\n\nResult: Succeeded\n";
+        assert_eq!(current_run(clean, true).map(parse_log).and_then(|p| p.1), Some(true));
+        let build = format!("Log started at 1\nResolved project argument\n{clean}");
+        assert_eq!(current_run(&build, true), Some(build.as_str()));
         assert_eq!(current_run("…the end of a huge log\nResult: Succeeded\n", false).map(parse_log).and_then(|p| p.1), Some(true));
     }
 
     #[test]
     fn finds_unreal_processes() {
-        let comm = "  101 /Users/Shared/Epic Games/UE_5.8/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor\n  102 /Users/Shared/Epic Games/UE_5.8/Engine/Binaries/Mac/ShaderCompileWorker\n  103 /bin/zsh\n  104 /Games/QGame.app/Contents/MacOS/QGame-Mac-Shipping\n  99 /Users/Shared/Epic Games/UE_5.8/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor\n";
+        let comm = "  101 /Users/Shared/Epic Games/UE_5.8/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor\n  102 /Users/Shared/Epic Games/UE_5.8/Engine/Binaries/Mac/ShaderCompileWorker\n  103 /bin/zsh\n  105 /Users/Shared/Epic Games/UE_5.8/Engine/Binaries/Mac/UnrealEditorServices\n  104 /Games/QGame.app/Contents/MacOS/QGame-Mac-Shipping\n  99 /Users/Shared/Epic Games/UE_5.8/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor\n";
         let args = "  101 /Users/Shared/Epic Games/UE_5.8/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor /p/QGame/QGame.uproject\n  103 -zsh\n";
         let all = parse_ps(comm, args);
-        assert_eq!(all.len(), 5);
+        assert_eq!(all.len(), 6);
         assert_eq!(all[0].name, "UnrealEditor");
         assert!(all[0].command.ends_with("QGame.uproject"));
         let ue = unreal_processes(&all, Some("QGame"));
@@ -1191,14 +1418,33 @@ mod tests {
         sample::write(&dir, &id).unwrap();
         let project = load(&dir).unwrap();
         assert_eq!(find_engine(&project.association, &dir, &places).unwrap(), engine);
-        std::fs::create_dir_all(project.qstar_dir()).unwrap();
+        std::fs::create_dir_all(project.ubt_database().parent().unwrap()).unwrap();
         let cmd = clang_database(&engine, &project, "QGameEditor", Host::THIS);
         let status = std::process::Command::new(&cmd.program).args(&cmd.args).current_dir(&dir).stdout(std::process::Stdio::null()).status().unwrap();
         assert!(status.success(), "UnrealBuildTool failed; see {}", project.build_log().display());
-        let db = std::fs::read_to_string(project.database()).expect("compile_commands.json written");
-        assert!(db.contains("Spinner.cpp"), "{db}");
+        let ubt_db = std::fs::read_to_string(project.ubt_database()).expect("UnrealBuildTool wrote its database");
+        assert!(ubt_db.contains("Spinner.cpp") && ubt_db.contains(".rsp"), "{ubt_db}");
         assert!(dir.join("Intermediate/Build").exists(), "UHT generated the headers");
         assert!(!dir.join("compile_commands.json").exists(), "nothing in the project's own folder");
+        assert!(convert_database(&project).unwrap() >= 2);
+        // A Clean deletes the response files UnrealBuildTool's database
+        // points at; completion keeps working from QStar's copy.
+        let referenced: Vec<PathBuf> = serde_json::from_str::<Vec<serde_json::Value>>(&ubt_db)
+            .unwrap()
+            .iter()
+            .flat_map(|e| split_args(e["command"].as_str().unwrap_or_default()))
+            .filter_map(|a| a.strip_prefix('@').map(PathBuf::from))
+            .collect();
+        assert!(!referenced.is_empty() && referenced.iter().all(|p| p.is_file()));
+        let clean = ubt(&engine, &project, "QGameEditor", Action::Clean, Host::THIS);
+        let status = std::process::Command::new(&clean.program).args(&clean.args).current_dir(&dir).stdout(std::process::Stdio::null()).status().unwrap();
+        assert!(status.success(), "Clean failed; see {}", project.build_log().display());
+        let left: Vec<_> = referenced.iter().filter(|p| p.exists()).collect();
+        assert!(left.is_empty(), "Clean left {left:?}");
+        let defs: Vec<_> = walk(&dir.join("Intermediate/Build")).into_iter().filter(|p| p.ends_with("Definitions.h")).collect();
+        assert!(defs.is_empty(), "Clean left {defs:?}");
+        let db = std::fs::read_to_string(project.database()).unwrap();
+        assert!(db.contains("Spinner.cpp") && !db.contains(".rsp\""), "{db}");
 
         let (tx, rx) = smol::channel::unbounded();
         let client = LspClient::start(spec, &bin, &dir, &clangd_args(&project), tx).expect("clangd starts");
@@ -1272,6 +1518,11 @@ mod tests {
         let (id, first) = &all[0];
         if is_version(id) {
             assert_eq!(&find_engine(id, Path::new("/nowhere"), &places).unwrap(), first);
+        }
+        // Every id it's registered under finds it (GUIDs from Install.ini too).
+        for (id, e) in &all {
+            eprintln!("engine {id} at {}", e.root.display());
+            assert_eq!(&find_engine(id, Path::new("/nowhere"), &places).unwrap(), e, "{id}");
         }
     }
 }

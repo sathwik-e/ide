@@ -83,6 +83,10 @@ pub struct UnrealState {
     /// The build log and compile database as last seen (modified, length).
     log_seen: Option<(SystemTime, u64)>,
     db_seen: Option<SystemTime>,
+    /// UnrealBuildTool's own database as last converted, and as it last
+    /// failed to convert (it may have been half written).
+    ubt_seen: Option<(SystemTime, u64)>,
+    ubt_failed: Option<(SystemTime, u64)>,
     /// How the last build in the log ended.
     pub result: Option<bool>,
     /// The run QStar started last, until its result is in.
@@ -143,11 +147,13 @@ impl Workspace {
         window.push_notification(n.title("Unreal Engine").id::<UnrealNotice>(), cx);
     }
 
-    /// The editor language for `path`: Unreal headers are C++.
+    /// The editor language for `path`: Unreal headers (the project's and,
+    /// from go to definition, the engine's) are C++.
     pub(super) fn language_of(&self, path: &Path) -> String {
         let lang = icons::language_for(path);
         let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
-        let in_project = self.unreal.project.as_ref().is_some_and(|p| path.starts_with(&p.dir));
+        let in_project = self.unreal.project.as_ref().is_some_and(|p| path.starts_with(&p.dir))
+            || self.unreal.engine.as_ref().is_some_and(|e| path.starts_with(&e.root));
         if in_project && matches!(ext.as_str(), "h" | "inl") { "cpp".into() } else { lang }
     }
 
@@ -194,6 +200,7 @@ impl Workspace {
             project.targets.iter().map(|t| &t.name).collect::<Vec<_>>()
         );
         self.unreal.log_seen = stamp(&project.build_log());
+        self.unreal_sync_database(&project);
         self.unreal.db_seen = stamp(&project.database()).map(|s| s.0);
         // Problems from a build before QStar opened the folder.
         let (problems, result) = read_log(&project.build_log());
@@ -262,12 +269,44 @@ impl Workspace {
             self.unreal.result = result;
             cx.notify();
         }
+        self.unreal_sync_database(&project);
         let db = stamp(&project.database()).map(|s| s.0);
         if db != self.unreal.db_seen {
             self.unreal.db_seen = db;
             if db.is_some() {
                 self.unreal_restart_clangd(window, cx);
                 self.unreal_note(Notification::success("Code completion is ready: clangd now uses the project's compile database and indexes the engine headers in the background."), window, cx);
+            }
+        }
+    }
+
+    /// Write clangd's database from UnrealBuildTool's when that is new.
+    /// Done as soon as UnrealBuildTool writes it (and before any build
+    /// QStar starts): the response files it points at change with the
+    /// next build.
+    fn unreal_sync_database(&mut self, project: &Project) {
+        let ubt = stamp(&project.ubt_database());
+        if ubt.is_none() || ubt == self.unreal.ubt_seen {
+            return;
+        }
+        let ours = stamp(&project.database()).map(|s| s.0);
+        if self.unreal.ubt_seen.is_none() && ours.is_some_and(|t| ubt.is_some_and(|u| t >= u.0)) {
+            // Converted before QStar opened the folder.
+            self.unreal.ubt_seen = ubt;
+            return;
+        }
+        match unreal::convert_database(project) {
+            Ok(n) => {
+                log::info!("unreal: wrote {} ({n} files)", project.database().display());
+                self.unreal.ubt_seen = ubt;
+            }
+            Err(e) if self.unreal.ubt_failed != ubt => {
+                log::info!("unreal: {} not readable yet: {e}", project.ubt_database().display());
+                self.unreal.ubt_failed = ubt;
+            }
+            Err(e) => {
+                log::warn!("unreal: can't convert {}: {e}", project.ubt_database().display());
+                self.unreal.ubt_seen = ubt;
             }
         }
     }
@@ -375,8 +414,11 @@ impl Workspace {
 
     /// Run an Unreal command in a new terminal in the project folder.
     fn unreal_run(&mut self, project: &Project, command: &unreal::Command, run: Option<Run>, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = std::fs::create_dir_all(project.qstar_dir());
+        // UnrealBuildTool writes its log and database here but won't make
+        // the folders.
+        let _ = std::fs::create_dir_all(project.ubt_database().parent().unwrap_or(&project.qstar_dir()));
         if run.is_some() {
+            self.unreal_sync_database(project);
             // Build what's on screen.
             let dirty: Vec<usize> = self
                 .buffers
@@ -533,8 +575,9 @@ impl Workspace {
     /// small C++ project, opens it, and drives the real features: the
     /// compile database and clangd completing a UCLASS, Build Editor, build
     /// errors (C++ and UHT) in Problems, attaching to a running editor and
-    /// stopping at a breakpoint (detaching leaves it running), and
-    /// launching the editor under the debugger. Writes
+    /// stopping at a breakpoint (detaching leaves it running), launching
+    /// the editor under the debugger and plainly, project files, Build Game,
+    /// and Clean, after which completion still works. Writes
     /// `qstar-unreal-report.txt` in the temp folder and quits.
     pub(super) fn unreal_selftest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::util::Canonical as _;
@@ -586,7 +629,10 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| this.open_path(header.clone(), window, cx));
             wait(300).await;
             let lang = this.update(cx, |this, _| this.buffers.iter().find(|b| b.path.as_deref() == Some(header.as_path())).map(|b| b.language.clone())).unwrap();
-            report.push((lang.as_deref() == Some("cpp"), format!("Spinner.h opens as C++ ({lang:?})")));
+            let engine_lang = this
+                .update(cx, |this, _| this.unreal.engine.as_ref().map(|e| this.language_of(&e.root.join("Engine/Source/Runtime/Engine/Classes/GameFramework/Actor.h"))))
+                .unwrap();
+            report.push((lang.as_deref() == Some("cpp") && engine_lang.as_deref() == Some("cpp"), format!("Spinner.h and the engine's Actor.h open as C++ ({lang:?}, {engine_lang:?})")));
 
             // ------------------------------------------- code completion
             let _ = this.update_in(cx, |this, window, cx| this.open_path(cpp.clone(), window, cx));
@@ -659,11 +705,36 @@ impl Workspace {
                     e.update(cx, |e, cx| e.replace_all(unreal::sample::SPINNER_CPP.to_string(), window, cx));
                 }
             });
-            let header_errors = |this: &Workspace| this.diagnostics.get(&header).map(|d| d.iter().filter(|d| d.severity == Some(lsp_types::DiagnosticSeverity::ERROR)).count());
-            let checked = wait_for(&this, cx, 120, |this| this.diagnostics.contains_key(&header) || this.buffers.iter().any(|b| b.path.as_deref() == Some(header.as_path()) && b.doc.is_some())).await;
-            wait(3000).await;
-            let errs = this.update(cx, |this, _| header_errors(this)).unwrap();
-            report.push((checked && errs.unwrap_or(0) == 0, format!("Spinner.h has no errors: UCLASS, UPROPERTY and GENERATED_BODY resolve (errors {errs:?})")));
+            // clangd reports nothing for a clean file, so put one known
+            // error in Spinner.h (unsaved) and wait for it: then it must be
+            // the only one.
+            let header_errors = async |this: &WeakEntity<Workspace>, cx: &mut AsyncWindowContext| -> Option<Vec<String>> {
+                let set = |this: &WeakEntity<Workspace>, cx: &mut AsyncWindowContext, text: String| {
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.open_path(header.clone(), window, cx);
+                        if let Some(e) = this.buffers.iter().find(|b| b.path.as_deref() == Some(header.as_path())).and_then(|b| b.editor().cloned()) {
+                            e.update(cx, |e, cx| e.replace_all(text, window, cx));
+                        }
+                    });
+                };
+                let errors = |this: &Workspace| -> Vec<String> {
+                    let list = this.diagnostics.get(&header).into_iter().flatten();
+                    list.filter(|d| d.severity == Some(lsp_types::DiagnosticSeverity::ERROR)).map(|d| format!("{}: {}", d.range.start.line + 1, d.message)).collect()
+                };
+                // At file scope, after the class: an error inside it would
+                // make clang give up on the class and report more.
+                set(this, cx, format!("{}static_assert(false, \"QStarProbe\");\n", unreal::sample::SPINNER_H));
+                let seen = wait_for(this, cx, 300, |this| errors(this).iter().any(|e| e.contains("QStarProbe"))).await;
+                wait(1000).await;
+                let found = this.update(cx, |this, _| errors(this)).unwrap_or_default();
+                set(this, cx, unreal::sample::SPINNER_H.to_string());
+                seen.then_some(found)
+            };
+            let errs = header_errors(&this, cx).await;
+            report.push((
+                errs.as_ref().is_some_and(|e| e.len() == 1),
+                format!("Spinner.h parses cleanly: UCLASS, UPROPERTY and GENERATED_BODY resolve, and clangd reports only the error put in to check ({errs:?})"),
+            ));
 
             // ------------------------------------------------------ build
             let build = async |this: &WeakEntity<Workspace>, cx: &mut AsyncWindowContext| -> (Option<bool>, BTreeMap<PathBuf, Vec<lsp_types::Diagnostic>>, Duration) {
@@ -808,6 +879,111 @@ impl Workspace {
             wait(3000).await;
             let left = unreal::unreal_processes(&unreal::processes(), Some("QGame")).into_iter().filter(|p| p.command.contains(&*uproject.to_string_lossy())).count();
             report.push((ended && left == 0, format!("stopping that session ends the editor (ended {ended}, left running {left})")));
+
+            // ------------------------------------------- the other commands
+            // Each from the palette (its action, from the focused editor),
+            // until its UnrealBuildTool run reports a result.
+            let run = async |this: &WeakEntity<Workspace>, cx: &mut AsyncWindowContext, action: Box<dyn Action>, secs: u64| -> (bool, Option<bool>, Duration) {
+                let started = Instant::now();
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if let Some(e) = this.active_editor() {
+                        e.update(cx, |e, cx| e.focus(window, cx));
+                    }
+                    window.dispatch_action(action, cx);
+                });
+                let dispatched = wait_for(this, cx, 5, |this| this.unreal.running.is_some()).await;
+                wait_for(this, cx, secs, |this| this.unreal.result.is_some() && this.unreal.running.is_none()).await;
+                (dispatched, this.update(cx, |this, _| this.unreal.result).unwrap(), started.elapsed())
+            };
+            // Launch Editor: the editor opens on the project (then closes).
+            let terminals = this.update(cx, |this, _| this.terminals.len()).unwrap();
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Some(e) = this.active_editor() {
+                    e.update(cx, |e, cx| e.focus(window, cx));
+                }
+                window.dispatch_action(Box::new(LaunchEditor), cx);
+            });
+            let mut opened = Vec::new();
+            for _ in 0..120 {
+                opened = unreal::unreal_processes(&unreal::processes(), Some("QGame")).into_iter().filter(|p| p.command.contains(&*uproject.to_string_lossy())).collect();
+                if !opened.is_empty() {
+                    break;
+                }
+                wait(500).await;
+            }
+            let new_terminal = this.update(cx, |this, _| this.terminals.len() > terminals).unwrap();
+            report.push((opened.len() == 1 && opened[0].name == "UnrealEditor" && new_terminal, format!("Unreal: Launch Editor opens the editor on QGame.uproject from a terminal ({opened:?})")));
+            wait(5000).await;
+            for p in &opened {
+                let _ = std::process::Command::new("kill").arg(p.pid.to_string()).status();
+            }
+            for _ in 0..60 {
+                if opened.iter().all(|p| !alive(p.pid)) {
+                    break;
+                }
+                wait(500).await;
+            }
+            for p in opened.iter().filter(|p| alive(p.pid)) {
+                let _ = std::process::Command::new("kill").args(["-9", &p.pid.to_string()]).status();
+            }
+
+            let (dispatched, result, took) = run(&this, cx, Box::new(GenerateProjectFiles), 600).await;
+            let workspaces: Vec<String> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.ends_with(".xcworkspace") || n.ends_with(".sln")).collect();
+            report.push((dispatched && result == Some(true) && !workspaces.is_empty(), format!("Unreal: Generate Project Files writes {workspaces:?} ({result:?} in {took:.0?})")));
+
+            let (dispatched, result, took) = run(&this, cx, Box::new(BuildGame), 3600).await;
+            let game = dir.join("Binaries").join(unreal::Host::THIS.ubt_name());
+            let built: Vec<String> = std::fs::read_dir(&game).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.starts_with("QGame") && !n.contains("Editor")).collect();
+            report.push((dispatched && result == Some(true) && !built.is_empty(), format!("Unreal: Build Game builds the QGame target ({built:?}, {result:?} in {took:.0?})")));
+
+            // Clean deletes the response files UnrealBuildTool's database
+            // points at; completion goes on from QStar's copy.
+            let ubt_db = std::fs::read_to_string(dir.join("Intermediate/QStar/UBT/compile_commands.json")).unwrap_or_default();
+            let referenced: Vec<PathBuf> = serde_json::from_str::<Vec<serde_json::Value>>(&ubt_db)
+                .unwrap_or_default()
+                .iter()
+                .flat_map(|e| unreal::split_args(e["command"].as_str().unwrap_or_default()))
+                .filter_map(|a| a.strip_prefix('@').map(PathBuf::from))
+                .collect();
+            let (dispatched, result, took) = run(&this, cx, Box::new(CleanEditor), 600).await;
+            let gone = !referenced.is_empty() && referenced.iter().all(|p| !p.exists());
+            report.push((dispatched && result == Some(true) && gone, format!("Unreal: Clean Editor cleans QGameEditor and deletes the {} response files UnrealBuildTool's database names ({result:?} in {took:.0?})", referenced.len())));
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.open_path(header.clone(), window, cx);
+                this.open_path(cpp.clone(), window, cx);
+                this.unreal_restart_clangd(window, cx);
+            });
+            wait_for(&this, cx, 120, |this| this.unreal_clangd_ready() && this.buffers.iter().any(|b| b.path.as_deref() == Some(cpp.as_path()) && b.doc.is_some())).await;
+            let started = Instant::now();
+            let mut labels = Vec::new();
+            while started.elapsed() < Duration::from_secs(300) {
+                labels = complete(&this, cx, "this->").await;
+                if has(&labels, "SetActorTickEnabled") {
+                    break;
+                }
+                wait(2000).await;
+            }
+            report.push((
+                has(&labels, "DegreesPerSecond") && has(&labels, "SetActorTickEnabled"),
+                format!("after the Clean, a fresh clangd still completes this-> ({} items, {:.0?})", labels.len(), started.elapsed()),
+            ));
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Some(e) = this.buffers.iter().find(|b| b.path.as_deref() == Some(cpp.as_path())).and_then(|b| b.editor().cloned()) {
+                    e.update(cx, |e, cx| e.replace_all(unreal::sample::SPINNER_CPP.to_string(), window, cx));
+                }
+            });
+            let errs = header_errors(&this, cx).await;
+            report.push((errs.as_ref().is_some_and(|e| e.len() == 1), format!("…and Spinner.h still parses cleanly ({errs:?})")));
+
+            // The checks put the files back as they were; save them so
+            // quitting doesn't stop to ask.
+            let _ = this.update_in(cx, |this, window, cx| {
+                let dirty: Vec<usize> = this.buffers.iter().enumerate().filter(|(_, b)| b.dirty).map(|(i, _)| i).collect();
+                for ix in dirty {
+                    this.save_buffer(ix, false, window, cx);
+                }
+            });
+            wait(500).await;
 
             let failed = report.iter().filter(|(ok, _)| !ok).count();
             let mut out = String::new();

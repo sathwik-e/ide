@@ -141,7 +141,7 @@ QStar is enough to write, build and debug the C++ of an Unreal Engine 5 project;
 - An id means a source build, registered in `~/Library/Application Support/Epic/UnrealEngine/Install.ini` (Mac) or in the registry under `HKCU\Software\Epic Games\Unreal Engine\Builds` (Windows).
 - With no association, QStar uses the engine the project sits in, else the only one installed. If there are several, it asks.
 
-**Code completion.** Click **Set Up** on the notice, or run *Unreal: Set Up Code Completion*. UnrealBuildTool runs Unreal's header tool and writes `compile_commands.json` into `Intermediate/QStar/`, so nothing is added to your sources or the project's root. clangd then restarts with that database. It indexes in the background with half your cores, and the first pass over the engine headers takes a while (the index is kept on disk). It never adds `#include`s by itself. Headers inside the project open as C++. Set it up again after you add a module or change a `*.Build.cs`.
+**Code completion.** Click **Set Up** on the notice, or run *Unreal: Set Up Code Completion*. UnrealBuildTool runs Unreal's header tool and writes its compile database. QStar then writes its own copy, `Intermediate/QStar/compile_commands.json`, with every file's flags written out, so later builds and Cleans don't break it. Nothing is added to your sources or the project's root. clangd then restarts with that database. It indexes in the background with half your cores, and the first pass over the engine headers takes a while (the index is kept on disk). It never adds `#include`s by itself. Headers in the project and the engine open as C++. Set it up again after you add a module or change a `*.Build.cs`.
 
 **Building.** These commands run in the terminal:
 
@@ -161,7 +161,7 @@ Run Task (`⌥⌘R`) also lists Build and Clean for every target in `Source/*.Ta
 
 Breakpoints you set in your sources bind once your module loads. Stopping an attached session detaches and leaves the editor running. With a debugger attached, Unreal breaks in by itself at failed `ensure`s and a few other checks (on the Mac, for example, once while its Python plugin starts); press `F5` to go on. Development builds are optimized, so some locals can show as unavailable.
 
-`qstar --selftest-unreal` drives all of this against the installed engine: it writes a small C++ project to a temporary folder, sets up completion, builds it with errors and without, attaches to a running editor and stops at a breakpoint, and launches the editor under the debugger.
+`qstar --selftest-unreal` drives all of this against the installed engine: it writes a small C++ project to a temporary folder, sets up completion, builds it with errors and without, attaches to a running editor and stops at a breakpoint, and launches the editor under the debugger. Then it runs Launch Editor, Generate Project Files, Build Game and Clean, and checks that completion still works after the Clean.
 
 **Windows.** The same commands use `Build.bat` and `UnrealEditor.exe`, and engines are found through the launcher's list and the registry. Attaching needs lldb-dap from LLVM on your `PATH`. The compile database is generated with clang, so it needs Unreal's supported clang installed. The Windows side is covered by unit tests but hasn't been run on a Windows PC yet.
 
