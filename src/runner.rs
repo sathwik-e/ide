@@ -763,11 +763,14 @@ mod tests {
         // A -S meant for the interpreter (python3 -S: no site) is kept.
         std::fs::write(&script, "#!/usr/bin/env python3 -S\n").unwrap();
         assert!(posix(&script, &none()).unwrap().starts_with("python3 -S "));
-        // And the quoted line really runs.
-        std::fs::write(&script, "#!/usr/bin/env -S QSTAR_T=ok sh\necho \"$QSTAR_T\"\n").unwrap();
-        let cmd = posix(&script, &none()).unwrap();
-        let out = std::process::Command::new("/bin/sh").args(["-c", &cmd]).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ok", "{cmd}");
+        // And the quoted line really runs (where there's a /bin/sh).
+        #[cfg(unix)]
+        {
+            std::fs::write(&script, "#!/usr/bin/env -S QSTAR_T=ok sh\necho \"$QSTAR_T\"\n").unwrap();
+            let cmd = posix(&script, &none()).unwrap();
+            let out = std::process::Command::new("/bin/sh").args(["-c", &cmd]).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ok", "{cmd}");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
