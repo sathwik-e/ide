@@ -162,9 +162,15 @@ mod tests {
 
 /// A key binding as written for the Mac (`cmd-s`), for this computer: on
 /// Windows `cmd` (which GPUI reads as the Windows key) becomes `ctrl`.
-/// Bindings are made once at startup, so the Windows copies are leaked.
+/// Each binding is converted once, so this is fine to call while drawing.
 pub fn shortcut(binding: &'static str) -> &'static str {
-    if cfg!(windows) { Box::leak(binding.replace("cmd-", "ctrl-").into_boxed_str()) } else { binding }
+    if !cfg!(windows) {
+        return binding;
+    }
+    use std::{collections::HashMap, sync::Mutex};
+    static SEEN: std::sync::OnceLock<Mutex<HashMap<&'static str, &'static str>>> = std::sync::OnceLock::new();
+    let mut seen = SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    seen.entry(binding).or_insert_with(|| Box::leak(binding.replace("cmd-", "ctrl-").into_boxed_str()))
 }
 
 /// Shortcut names in text (tooltips, hints) for this computer: the Mac's

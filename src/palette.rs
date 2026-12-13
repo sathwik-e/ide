@@ -368,7 +368,7 @@ impl Render for Palette {
                                         row.justify_between()
                                             .child(entry.label.clone())
                                             .children(entry.keys.map(|k| {
-                                                Kbd::new(Keystroke::parse(k).unwrap())
+                                                Kbd::new(Keystroke::parse(crate::util::shortcut(k)).unwrap())
                                             }))
                                     }
                                     Item::Line { line, col } => row.child(format!(

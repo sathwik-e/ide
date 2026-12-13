@@ -114,15 +114,44 @@ fn lldb_dap() -> Option<PathBuf> {
         .clone()
 }
 
-/// The Python that runs the program: the project's virtualenv, else python3.
+/// Where lldb-dap and clang come from.
+const NATIVE_TOOLS_HINT: &str = if cfg!(windows) {
+    "Install LLVM: winget install -e --id LLVM.LLVM"
+} else {
+    "Install the Xcode Command Line Tools: xcode-select --install"
+};
+
+/// A virtualenv's interpreter: `bin/python`, or `Scripts\python.exe` on Windows.
+fn venv_python(venv: &Path) -> PathBuf {
+    if cfg!(windows) {
+        venv.join("Scripts").join("python.exe")
+    } else {
+        venv.join("bin").join("python")
+    }
+}
+
+/// Python 3 on PATH. Windows installs it as `python`; its `python3` (and an
+/// uninstalled `python`) is usually only the Microsoft Store stand-in.
+fn system_python() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return find_tool("python3");
+    }
+    ["python", "python3"].into_iter().find_map(|name| {
+        crate::util::path_candidates(name)
+            .into_iter()
+            .find(|p| p.is_file() && !crate::runner::is_store_python_stub(p))
+    })
+}
+
+/// The Python that runs the program: the project's virtualenv, else Python 3 on PATH.
 fn project_python(root: &Path) -> Option<PathBuf> {
     for venv in [".venv", "venv", "env"] {
-        let p = root.join(venv).join("bin").join("python");
+        let p = venv_python(&root.join(venv));
         if p.is_file() {
             return Some(p);
         }
     }
-    find_tool("python3")
+    system_python()
 }
 
 fn python_has_debugpy(python: &Path) -> bool {
@@ -214,10 +243,11 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
     let path = file.to_string_lossy().to_string();
     match language {
         "python" => {
-            let python = project_python(&cwd).ok_or(Missing::Tool("Python 3", "Install it from python.org or with Homebrew."))?;
-            let venv_python = debugpy_venv().join("bin").join("python");
-            let adapter_python = if python_has_debugpy(&venv_python) {
-                venv_python
+            let hint = if cfg!(windows) { "Install it from python.org or with winget install -e --id Python.Python.3.13." } else { "Install it from python.org or with Homebrew." };
+            let python = project_python(&cwd).ok_or(Missing::Tool("Python 3", hint))?;
+            let qstar_python = venv_python(&debugpy_venv());
+            let adapter_python = if python_has_debugpy(&qstar_python) {
+                qstar_python
             } else if python_has_debugpy(&python) {
                 python.clone()
             } else {
@@ -244,7 +274,7 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
             })
         }
         "javascript" | "typescript" | "tsx" | "jsx" => {
-            let node = find_tool("node").ok_or(Missing::Tool("Node.js", "Install it from nodejs.org or with Homebrew (brew install node)."))?;
+            let node = find_tool("node").ok_or(Missing::Tool("Node.js", if cfg!(windows) { "Install it from nodejs.org or with winget install -e --id OpenJS.NodeJS.LTS." } else { "Install it from nodejs.org or with Homebrew (brew install node)." }))?;
             let server = js_debug_server();
             if !server.is_file() {
                 return Err(Missing::JsDebug);
@@ -281,7 +311,7 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
             })
         }
         "rust" | "c" | "cpp" => {
-            let lldb = lldb_dap().ok_or(Missing::Tool("lldb-dap", "Install the Xcode Command Line Tools: xcode-select --install"))?;
+            let lldb = lldb_dap().ok_or(Missing::Tool("lldb-dap", NATIVE_TOOLS_HINT))?;
             let out_dir = std::env::temp_dir().join("qstar-debug");
             let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "program".into());
             let output = out_dir.join(&stem);
@@ -303,7 +333,7 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
                 }
             } else {
                 let compiler = if language == "c" { "clang" } else { "clang++" };
-                let cc = find_tool(compiler).ok_or(Missing::Tool("clang", "Install the Xcode Command Line Tools: xcode-select --install"))?;
+                let cc = find_tool(compiler).ok_or(Missing::Tool("clang", NATIVE_TOOLS_HINT))?;
                 let mut args = vec!["-g".into(), "-O0".into()];
                 if language == "cpp" {
                     args.push("-std=c++20".into());
@@ -383,7 +413,7 @@ pub fn run_build(build: &Build, log: &smol::channel::Sender<String>) -> Result<P
 
 /// Install debugpy into QStar's own virtualenv.
 pub fn install_debugpy(log: &smol::channel::Sender<String>) -> Result<(), String> {
-    let python = find_tool("python3").ok_or("Python 3 isn't installed.")?;
+    let python = system_python().ok_or("Python 3 isn't installed.")?;
     let venv = debugpy_venv();
     let _ = std::fs::remove_dir_all(&venv);
     std::fs::create_dir_all(adapters_dir()).map_err(|e| e.to_string())?;
@@ -401,7 +431,7 @@ pub fn install_debugpy(log: &smol::channel::Sender<String>) -> Result<(), String
     };
     let venv_s = venv.to_string_lossy().to_string();
     run(&python, &["-m", "venv", &venv_s])?;
-    let vpy = venv.join("bin").join("python");
+    let vpy = venv_python(&venv);
     run(&vpy, &["-m", "pip", "install", "--disable-pip-version-check", "--quiet", "debugpy"])?;
     if !python_has_debugpy(&vpy) {
         return Err("debugpy didn't install.".into());
@@ -475,6 +505,23 @@ pub fn install_js_debug(log: &smol::channel::Sender<String>) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows: Python is found as `python` (not the Store stand-in), and a
+    /// virtualenv's interpreter is `Scripts\python.exe`.
+    #[core::prelude::v1::test]
+    #[cfg(windows)]
+    fn finds_python_and_virtualenvs_on_windows() {
+        let python = system_python().expect("the Windows runner has Python");
+        assert!(!crate::runner::is_store_python_stub(&python), "{}", python.display());
+        let dir = std::env::temp_dir().join(format!("qstar-venv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let venv = dir.join(".venv");
+        let ok = Command::new(&python).args(["-m", "venv"]).arg(&venv).status().unwrap().success();
+        assert!(ok);
+        assert!(venv_python(&venv).is_file());
+        assert_eq!(project_python(&dir), Some(venv_python(&venv)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[core::prelude::v1::test]
     fn cargo_targets_for_files() {
