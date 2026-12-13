@@ -1,7 +1,28 @@
+#[cfg(not(windows))]
 use std::{process::Command, sync::OnceLock};
 
 /// Apps launched from Finder/Dock get a minimal PATH. Resolve the user's
 /// login-shell PATH once so formatters and runners find their tools.
+/// Windows has no login shell to ask: programs get the PATH Windows set.
+#[cfg(windows)]
+pub fn login_path() -> String {
+    std::env::var("PATH").unwrap_or_default()
+}
+
+/// Where `bin` would be on `login_path()`: each folder in turn, and on
+/// Windows also as `bin.exe`, `bin.cmd` and `bin.bat`.
+pub fn path_candidates(bin: &str) -> Vec<std::path::PathBuf> {
+    let names: Vec<String> = if cfg!(windows) && std::path::Path::new(bin).extension().is_none() {
+        ["exe", "cmd", "bat"].iter().map(|e| format!("{bin}.{e}")).chain(std::iter::once(bin.to_string())).collect()
+    } else {
+        vec![bin.to_string()]
+    };
+    std::env::split_paths(&login_path())
+        .flat_map(|dir| names.iter().map(move |n| dir.join(n)).collect::<Vec<_>>())
+        .collect()
+}
+
+#[cfg(not(windows))]
 pub fn login_path() -> String {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| {
@@ -40,18 +61,33 @@ pub fn human_size(bytes: usize) -> String {
 /// belongs to the user running QStar. Used before running a tool found by
 /// walking up from a file: on a shared Mac anyone can create `/tmp/...` or
 /// `/Users/Shared/...`, and nothing another user put there may run as you.
+#[cfg(unix)]
 pub fn owned_by_me(path: &std::path::Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     std::fs::symlink_metadata(path).is_ok_and(|m| m.uid() == my_uid())
 }
 
+/// Windows: ownership lives in ACLs, not a uid. Accept what's inside the
+/// user's own profile folder, which other users can't write to.
+#[cfg(not(unix))]
+pub fn owned_by_me(path: &std::path::Path) -> bool {
+    dirs::home_dir().is_some_and(|home| path.starts_with(home)) && std::fs::symlink_metadata(path).is_ok()
+}
+
 /// Like [`owned_by_me`], for what `path` finally points to (symlinks
 /// followed): the program a `node_modules/.bin` link runs, say.
+#[cfg(unix)]
 pub fn target_owned_by_me(path: &std::path::Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     std::fs::metadata(path).is_ok_and(|m| m.uid() == my_uid())
 }
 
+#[cfg(not(unix))]
+pub fn target_owned_by_me(path: &std::path::Path) -> bool {
+    std::fs::canonicalize(path).is_ok_and(|p| owned_by_me(&p))
+}
+
+#[cfg(unix)]
 fn my_uid() -> u32 {
     // SAFETY: getuid has no preconditions and cannot fail.
     unsafe { libc::getuid() }

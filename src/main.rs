@@ -1,4 +1,6 @@
 #![recursion_limit = "512"]
+// A window app on Windows: no console window opens beside it.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! QStar — a fast, native code editor in Rust.
 
 mod ai;

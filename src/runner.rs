@@ -229,11 +229,19 @@ fn shebang(path: &Path) -> Option<Vec<String>> {
     Some(words.into_iter().map(String::from).collect())
 }
 
+#[cfg(unix)]
 fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
         .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         .unwrap_or(false)
+}
+
+/// Windows has no executable bit: a program is an .exe/.bat/.cmd/.com,
+/// and those have no extension runner.
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file() && matches!(ext_of(path).as_str(), "exe" | "bat" | "cmd" | "com")
 }
 
 /// macOS ships stand-in `java`/`javac` commands in /usr/bin that only print

@@ -49,10 +49,7 @@ pub fn find_tool(bin: &str) -> Option<PathBuf> {
             }
         }
     }
-    let found = crate::util::login_path()
-        .split(':')
-        .map(|dir| Path::new(dir).join(bin))
-        .find(|p| p.is_file());
+    let found = crate::util::path_candidates(bin).into_iter().find(|p| p.is_file());
     if let Ok(mut map) = cache.lock() {
         map.insert(bin.to_string(), (Instant::now(), found.clone()));
     }

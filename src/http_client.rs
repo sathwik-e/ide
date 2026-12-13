@@ -60,8 +60,14 @@ fn load_history() -> Vec<SavedRequest> {
     let Ok(text) = std::fs::read_to_string(&path) else { return Vec::new() };
     let Ok(saved) = serde_json::from_str::<Vec<SavedRequest>>(&text) else { return Vec::new() };
     let clean: Vec<SavedRequest> = saved.iter().map(SavedRequest::for_history).collect();
-    use std::os::unix::fs::PermissionsExt as _;
-    let private = std::fs::metadata(&path).is_ok_and(|m| m.permissions().mode() & 0o077 == 0);
+    #[cfg(unix)]
+    let private = {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::metadata(&path).is_ok_and(|m| m.permissions().mode() & 0o077 == 0)
+    };
+    // Windows: the file is in the user's own profile folder.
+    #[cfg(not(unix))]
+    let private = true;
     if clean != saved || !private {
         if let Ok(text) = serde_json::to_string_pretty(&clean) {
             let _ = crate::settings::write_private(&path, text.as_bytes());

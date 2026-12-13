@@ -148,8 +148,15 @@ pub fn control_path() -> String {
         if let Some(dir) = dirs::cache_dir().map(|d| d.join("qstar").join("ssh")) {
             let s = dir.to_string_lossy().to_string();
             if !s.contains(char::is_whitespace) && s.len() + 41 <= 100 && std::fs::create_dir_all(&dir).is_ok() {
-                use std::os::unix::fs::PermissionsExt as _;
-                if std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).is_ok() {
+                #[cfg(unix)]
+                let private = {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).is_ok()
+                };
+                // Windows: the cache is in the user's own profile folder.
+                #[cfg(not(unix))]
+                let private = true;
+                if private {
                     return format!("{s}/%C");
                 }
             }

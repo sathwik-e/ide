@@ -1,0 +1,43 @@
+# Build QStar for Windows (64-bit) on a Windows machine and keep the zip as
+# a download on the run. GPUI's DirectX shaders are compiled at build time
+# with fxc.exe from the Windows SDK, which only exists on Windows, so this
+# can't be cross-compiled from a Mac.
+# Start it from the Actions tab, or: gh workflow run windows.yml
+name: Windows build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/qstar.exe dist/QStar.exe
+          $zip = "QStar-$version-windows-x64.zip"
+          Compress-Archive -Path dist/QStar.exe -DestinationPath $zip
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$sha  $zip" | Out-File -Encoding ascii "$zip.sha256"
+          Get-Content "$zip.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QStar-windows-x64
+          path: |
+            QStar-*-windows-x64.zip
+            QStar-*-windows-x64.zip.sha256
+          if-no-files-found: error

@@ -72,16 +72,22 @@ impl TerminalView {
         let term = Term::new(Config::default(), &size, listener.clone());
         let term = Arc::new(FairMutex::new(term));
 
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+        #[cfg(unix)]
+        let (shell, shell_args) = (std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()), vec!["-l".to_string()]);
+        // Windows: PowerShell, without its logo banner.
+        #[cfg(windows)]
+        let (shell, shell_args) = ("powershell.exe".to_string(), vec!["-NoLogo".to_string()]);
         let mut env = HashMap::new();
         env.insert("TERM".to_string(), "xterm-256color".to_string());
         env.insert("COLORTERM".to_string(), "truecolor".to_string());
         env.insert("TERM_PROGRAM".to_string(), "qstar".to_string());
         let options = tty::Options {
-            shell: Some(tty::Shell::new(shell.clone(), vec!["-l".into()])),
+            shell: Some(tty::Shell::new(shell.clone(), shell_args)),
             working_directory: cwd.filter(|p| p.is_dir()).or_else(dirs::home_dir),
             drain_on_exit: true,
             env,
+            #[cfg(windows)]
+            escape_args: true,
         };
         let window_size = WindowSize {
             num_lines: size.rows as u16,
@@ -90,7 +96,10 @@ impl TerminalView {
             cell_height: 16,
         };
         let pty = tty::new(&options, window_size, 0).expect("failed to open a pty");
+        #[cfg(unix)]
         log::info!("terminal shell {shell} started as pid {}", pty.child().id());
+        #[cfg(windows)]
+        log::info!("terminal shell {shell} started");
         let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)
             .expect("failed to start terminal");
         let notifier = Notifier(event_loop.channel());

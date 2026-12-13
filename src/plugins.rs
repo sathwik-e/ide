@@ -269,6 +269,7 @@ pub fn invoke(plugin: &Plugin, run: &str, request: &Request) -> Result<Vec<Actio
 }
 
 /// Kill the command and everything it started (it runs in its own group).
+#[cfg(unix)]
 fn kill_group(pid: u32) {
     // SAFETY: plain syscall on a process group id we created.
     unsafe {
@@ -276,15 +277,36 @@ fn kill_group(pid: u32) {
     }
 }
 
+/// Windows has no process groups to signal: taskkill /T ends the process
+/// and everything it started.
+#[cfg(windows)]
+fn kill_group(pid: u32) {
+    let _ = Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 fn invoke_with(plugin: &Plugin, run: &str, request: &Request, timeout: Duration) -> Result<Vec<Action>, String> {
-    use std::os::unix::process::CommandExt as _;
-    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
-    let mut cmd = Command::new(&shell);
-    // Its own process group, so a timeout stops what it started too.
-    cmd.process_group(0);
-    // A login shell so tools from Homebrew, nvm, pyenv… are on PATH even when
-    // QStar was started from the Dock.
-    cmd.arg("-lc").arg(run);
+    #[cfg(unix)]
+    let mut cmd = {
+        use std::os::unix::process::CommandExt as _;
+        let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+        let mut cmd = Command::new(&shell);
+        // Its own process group, so a timeout stops what it started too.
+        cmd.process_group(0);
+        // A login shell so tools from Homebrew, nvm, pyenv… are on PATH even when
+        // QStar was started from the Dock.
+        cmd.arg("-lc").arg(run);
+        cmd
+    };
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut cmd = Command::new(std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into()));
+        cmd.arg("/C").arg(run);
+        cmd
+    };
     cmd.current_dir(&plugin.dir)
         .env("QSTAR_EXTENSION_DIR", &plugin.dir)
         .env("QSTAR_EVENT", &request.event)

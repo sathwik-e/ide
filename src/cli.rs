@@ -162,8 +162,12 @@ pub fn install_to(target: &Path, app: &Path, allow_admin: bool) -> Result<PathBu
             std::fs::create_dir_all(dir)?;
         }
         std::fs::write(target, &text)?;
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o755))
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o755))?;
+        }
+        Ok(())
     })();
     match direct {
         Ok(()) => Ok(target.to_path_buf()),

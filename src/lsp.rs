@@ -112,8 +112,7 @@ pub fn language_id(language: &str, path: &Path) -> String {
 }
 
 fn find_on_path(bin: &str) -> Option<PathBuf> {
-    for dir in crate::util::login_path().split(':') {
-        let candidate = Path::new(dir).join(bin);
+    for candidate in crate::util::path_candidates(bin) {
         if candidate.is_file() {
             // rustup installs a rust-analyzer proxy even when the component
             // isn't installed; make sure it actually runs.
