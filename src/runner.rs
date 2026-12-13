@@ -287,6 +287,23 @@ pub fn plan(path: &Path, overrides: &BTreeMap<String, String>) -> Option<RunPlan
     None
 }
 
+/// Run's command for a file on a server or in a container. Those may have
+/// no bash (Alpine and other BusyBox images), so the default `.sh` runner
+/// uses bash where it exists and sh otherwise. Every other command, and a
+/// runner set in settings, is used as it is.
+pub fn for_remote(path: &Path, command: String) -> String {
+    let default_sh = by_extension("sh").and_then(|(template, _, _)| expand(template, path));
+    if ext_of(path) != "sh" || default_sh.as_deref() != Some(command.as_str()) {
+        return command;
+    }
+    // `sh -c`, so it works whatever the server's login shell is.
+    format!(
+        "sh -c {} sh {}",
+        shell_quote("if command -v bash >/dev/null 2>&1; then exec bash \"$1\"; else exec sh \"$1\"; fi"),
+        shell_quote(&path.to_string_lossy())
+    )
+}
+
 /// The shell command for `path`, if running it means a command.
 #[cfg(test)]
 pub fn command_for(path: &Path, overrides: &BTreeMap<String, String>) -> Option<String> {
@@ -388,6 +405,42 @@ mod tests {
         let cmd = command_for(&script, &none()).unwrap();
         let out = std::process::Command::new("/bin/sh").args(["-c", &cmd]).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ok", "{cmd}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sh_files_on_servers_fall_back_to_sh_without_bash() {
+        let dir = std::env::temp_dir().join(format!("qstar-remote-sh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bin = dir.join("bin");
+        let no_bash = dir.join("no-bash");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&no_bash).unwrap();
+        for d in [&bin, &no_bash] {
+            std::os::unix::fs::symlink("/bin/sh", d.join("sh")).unwrap();
+        }
+        // A stand-in bash that says it ran.
+        std::fs::write(bin.join("bash"), "#!/bin/sh\necho \"bash ran $1\"\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(bin.join("bash"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = dir.join("my script.sh");
+        std::fs::write(&script, "echo \"sh ran\"\n").unwrap();
+
+        let local = command_for(&script, &none()).unwrap();
+        assert_eq!(local, format!("bash '{}'", script.display()));
+        let remote = for_remote(&script, local);
+        assert!(remote.starts_with("sh -c "), "{remote}");
+        let run = |path: &Path| {
+            let out = std::process::Command::new("/bin/sh").env("PATH", path).args(["-c", &remote]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        assert_eq!(run(&bin), format!("bash ran {}", script.display()));
+        assert_eq!(run(&no_bash), "sh ran");
+
+        // Other files, .bash files and runners from settings are left alone.
+        assert_eq!(for_remote(Path::new("/x/a.py"), "python3 -u /x/a.py".into()), "python3 -u /x/a.py");
+        assert_eq!(for_remote(Path::new("/x/a.bash"), "bash /x/a.bash".into()), "bash /x/a.bash");
+        assert_eq!(for_remote(Path::new("/x/a.sh"), "dash /x/a.sh".into()), "dash /x/a.sh");
         let _ = std::fs::remove_dir_all(dir);
     }
 

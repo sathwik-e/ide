@@ -371,7 +371,8 @@ impl Workspace {
                     }
                     Err(e) => {
                         log::warn!("dev container failed:\n{log}");
-                        this.note(Notification::error(format!("Couldn't start the dev container: {e}")), window, cx);
+                        // Stays until closed: the reason can be long, with steps to follow.
+                        this.note(Notification::error(format!("Couldn't start the dev container: {e}")).autohide(false), window, cx);
                     }
                 }
                 cx.notify();
@@ -452,6 +453,8 @@ impl Workspace {
         let local_cwd = Some(target.root().to_path_buf())
             .filter(|r| path.starts_with(r))
             .or_else(|| path.parent().map(Path::to_path_buf));
+        let command = crate::runner::for_remote(path, command.to_string());
+        let command = command.as_str();
         let line = match target {
             Target::Ssh(t) => t.run_line(local_cwd.as_deref(), command),
             Target::Container { dc, root, docker, name } => {

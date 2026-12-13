@@ -549,9 +549,13 @@ pub fn up(docker_path: &Path, dc: &DevContainer, root: &Path, rebuild: bool, log
         docker(docker_path, &["rm".into(), "-f".into(), name.clone()], log)?;
     }
     match state(docker_path, &name) {
-        Some(true) => return Ok(false),
+        Some(true) => {
+            check_mount(docker_path, dc, root, &name, log).map_err(|e| format!("{e} Then use Rebuild Container."))?;
+            return Ok(false);
+        }
         Some(false) => {
             docker(docker_path, &["start".into(), name.clone()], log)?;
+            check_mount(docker_path, dc, root, &name, log).map_err(|e| format!("{e} Then use Rebuild Container."))?;
             return Ok(false);
         }
         None => {}
@@ -571,7 +575,67 @@ pub fn up(docker_path: &Path, dc: &DevContainer, root: &Path, rebuild: bool, log
         }
     }
     docker(docker_path, &run_args(dc, root), log)?;
+    if let Err(e) = check_mount(docker_path, dc, root, &name, log) {
+        // Nothing has run in it yet: remove it, so the next start (once the
+        // folder is shared) creates it afresh and runs the setup commands.
+        let _ = docker(docker_path, &["rm".into(), "-f".into(), name], log);
+        return Err(format!("{e} Then try again."));
+    }
     Ok(true)
+}
+
+/// Make sure the project folder really reached the container. Docker runs in
+/// a virtual machine on a Mac (Colima, Docker Desktop, OrbStack) and only
+/// sees the folders that machine shares; any other folder is mounted as an
+/// empty one, without an error. So look for one of the project's files
+/// inside. An empty project has nothing to look for and passes.
+fn check_mount(docker_path: &Path, dc: &DevContainer, root: &Path, name: &str, log: &mut String) -> Result<(), String> {
+    let Some(probe) = std::fs::read_dir(root)
+        .ok()
+        .and_then(|entries| entries.filter_map(|e| e.ok()?.file_name().into_string().ok()).min())
+    else {
+        return Ok(());
+    };
+    let inside = format!("{}/{probe}", dc.workspace_folder.trim_end_matches('/'));
+    log.push_str(&format!("$ docker exec -u 0 {name} test -e {}\n", sh_quote(&inside)));
+    let status = Command::new(docker_path)
+        .args(["exec", "-u", "0", name, "/bin/sh", "-c", "test -e \"$1\"", "sh", &inside])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    // 1 is `test` saying no. Anything else (the check itself couldn't run)
+    // isn't evidence of a missing folder.
+    if status.ok().and_then(|s| s.code()) != Some(1) {
+        return Ok(());
+    }
+    let engine = Command::new(docker_path)
+        .args(["info", "--format", "{{.Name}}"])
+        .stdin(Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    Err(mount_hint(root, engine.starts_with("colima"), dirs::home_dir().as_deref()))
+}
+
+fn mount_hint(root: &Path, colima: bool, home: Option<&Path>) -> String {
+    let shown = root.display();
+    if colima && home.is_some_and(|h| !root.starts_with(h)) {
+        format!(
+            "The project folder is empty inside the container. Colima only shares your home folder with Docker, and {shown} is outside it. \
+             Move the project into your home folder, or add {shown} to the mounts in Colima's settings (colima stop, then colima start --edit)."
+        )
+    } else if colima {
+        format!(
+            "The project folder is empty inside the container: Colima isn't sharing {shown} with Docker. \
+             Add it to the mounts in Colima's settings (colima stop, then colima start --edit)."
+        )
+    } else {
+        format!(
+            "The project folder is empty inside the container: Docker can't see {shown}. \
+             Share that folder with Docker (in Docker Desktop: Settings, Resources, File sharing)."
+        )
+    }
 }
 
 pub fn stop(docker_path: &Path, root: &Path) -> Result<(), String> {
@@ -723,7 +787,8 @@ mod tests {
             return;
         }
         let docker_path = docker_bin().expect("docker");
-        let root = std::env::temp_dir().join(format!("qstar dc test {}", std::process::id()));
+        // Under the home folder, which every Docker on a Mac shares.
+        let root = dirs::home_dir().unwrap().join(format!(".qstar dc test {}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(".devcontainer")).unwrap();
         std::fs::write(root.join("hello.sh"), "echo \"hello from $(cat /etc/alpine-release) as $(whoami) with $GREETING\"\n").unwrap();
@@ -769,5 +834,33 @@ mod tests {
         let _ = Command::new(&docker_path).args(["rm", "-f", &name]).output();
         let _ = Command::new(&docker_path).args(["rmi", "-f", &format!("{name}-image")]).output();
         let _ = std::fs::remove_dir_all(&root);
+
+        // Colima doesn't share the system temp folder: a project there must
+        // be reported, not opened as an empty folder, and leave no container.
+        let engine = Command::new(&docker_path).args(["info", "--format", "{{.Name}}"]).output().unwrap();
+        if String::from_utf8_lossy(&engine.stdout).trim().starts_with("colima") {
+            let root = std::env::temp_dir().join(format!("qstar dc unshared {}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join(".devcontainer")).unwrap();
+            std::fs::write(root.join("main.py"), "print(1)\n").unwrap();
+            std::fs::write(root.join(".devcontainer/devcontainer.json"), r#"{ "image": "alpine:3.20", "postCreateCommand": "touch made" }"#).unwrap();
+            let config = find_config(&root).unwrap();
+            let dc = parse(&std::fs::read_to_string(&config).unwrap(), &config, &root).unwrap();
+            let err = up(&docker_path, &dc, &root, false, &mut log).unwrap_err();
+            assert!(err.contains("empty inside the container") && err.contains("outside it"), "{err}");
+            assert!(state(&docker_path, &container_name(&root)).is_none(), "the broken container is removed");
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn mount_hints() {
+        let home = Path::new("/Users/me");
+        let outside = mount_hint(Path::new("/opt/proj"), true, Some(home));
+        assert!(outside.contains("/opt/proj is outside it") && outside.contains("colima start --edit"), "{outside}");
+        let inside = mount_hint(Path::new("/Users/me/proj"), true, Some(home));
+        assert!(inside.contains("isn't sharing /Users/me/proj"), "{inside}");
+        let other = mount_hint(Path::new("/opt/proj"), false, Some(home));
+        assert!(other.contains("File sharing") && !other.contains("Colima"), "{other}");
     }
 }
