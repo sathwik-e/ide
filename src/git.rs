@@ -903,7 +903,9 @@ global\0filter.mine.clean\nz\0local\0filter.flag\0";
         std::fs::write(repo.join("a.txt"), "one\n").unwrap();
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-qm", "init"]);
-        git(&repo, &["config", "filter.mine.clean", &format!("sh -c 'echo ran >> {}; cat'", marker.display())]);
+        // Forward slashes: git runs the filter with sh, on Windows too.
+        let at = marker.to_string_lossy().replace('\\', "/");
+        git(&repo, &["config", "filter.mine.clean", &format!("sh -c 'echo ran >> \"{at}\"; cat'")]);
         std::fs::write(repo.join("a.txt"), "two\n").unwrap();
 
         let (fingerprint, lines) = super::held_back_filters(&repo).expect("the filter is held back");
@@ -926,8 +928,10 @@ global\0filter.mine.clean\nz\0local\0filter.flag\0";
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Paths from the panel are file names, never patterns.
+    /// Paths from the panel are file names, never patterns. (Windows
+    /// doesn't allow `*` in file names.)
     #[core::prelude::v1::test]
+    #[cfg(unix)]
     fn discarding_a_file_named_star_discards_only_it() {
         let (dir, git) = scratch_repo("literal");
         git(&dir, &["init", "-q"]);

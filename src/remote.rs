@@ -726,7 +726,7 @@ mod tests {
         assert_eq!(t.remote_path(Path::new("/cache/m")).as_deref(), Some("/home/me/app"));
         assert_eq!(t.remote_path(Path::new("/elsewhere/a.py")), None);
         let line = t.run_line(Some(Path::new("/cache/m/src")), "python3 -u '/cache/m/src/a.py'");
-        assert!(line.starts_with("ssh -t "), "{line}");
+        assert!(line.starts_with(if cfg!(windows) { "& '" } else { "ssh -t " }), "{line}");
         assert!(line.contains("-p 2222 me@box"), "{line}");
         assert!(line.contains("/home/me/app/src/a.py"), "{line}");
         assert!(!line.contains("/cache/m"), "{line}");
@@ -737,6 +737,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn quoted_line_survives_a_real_shell() {
         // What the local shell hands to ssh must be exactly the script.
         let t = SshTarget { host: "h".into(), port: None, remote_dir: "/srv/it's here".into(), mirror: PathBuf::from("/m") };

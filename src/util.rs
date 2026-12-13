@@ -71,7 +71,12 @@ pub fn owned_by_me(path: &std::path::Path) -> bool {
 /// user's own profile folder, which other users can't write to.
 #[cfg(not(unix))]
 pub fn owned_by_me(path: &std::path::Path) -> bool {
-    dirs::home_dir().is_some_and(|home| path.starts_with(home)) && std::fs::symlink_metadata(path).is_ok()
+    // Compared as real paths: `C:\Users\RUNNER~1\…` is the same folder as
+    // `C:\Users\runneradmin\…`. The path itself isn't followed if it's a link.
+    let real = |p: &std::path::Path| dunce::canonicalize(p).ok();
+    let parent = path.parent().and_then(real).map(|p| path.file_name().map_or(p.clone(), |n| p.join(n)));
+    std::fs::symlink_metadata(path).is_ok()
+        && dirs::home_dir().and_then(|h| real(&h)).is_some_and(|home| parent.is_some_and(|p| p.starts_with(home)))
 }
 
 /// Like [`owned_by_me`], for what `path` finally points to (symlinks
@@ -84,7 +89,7 @@ pub fn target_owned_by_me(path: &std::path::Path) -> bool {
 
 #[cfg(not(unix))]
 pub fn target_owned_by_me(path: &std::path::Path) -> bool {
-    std::fs::canonicalize(path).is_ok_and(|p| owned_by_me(&p))
+    dunce::canonicalize(path).is_ok_and(|p| owned_by_me(&p))
 }
 
 #[cfg(unix)]

@@ -390,7 +390,7 @@ pub fn disclosures(dc: &DevContainer) -> Vec<String> {
         out.push(format!("pass docker run options {}", short(&dc.run_args.join(" "))));
     }
     if !dc.host_env.is_empty() {
-        out.push(format!("copy values from your Mac's environment: {}", dc.host_env.join(", ")));
+        out.push(format!("copy values from {THIS_COMPUTER} environment: {}", dc.host_env.join(", ")));
     }
     for p in &dc.outside {
         out.push(format!("send files from outside the project to Docker: {p}"));
@@ -508,6 +508,9 @@ pub fn container_path(dc: &DevContainer, root: &Path, local: &Path) -> Option<St
     let rel = local.strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/");
     Some(if rel.is_empty() { dc.workspace_folder.clone() } else { format!("{}/{}", dc.workspace_folder.trim_end_matches('/'), rel) })
 }
+
+/// How the disclosures name the computer QStar runs on.
+const THIS_COMPUTER: &str = if cfg!(target_os = "macos") { "your Mac's" } else { "this computer's" };
 
 pub fn docker_bin() -> Option<PathBuf> {
     crate::formatter::find_tool("docker").or_else(|| {
@@ -706,7 +709,11 @@ mod tests {
             Some("/workspaces/My App/src/main.py")
         );
         let line = exec_line(Path::new("/usr/bin/docker"), &dc, "c1", "/workspaces/My App", Some("python3 main.py"));
-        assert_eq!(line, "/usr/bin/docker exec -it -u vscode -w '/workspaces/My App' c1 /bin/sh -lc 'python3 main.py'");
+        let expected = match crate::runner::Shell::LOCAL {
+            crate::runner::Shell::Posix => "/usr/bin/docker exec -it -u vscode -w '/workspaces/My App' c1 /bin/sh -lc 'python3 main.py'",
+            crate::runner::Shell::PowerShell => "& '/usr/bin/docker' --% exec -it -u vscode -w \"/workspaces/My App\" c1 /bin/sh -lc \"python3 main.py\"",
+        };
+        assert_eq!(line, expected);
     }
 
     #[test]
@@ -768,14 +775,14 @@ mod tests {
         assert_eq!(
             disclosures(&reach),
             vec![
-                "pass docker run options -e T=",
-                "copy values from your Mac's environment: AWS_SECRET_ACCESS_KEY, HOME, GITHUB_TOKEN",
-                "send files from outside the project to Docker: /",
+                "pass docker run options -e T=".to_string(),
+                format!("copy values from {THIS_COMPUTER} environment: AWS_SECRET_ACCESS_KEY, HOME, GITHUB_TOKEN"),
+                format!("send files from outside the project to Docker: {}", std::path::MAIN_SEPARATOR),
             ]
         );
         // JSON escapes decode to the same placeholder, so they're named too.
         let escaped = parse(r#"{"image": "alpine", "containerEnv": {"K": "\u0024{localEnv:GITHUB_TOKEN}", "J": "$\u007BlocalEnv:NPM_TOKEN}"}}"#, &cfg, root).unwrap();
-        assert_eq!(disclosures(&escaped), vec!["copy values from your Mac's environment: GITHUB_TOKEN, NPM_TOKEN"]);
+        assert_eq!(disclosures(&escaped), vec![format!("copy values from {THIS_COMPUTER} environment: GITHUB_TOKEN, NPM_TOKEN")]);
         let inside = parse(r#"{"build": {"dockerfile": "Dockerfile", "context": ".."}}"#, &cfg, root).unwrap();
         assert!(disclosures(&inside).is_empty(), "{:?}", disclosures(&inside));
     }

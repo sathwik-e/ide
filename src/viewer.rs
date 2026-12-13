@@ -283,6 +283,7 @@ fn word(path: &Path, p: &Palette) -> String {
                 &format!(".bar{{margin-bottom:14px}}.paper{{background:#fff;color:#1d1d1f;border-radius:10px;padding:48px 56px;box-shadow:0 10px 40px rgba(0,0,0,.35)}}.paper img{{max-width:100%}}{styles}"),
             )
         }
+        _ if !cfg!(target_os = "macos") => notice(path, p, "QStar can show this kind of document only on a Mac."),
         _ => notice(path, p, "This document couldn't be converted for viewing."),
     }
 }
@@ -728,7 +729,11 @@ mod tests {
         let rtf = dir.join("d.rtf");
         std::fs::write(&rtf, r"{\rtf1\ansi Hello {\b World}}").unwrap();
         let html = render(&rtf, DocKind::Word, &pal());
-        assert!(html.contains("Hello") && html.contains("World"), "textutil conversion");
+        if cfg!(target_os = "macos") {
+            assert!(html.contains("Hello") && html.contains("World"), "textutil conversion");
+        } else {
+            assert!(html.contains("only on a Mac") && html.contains("Open with the default app"));
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }

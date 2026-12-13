@@ -710,30 +710,38 @@ pub fn missing_tool(path: &Path, overrides: &BTreeMap<String, String>, find: imp
 mod tests {
     use super::*;
 
+    /// The command for a POSIX shell (macOS, Linux, SSH, containers).
+    fn posix(path: &Path, overrides: &BTreeMap<String, String>) -> Option<String> {
+        match plan_for(path, overrides, Shell::Posix)? {
+            RunPlan::Command(c) => Some(c),
+            _ => None,
+        }
+    }
+
     fn none() -> BTreeMap<String, String> {
         BTreeMap::new()
     }
 
     #[test]
     fn expands_placeholders_and_quotes_paths() {
-        let cmd = command_for(Path::new("/tmp/my dir/main.c"), &none()).unwrap();
+        let cmd = posix(Path::new("/tmp/my dir/main.c"), &none()).unwrap();
         assert_eq!(cmd, "cd '/tmp/my dir' && cc main.c -o main && ./main");
-        assert_eq!(command_for(Path::new("/tmp/a.py"), &none()).unwrap(), "python3 -u /tmp/a.py");
+        assert_eq!(posix(Path::new("/tmp/a.py"), &none()).unwrap(), "python3 -u /tmp/a.py");
     }
 
     #[test]
     fn placeholders_in_file_and_folder_names_stay_quoted() {
         // A name that contains a placeholder must not be expanded again.
-        let cmd = command_for(Path::new("/tmp/$file;touch pwned;/$file;id;.dot"), &none()).unwrap();
+        let cmd = posix(Path::new("/tmp/$file;touch pwned;/$file;id;.dot"), &none()).unwrap();
         assert_eq!(
             cmd,
             "cd '/tmp/$file;touch pwned;' && dot -Tsvg '$file;id;.dot' -o '$file;id;'.svg && open '$file;id;'.svg"
         );
-        let cmd = command_for(Path::new("/x/$dirName $fileName.c"), &none()).unwrap();
+        let cmd = posix(Path::new("/x/$dirName $fileName.c"), &none()).unwrap();
         assert_eq!(cmd, "cd /x && cc '$dirName $fileName.c' -o '$dirName $fileName' && ./'$dirName $fileName'");
         let mut map = BTreeMap::new();
         map.insert("txt".to_string(), "echo $fileName $dir $5 $".to_string());
-        assert_eq!(command_for(Path::new("/a b/$file.txt"), &map).unwrap(), "echo '$file.txt' '/a b' $5 $");
+        assert_eq!(posix(Path::new("/a b/$file.txt"), &map).unwrap(), "echo '$file.txt' '/a b' $5 $");
     }
 
     #[test]
@@ -742,22 +750,22 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("tool");
         std::fs::write(&script, "#!/usr/bin/env python3;touch pwned\nprint(1)\n").unwrap();
-        let cmd = command_for(&script, &none()).unwrap();
+        let cmd = posix(&script, &none()).unwrap();
         // Each word on its own: `python3;touch` is just a (missing) program name.
         assert!(cmd.starts_with("'python3;touch' pwned "), "{cmd}");
         std::fs::write(&script, "#!/bin/bash -e\necho hi\n").unwrap();
-        assert!(command_for(&script, &none()).unwrap().starts_with("/bin/bash -e "));
+        assert!(posix(&script, &none()).unwrap().starts_with("/bin/bash -e "));
         // Variables and options set through env still reach env.
         std::fs::write(&script, "#!/usr/bin/env -S NODE_OPTIONS=--max-old-space-size=4096 node\n").unwrap();
-        assert!(command_for(&script, &none()).unwrap().starts_with("env 'NODE_OPTIONS=--max-old-space-size=4096' node "));
+        assert!(posix(&script, &none()).unwrap().starts_with("env 'NODE_OPTIONS=--max-old-space-size=4096' node "));
         std::fs::write(&script, "#!/usr/bin/env -i python3\n").unwrap();
-        assert!(command_for(&script, &none()).unwrap().starts_with("env -i python3 "));
+        assert!(posix(&script, &none()).unwrap().starts_with("env -i python3 "));
         // A -S meant for the interpreter (python3 -S: no site) is kept.
         std::fs::write(&script, "#!/usr/bin/env python3 -S\n").unwrap();
-        assert!(command_for(&script, &none()).unwrap().starts_with("python3 -S "));
+        assert!(posix(&script, &none()).unwrap().starts_with("python3 -S "));
         // And the quoted line really runs.
         std::fs::write(&script, "#!/usr/bin/env -S QSTAR_T=ok sh\necho \"$QSTAR_T\"\n").unwrap();
-        let cmd = command_for(&script, &none()).unwrap();
+        let cmd = posix(&script, &none()).unwrap();
         let out = std::process::Command::new("/bin/sh").args(["-c", &cmd]).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ok", "{cmd}");
         let _ = std::fs::remove_dir_all(dir);
@@ -888,9 +896,9 @@ mod tests {
         assert_eq!(plan(Path::new("/x/index.html"), &none()), Some(RunPlan::Live));
         assert_eq!(plan(Path::new("/x/README.md"), &none()), Some(RunPlan::Preview));
         assert_eq!(plan(Path::new("/x/report.pdf"), &none()), Some(RunPlan::OpenExternally));
-        assert_eq!(command_for(Path::new("/p/Makefile"), &none()).unwrap(), "cd /p && make");
-        assert_eq!(command_for(Path::new("/p/Cargo.toml"), &none()).unwrap(), "cd /p && cargo run");
-        assert_eq!(command_for(Path::new("/p/My App/Dockerfile"), &none()).unwrap(), "cd '/p/My App' && docker build -t my-app .");
+        assert_eq!(posix(Path::new("/p/Makefile"), &none()).unwrap(), "cd /p && make");
+        assert_eq!(posix(Path::new("/p/Cargo.toml"), &none()).unwrap(), "cd /p && cargo run");
+        assert_eq!(posix(Path::new("/p/My App/Dockerfile"), &none()).unwrap(), "cd '/p/My App' && docker build -t my-app .");
     }
 
     #[test]
@@ -911,10 +919,11 @@ mod tests {
 
     #[test]
     fn reports_missing_toolchains() {
-        let missing = missing_tool(Path::new("/x/a.kt"), &none(), |_| None).unwrap();
-        assert_eq!(missing.tool, "kotlinc");
-        assert!(missing.install.contains("kotlin"));
-        assert!(missing_tool(Path::new("/x/a.kt"), &none(), |_| Some(PathBuf::from("/bin/x"))).is_none());
+        let (file, tool, hint) = if cfg!(windows) { ("/x/a.go", "go", "GoLang.Go") } else { ("/x/a.kt", "kotlinc", "kotlin") };
+        let missing = missing_tool(Path::new(file), &none(), |_| None).unwrap();
+        assert_eq!(missing.tool, tool);
+        assert!(missing.install.contains(hint), "{}", missing.install);
+        assert!(missing_tool(Path::new(file), &none(), |_| Some(PathBuf::from("/bin/x"))).is_none());
     }
 
     #[test]
@@ -929,7 +938,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod real_runs {
     use super::*;
 
@@ -1073,7 +1082,10 @@ pub(crate) mod windows_runs {
         let (stdout, _) = powershell(&line, &std::env::temp_dir());
         assert!(!stdout.contains("should not run"), "{stdout}");
         let line = Shell::PowerShell.in_dir(&dir, "(Get-Location).Path");
-        assert_eq!(powershell(&line, &std::env::temp_dir()).0.trim(), dir.to_string_lossy());
+        // Compared as real paths: the temp folder may come as an 8.3 short name.
+        use crate::util::Canonical as _;
+        let got = PathBuf::from(powershell(&line, &std::env::temp_dir()).0.trim());
+        assert_eq!(got.canon().unwrap(), dir.canon().unwrap());
         let _ = std::fs::remove_dir_all(dir);
     }
 

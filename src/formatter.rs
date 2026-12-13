@@ -23,7 +23,7 @@ fn find_local_prettier(path: &Path) -> Option<std::path::PathBuf> {
     let mut dir = path.parent();
     while let Some(d) = dir {
         let modules = d.join("node_modules");
-        let candidate = modules.join(".bin/prettier");
+        let candidate = modules.join(".bin").join(if cfg!(windows) { "prettier.cmd" } else { "prettier" });
         if candidate.exists() {
             let mine = crate::util::owned_by_me(&modules) && crate::util::target_owned_by_me(&candidate);
             if mine {
@@ -173,9 +173,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("qstar-prettier-{}", std::process::id()));
         let bin = dir.join("node_modules/.bin");
         std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(bin.join("prettier"), "#!/bin/sh\ncat\n").unwrap();
+        let name = if cfg!(windows) { "prettier.cmd" } else { "prettier" };
+        std::fs::write(bin.join(name), "#!/bin/sh\ncat\n").unwrap();
         std::fs::create_dir_all(dir.join("src")).unwrap();
-        assert_eq!(find_local_prettier(&dir.join("src/app.js")), Some(bin.join("prettier")));
+        assert_eq!(find_local_prettier(&dir.join("src/app.js")), Some(bin.join(name)));
         let _ = std::fs::remove_dir_all(dir);
     }
 

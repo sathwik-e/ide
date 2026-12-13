@@ -325,6 +325,7 @@ mod tests {
     /// A fake adapter: answers `initialize`, sends an event and a reverse
     /// request, then exits when told to disconnect.
     #[core::prelude::v1::test]
+    #[cfg(unix)]
     fn talks_to_an_adapter_process() {
         let script = r#"
 import sys, json
