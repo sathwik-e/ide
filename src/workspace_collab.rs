@@ -91,7 +91,7 @@ impl Workspace {
         self.buffers.iter().position(|b| b.path.as_ref() == Some(&path))
     }
 
-    fn start_sharing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn start_sharing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.collab.role.is_some() {
             self.copy_invite(window, cx);
             return;
@@ -133,28 +133,32 @@ impl Workspace {
             self.collab_note(Notification::info("Leave the current session first"), window, cx);
             return;
         }
-        self.ask_text(
-            "Paste the invite link (qstar://…)",
-            |_, link, window, cx| {
-                let name = display_name(cx);
-                let task = cx.background_spawn(async move { Guest::connect(&link, &name) });
-                cx.spawn_in(window, async move |this, cx| {
-                    let result = task.await;
-                    let _ = this.update_in(cx, |this, window, cx| match result {
-                        Ok((guest, events)) => {
-                            let mirror = live_mirror_base().join(guest.addr.replace([':', '.'], "_"));
-                            this.collab.role = Some(Role::Guest(guest));
-                            this.collab.root = Some(mirror);
-                            this.listen(events, window, cx);
-                        }
-                        Err(e) => this.collab_note(Notification::error(format!("Couldn't join: {e}")), window, cx),
-                    });
-                })
-                .detach();
-            },
-            window,
-            cx,
-        );
+        self.ask_text("Paste the invite link (qstar://…)", |this, link, window, cx| this.join_link(link, window, cx), window, cx);
+    }
+
+    /// Join the session an invite link points to.
+    pub(super) fn join_link(&mut self, link: String, window: &mut Window, cx: &mut Context<Self>) {
+        let name = display_name(cx);
+        let task = cx.background_spawn(async move { Guest::connect(&link, &name) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok((guest, events)) => {
+                    let mirror = live_mirror_base().join(guest.addr.replace([':', '.'], "_"));
+                    this.collab.role = Some(Role::Guest(guest));
+                    this.collab.root = Some(mirror);
+                    this.listen(events, window, cx);
+                }
+                Err(e) => this.collab_note(Notification::error(format!("Couldn't join: {e}")), window, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// (self-tests) The invite link, the people in the session, and the
+    /// shared folder (the guest's copy, on a guest).
+    pub(super) fn collab_probe(&self) -> (Option<String>, Vec<String>, Option<PathBuf>) {
+        (self.collab.invite.clone(), self.collab.peers.clone(), self.collab.root.clone())
     }
 
     fn listen(&mut self, events: collab::Events, window: &mut Window, cx: &mut Context<Self>) {
@@ -393,7 +397,7 @@ impl Workspace {
         }
     }
 
-    fn end_session(&mut self, announce: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn end_session(&mut self, announce: bool, window: &mut Window, cx: &mut Context<Self>) {
         let was = match self.collab.role.take() {
             Some(Role::Host(h)) => {
                 h.stop();

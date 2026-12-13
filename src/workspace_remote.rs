@@ -114,7 +114,7 @@ impl Workspace {
         );
     }
 
-    fn open_remote(&mut self, host: String, port: Option<u16>, dir: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_remote(&mut self, host: String, port: Option<u16>, dir: String, window: &mut Window, cx: &mut Context<Self>) {
         self.remote.busy = Some(format!("Connecting to {host}…"));
         cx.notify();
         let exclude = Settings::get(cx).remote_exclude.clone();
@@ -178,7 +178,7 @@ impl Workspace {
         .detach();
     }
 
-    fn pull_from_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pull_from_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Target::Ssh(t)) = &self.remote.target else {
             self.note(Notification::info("Not connected to an SSH host"), window, cx);
             return;

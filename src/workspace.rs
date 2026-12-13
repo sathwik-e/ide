@@ -779,6 +779,14 @@ impl Workspace {
                 this.features_selftest(window, cx);
                 return;
             }
+            if restore && std::env::args().any(|a| a == "--selftest-collab-host" || a == "--selftest-collab-guest") {
+                this.collab_selftest(std::env::args().any(|a| a == "--selftest-collab-host"), window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-remote") {
+                this.remote_selftest(window, cx);
+                return;
+            }
             if restore && std::env::args().any(|a| a == "--selftest-misc") {
                 this.misc_selftest(window, cx);
                 return;

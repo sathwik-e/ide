@@ -569,4 +569,266 @@ impl Workspace {
         })
         .detach();
     }
+
+    /// `qstar --selftest-remote` against a real SSH server, with
+    /// QSTAR_TEST_SSH (host), QSTAR_TEST_SSH_DIR (folder on it, holding
+    /// app.py = "v1"), and shell lines QSTAR_TEST_SSH_STOP / _START (take
+    /// the server fully offline / back) and QSTAR_TEST_SSH_RUN (prefix that
+    /// runs a command on the server). Connects, saves, saves while the
+    /// server is down, and checks a pull never overwrites the unsent save.
+    pub(super) fn remote_selftest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is required"));
+        let (host, dir) = (env("QSTAR_TEST_SSH"), env("QSTAR_TEST_SSH_DIR"));
+        let (stop, start, run) = (env("QSTAR_TEST_SSH_STOP"), env("QSTAR_TEST_SSH_START"), env("QSTAR_TEST_SSH_RUN"));
+        let sh = |line: &str| {
+            std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(line)
+                .output()
+                .map(|o| (o.status.success(), String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr)))
+                .unwrap_or((false, String::new()))
+        };
+        let on_server = move |cmd: &str| sh(&format!("{run} {}", crate::remote::sh_quote(cmd)));
+        let q = |p: &str| crate::remote::sh_quote(p);
+        self.open_remote(host, None, dir.clone(), window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let mut report: Vec<(bool, String)> = Vec::new();
+            async fn until(this: &WeakEntity<Workspace>, cx: &mut AsyncWindowContext, secs: u64, f: impl Fn(&Workspace) -> bool) -> bool {
+                let started = Instant::now();
+                while started.elapsed() < Duration::from_secs(secs) {
+                    if this.update(cx, |this, _| f(this)).unwrap_or(false) {
+                        return true;
+                    }
+                    smol::Timer::after(Duration::from_millis(100)).await;
+                }
+                false
+            }
+            let connected = until(&this, cx, 40, |w| w.remote.target.is_some() && w.remote.busy.is_none()).await;
+            let mirror = this
+                .update(cx, |w, _| match &w.remote.target {
+                    Some(super::remote_glue::Target::Ssh(t)) => Some(t.mirror.clone()),
+                    _ => None,
+                })
+                .ok()
+                .flatten();
+            let local = mirror.as_ref().map(|m| m.join("app.py"));
+            let first = local.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
+            report.push((connected && first.as_deref() == Some("v1\n"), format!("connects and mirrors the folder (connected {connected}, app.py {first:?})")));
+            let Some((mirror, local)) = mirror.zip(local) else { return finish(report, cx) };
+
+            // Edit and save: the save goes to the server.
+            let save = |text: &'static str, this: &WeakEntity<Workspace>, cx: &mut AsyncWindowContext| {
+                let local = local.clone();
+                let _ = this.update_in(cx, |w, window, cx| {
+                    w.open_path(local.clone(), window, cx);
+                    let Some(ix) = w.buffers.iter().position(|b| b.path.as_deref() == Some(local.as_path())) else { return };
+                    if let Some(editor) = w.buffers[ix].editor().cloned() {
+                        editor.update(cx, |e, cx| e.set_value(text, window, cx));
+                    }
+                    w.save_buffer(ix, false, window, cx);
+                });
+            };
+            save("v2 saved online\n", &this, cx);
+            let uploaded = until(&this, cx, 20, |w| w.remote.pushing == 0).await;
+            let (_, server) = on_server(&format!("cat {}", q(&format!("{dir}/app.py"))));
+            report.push((uploaded && server == "v2 saved online\n", format!("a save uploads to the server (server has {server:?})")));
+
+            // Server offline: the save fails, is remembered, and a pull refuses.
+            let (stopped, out) = sh(&stop);
+            save("v3 saved offline\n", &this, cx);
+            let done = until(&this, cx, 30, |w| w.remote.pushing == 0).await;
+            let pending = crate::remote::pending(&mirror);
+            report.push((stopped && done && pending == vec!["app.py".to_string()], format!("a save while the server is down is kept for later (stopped {stopped} {out}, pending {pending:?})")));
+            let _ = this.update_in(cx, |w, window, cx| w.pull_from_host(window, cx));
+            let _ = until(&this, cx, 40, |w| w.remote.busy.is_none()).await;
+            let kept = std::fs::read_to_string(&local).unwrap_or_default();
+            report.push((kept == "v3 saved offline\n" && crate::remote::pending(&mirror).len() == 1, format!("pulling while offline changes nothing here (app.py {kept:?})")));
+
+            // Back online, with a newer copy and a new file on the server.
+            let (started, out) = sh(&start);
+            let (changed, _) = on_server(&format!("printf 'v4 changed on server\\n' > {} && printf 'hi\\n' > {}", q(&format!("{dir}/app.py")), q(&format!("{dir}/new.txt"))));
+            let _ = this.update_in(cx, |w, window, cx| w.pull_from_host(window, cx));
+            let pulled = until(&this, cx, 60, |w| w.remote.busy.is_none()).await;
+            let mine = std::fs::read_to_string(&local).unwrap_or_default();
+            let (_, theirs) = on_server(&format!("cat {}", q(&format!("{dir}/app.py"))));
+            let new_here = std::fs::read_to_string(mirror.join("new.txt")).unwrap_or_default();
+            report.push((
+                started && changed && pulled && mine == "v3 saved offline\n" && theirs == "v3 saved offline\n" && new_here == "hi\n" && crate::remote::pending(&mirror).is_empty(),
+                format!("back online, the kept save goes up before the pull, and new files come down (started {started} {out}; here {mine:?}, server {theirs:?}, new.txt {new_here:?})"),
+            ));
+            finish(report, cx);
+
+            fn finish(report: Vec<(bool, String)>, cx: &mut AsyncWindowContext) {
+                let failed = report.iter().filter(|(ok, _)| !ok).count();
+                let mut out = String::new();
+                for (ok, line) in &report {
+                    out.push_str(&format!("{} {line}\n", if *ok { "PASS" } else { "FAIL" }));
+                }
+                out.push_str(&format!("{} passed, {failed} failed\n", report.len() - failed));
+                let _ = std::fs::write(std::env::temp_dir().join("qstar-remote-report.txt"), out);
+                let _ = cx.update(|window, cx| window.dispatch_action(Box::new(super::Quit), cx));
+            }
+        })
+        .detach();
+    }
+
+    /// `qstar --selftest-collab-host` / `--selftest-collab-guest`: two QStar
+    /// processes in one Live Share session, coordinating through files in
+    /// QSTAR_TEST_COLLAB (the host shares its `project` folder there). Both
+    /// edit at once, the guest saves, the guest asks for files the host
+    /// didn't list, and the guest's copy must start no git or language
+    /// server. Each writes `<role>-report` there and quits.
+    pub(super) fn collab_selftest(&mut self, host: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let coord = std::path::PathBuf::from(std::env::var("QSTAR_TEST_COLLAB").expect("QSTAR_TEST_COLLAB"));
+        let project = coord.join("project").canonicalize().unwrap_or(coord.join("project"));
+        if host {
+            self.set_root(Some(project.clone()), window, cx);
+        }
+        const START: &str = "hello\n";
+        const FINAL: &str = "HOST hello\nGUEST\n";
+        cx.spawn_in(window, async move |this, cx| {
+            let mut report: Vec<(bool, String)> = Vec::new();
+            let flag = |name: &str| coord.join(name);
+            let wait_file = async |name: &str, secs: u64| {
+                let started = Instant::now();
+                while started.elapsed() < Duration::from_secs(secs) {
+                    if coord.join(name).exists() {
+                        return true;
+                    }
+                    smol::Timer::after(Duration::from_millis(50)).await;
+                }
+                false
+            };
+            async fn until(this: &WeakEntity<Workspace>, cx: &mut AsyncWindowContext, secs: u64, f: impl Fn(&Workspace, &App) -> bool) -> bool {
+                let started = Instant::now();
+                while started.elapsed() < Duration::from_secs(secs) {
+                    if this.update(cx, |w, cx| f(w, cx)).unwrap_or(false) {
+                        return true;
+                    }
+                    smol::Timer::after(Duration::from_millis(50)).await;
+                }
+                false
+            }
+            let text_of = |w: &Workspace, path: &std::path::Path, cx: &App| -> Option<String> {
+                let b = w.buffers.iter().find(|b| b.path.as_deref() == Some(path))?;
+                Some(b.editor()?.read(cx).value().to_string())
+            };
+            let edit = |this: &WeakEntity<Workspace>, cx: &mut AsyncWindowContext, path: std::path::PathBuf, at_end: bool, text: &'static str| {
+                let _ = this.update_in(cx, |w, window, cx| {
+                    let Some(editor) = w.buffers.iter().find(|b| b.path.as_deref() == Some(path.as_path())).and_then(|b| b.editor().cloned()) else { return };
+                    editor.update(cx, |e, cx| {
+                        let at = if at_end { e.value().len() } else { 0 };
+                        e.replace_text_in_ranges(&[(at..at, text.to_string())], window, cx);
+                    });
+                });
+            };
+
+            if host {
+                let notes = project.join("notes.txt");
+                let indexed = until(&this, cx, 30, |w, _| w.files_index.iter().any(|f| f == "notes.txt")).await;
+                let listed = this.update(cx, |w, _| w.files_index.clone()).unwrap_or_default();
+                let _ = this.update_in(cx, |w, window, cx| w.start_sharing(window, cx));
+                let invite = this.update(cx, |w, _| w.collab_probe().0).ok().flatten();
+                report.push((indexed && invite.is_some() && !listed.iter().any(|f| f == "secret.txt"), format!("shares the folder (invite {invite:?}; ignored secret.txt not listed: {listed:?})")));
+                let Some(invite) = invite else { return collab_finish(true, &coord, report, cx) };
+                let _ = std::fs::write(flag("invite"), &invite);
+                let joined = until(&this, cx, 30, |w, _| w.collab_probe().1.len() == 1).await;
+                report.push((joined, format!("the guest joins ({:?})", this.update(cx, |w, _| w.collab_probe().1).unwrap_or_default())));
+                // A Python file starts its language server here, on the host
+                // (so the guest's check below can fail).
+                let _ = this.update_in(cx, |w, window, cx| w.open_path(project.join("app.py"), window, cx));
+                let lsp_here = until(&this, cx, 30, |w, _| !w.lsp.is_empty()).await;
+                let servers: Vec<&str> = this.update(cx, |w, _| w.lsp.keys().copied().collect()).unwrap_or_default();
+                report.push((lsp_here, format!("on the host, app.py starts a language server ({servers:?})")));
+                let _ = this.update_in(cx, |w, window, cx| w.open_path(notes.clone(), window, cx));
+                let _ = wait_file("guest-opened", 30).await;
+                let _ = std::fs::write(flag("go"), "");
+                edit(&this, cx, notes.clone(), false, "HOST ");
+                let met = until(&this, cx, 20, |w, cx| text_of(w, &notes, cx).as_deref() == Some(FINAL)).await;
+                let mine = this.update(cx, |w, cx| text_of(w, &notes, cx)).ok().flatten();
+                report.push((met, format!("edits made at once on both sides meet here ({mine:?})")));
+                let _ = wait_file("guest-saved", 30).await;
+                let started = Instant::now();
+                let mut disk = String::new();
+                while started.elapsed() < Duration::from_secs(10) {
+                    disk = std::fs::read_to_string(&notes).unwrap_or_default();
+                    if disk == FINAL {
+                        break;
+                    }
+                    smol::Timer::after(Duration::from_millis(50)).await;
+                }
+                report.push((disk == FINAL, format!("the guest's save writes the host's file ({disk:?})")));
+                let _ = wait_file("guest-done", 40).await;
+                let left = until(&this, cx, 15, |w, _| w.collab_probe().1.is_empty()).await;
+                let secret = std::fs::read_to_string(project.join("secret.txt")).unwrap_or_default();
+                report.push((left && secret == "TOPSECRET\n", format!("the guest leaves; secret.txt untouched ({secret:?})")));
+                let _ = this.update_in(cx, |w, window, cx| w.end_session(false, window, cx));
+            } else {
+                let _ = wait_file("invite", 60).await;
+                let invite = std::fs::read_to_string(flag("invite")).unwrap_or_default();
+                let _ = this.update_in(cx, |w, window, cx| w.join_link(invite.clone(), window, cx));
+                let joined = until(&this, cx, 30, |w, cx| {
+                    let (_, _, root) = w.collab_probe();
+                    root.is_some_and(|r| w.root(cx).as_deref() == Some(r.as_path()) && r.join("notes.txt").exists())
+                })
+                .await;
+                let mirror = this.update(cx, |w, _| w.collab_probe().2).ok().flatten();
+                report.push((joined, format!("joins with the invite link {invite} (copy in {mirror:?})")));
+                let Some(mirror) = mirror else { return collab_finish(false, &coord, report, cx) };
+                let notes = mirror.join("notes.txt");
+                let _ = this.update_in(cx, |w, window, cx| w.open_path(notes.clone(), window, cx));
+                let got = until(&this, cx, 20, |w, cx| text_of(w, &notes, cx).as_deref() == Some(START)).await;
+                report.push((got, format!("opening a file fetches it from the host ({:?})", this.update(cx, |w, cx| text_of(w, &notes, cx)).ok().flatten())));
+                let _ = std::fs::write(flag("guest-opened"), "");
+                let _ = wait_file("go", 30).await;
+                edit(&this, cx, notes.clone(), true, "GUEST\n");
+                let met = until(&this, cx, 20, |w, cx| text_of(w, &notes, cx).as_deref() == Some(FINAL)).await;
+                let mine = this.update(cx, |w, cx| text_of(w, &notes, cx)).ok().flatten();
+                report.push((met, format!("edits made at once on both sides meet here ({mine:?})")));
+                let _ = this.update_in(cx, |w, window, cx| {
+                    if let Some(ix) = w.buffers.iter().position(|b| b.path.as_deref() == Some(notes.as_path())) {
+                        w.save_buffer(ix, false, window, cx);
+                    }
+                });
+                let _ = std::fs::write(flag("guest-saved"), "");
+                // Ask for files the host didn't list, straight over the wire.
+                let _ = this.update(cx, |w, _| {
+                    if let Some(super::collab_glue::Role::Guest(g)) = &w.collab.role {
+                        for path in ["secret.txt", ".git/config", "../outside.txt"] {
+                            g.send(&crate::collab::Msg::Open { path: path.into() });
+                        }
+                    }
+                });
+                smol::Timer::after(Duration::from_secs(2)).await;
+                let leaked: Vec<String> = ["secret.txt", ".git/config"]
+                    .iter()
+                    .filter(|p| std::fs::read_to_string(mirror.join(p)).is_ok_and(|t| !t.is_empty()))
+                    .map(|p| p.to_string())
+                    .collect();
+                let still_in = this.update(cx, |w, _| w.collab.role.is_some()).unwrap_or(false);
+                report.push((leaked.is_empty() && !mirror.join("secret.txt").exists() && still_in, format!("unlisted files never arrive, and the session carries on (leaked {leaked:?}, still in {still_in})")));
+                let app = mirror.join("app.py");
+                let _ = this.update_in(cx, |w, window, cx| w.open_path(app.clone(), window, cx));
+                let fetched = until(&this, cx, 20, |w, cx| text_of(w, &app, cx).as_deref() == Some("x = 1\n")).await;
+                smol::Timer::after(Duration::from_secs(6)).await;
+                let quiet = this.update(cx, |w, _| (fetched && w.is_collab_copy(&app), w.branch.clone(), w.lsp.len())).ok();
+                report.push((matches!(quiet, Some((true, None, 0))), format!("the copy runs no git or language server (copy, branch, servers: {quiet:?})")));
+                let _ = this.update_in(cx, |w, window, cx| w.end_session(false, window, cx));
+                let _ = std::fs::write(flag("guest-done"), "");
+            }
+            collab_finish(host, &coord, report, cx);
+
+            fn collab_finish(host: bool, coord: &std::path::Path, report: Vec<(bool, String)>, cx: &mut AsyncWindowContext) {
+                let failed = report.iter().filter(|(ok, _)| !ok).count();
+                let mut out = String::new();
+                for (ok, line) in &report {
+                    out.push_str(&format!("{} {line}\n", if *ok { "PASS" } else { "FAIL" }));
+                }
+                out.push_str(&format!("{} passed, {failed} failed\n", report.len() - failed));
+                let _ = std::fs::write(coord.join(if host { "host-report" } else { "guest-report" }), out);
+                let _ = cx.update(|window, cx| window.dispatch_action(Box::new(super::Quit), cx));
+            }
+        })
+        .detach();
+    }
 }
