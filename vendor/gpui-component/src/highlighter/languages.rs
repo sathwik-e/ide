@@ -429,7 +429,9 @@ impl Language {
             #[cfg(feature = "tree-sitter-cpp")]
             Self::Cpp => (
                 tree_sitter_cpp::LANGUAGE,
-                tree_sitter_cpp::HIGHLIGHT_QUERY,
+                // IDE patch: C's queries too (tree-sitter-cpp's only add to
+                // them), and Unreal Engine's names.
+                include_str!("languages/cpp/highlights.scm"),
                 "",
                 "",
             ),

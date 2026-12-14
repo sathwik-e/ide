@@ -1111,16 +1111,41 @@ impl SyntaxHighlighter {
 
         let mut matches = query_cursor.matches(query, root_node, TextProvider(source));
 
+        // IDE patch: `(#set! priority N)` (default 100) decides between
+        // captures of the same range: the higher priority wins whatever the
+        // match order. Equal priorities keep the order-based rules below.
+        let mut by_range: HashMap<Range<usize>, (Vec<usize>, u32)> = HashMap::new();
+
         while let Some(query_match) = matches.next() {
+            let priority = pattern_priority(query, query_match.pattern_index);
             for cap in query_match.captures {
                 let node = cap.node;
 
                 let Some(highlight_name) = query.capture_names().get(cap.index as usize) else {
                     continue;
                 };
+                // IDE patch: `@_name` captures only feed predicates.
+                if highlight_name.starts_with('_') {
+                    continue;
+                }
 
                 let node_range: Range<usize> = node.start_byte()..node.end_byte();
                 let highlight_name = SharedString::from(highlight_name.to_string());
+
+                if let Some((indices, existing)) = by_range.get_mut(&node_range) {
+                    if priority < *existing {
+                        continue;
+                    }
+                    if priority > *existing {
+                        for &ix in indices.iter() {
+                            highlights[ix].name = highlight_name.clone();
+                        }
+                        *existing = priority;
+                        continue;
+                    }
+                }
+                let entry = by_range.entry(node_range.clone()).or_insert_with(|| (Vec::new(), priority));
+                entry.0.push(highlights.len());
 
                 // Merge near range and same highlight name
                 let last_item = highlights.last();
@@ -1290,6 +1315,16 @@ fn drop_in_background(value: impl Send + 'static) {
 /// To:
 ///
 /// AABCCDDCEEEE
+/// A pattern's `(#set! priority N)` (or `"priority"`), 100 when unset.
+fn pattern_priority(query: &Query, pattern_index: usize) -> u32 {
+    query
+        .property_settings(pattern_index)
+        .iter()
+        .find(|p| p.key.as_ref() == "priority")
+        .and_then(|p| p.value.as_ref()?.parse().ok())
+        .unwrap_or(100)
+}
+
 pub(crate) fn unique_styles(
     total_range: &Range<usize>,
     styles: Vec<(Range<usize>, HighlightStyle)>,

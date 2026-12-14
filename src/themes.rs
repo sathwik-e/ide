@@ -119,6 +119,10 @@ pub fn builtin() -> Vec<Palette> {
           ["#b18cff", "#7aa7ff", "#a6e3b5", "#ff9e7a", "#f7c97e", "#4f4a73", "#ff7aa8", "#9bb6ff", "#7fdcff"]),
         p("Comet", true, ["#111315", "#0c0e10", "#d9dde1", "#707880", "#6ee7b7"],
           ["#b5a6ff", "#7dc4ff", "#b3e59a", "#f4b07a", "#f0d58c", "#525a61", "#f48b8b", "#9ad0e6", "#7ee6d1"]),
+        // For Unreal Engine C++: teal types (Unreal code is mostly type
+        // names), amber reflection macros, quiet specifiers and members.
+        p("Unreal", true, ["#101214", "#0b0d0f", "#d9dde3", "#6f7884", "#5ab0f0"],
+          ["#b294f7", "#78b4f5", "#a5d68e", "#e5899b", "#62d2c4", "#525c68", "#ffb454", "#c3cbd6", "#8fd3f0"]),
         p("Lunar", false, ["#fbfbfc", "#f4f5f7", "#1d2130", "#868b98", "#5b6cf0"],
           ["#8b3fd9", "#2f5bea", "#2f8a3a", "#c2541b", "#b5780b", "#9aa0ad", "#d0364b", "#1f6fb2", "#0f8fa8"]),
         p("Polaris", false, ["#f7f9fc", "#eef2f8", "#17202e", "#7d8899", "#1f7aff"],
@@ -179,6 +183,15 @@ pub fn build(pal: &Palette, glass_tint: f32, minimal: bool) -> Value {
     // grey most themes use, so they read as text rather than as noise.
     // Escapes and regexes are part of their string.
     let in_string = if minimal { &pal.string } else { &pal.operator };
+    // Unreal C++: reflection macros (UCLASS, UPROPERTY…) stand out in the tag
+    // color, engine macros (UE_LOG, TEXT, check…) are a softer shade of it,
+    // and the specifiers inside reflection macros step back.
+    let (reflection, engine_macro, specifier) = if minimal {
+        (plain.clone(), plain.clone(), plain.clone())
+    } else {
+        (pal.tag.clone(), mix(&pal.tag, fg, 0.4), mix(&pal.property, muted, 0.5))
+    };
+    let reflection_style = if minimal { syn(&reflection) } else { json!({ "color": reflection, "font_weight": 600 }) };
     let comment = if minimal { mix(&pal.comment, fg, 0.45) } else { pal.comment.clone() };
     json!({
         "name": pal.name,
@@ -235,10 +248,11 @@ pub fn build(pal: &Palette, glass_tint: f32, minimal: bool) -> Value {
             "created": "#7fd19b", "deleted": "#f2727f", "error": "#f2727f", "hint": "#6fd3e6",
             "info": "#7c9cff", "modified": "#e5c07b", "success": "#7fd19b", "warning": "#e5c07b",
             "syntax": {
-                "attribute": syn(types), "boolean": syn(&pal.number),
+                "attribute": syn(types), "attribute.specifier": syn(&specifier), "boolean": syn(&pal.number),
                 "comment": italic(&comment), "comment_doc": italic(&mix(&comment, fg, 0.15)),
                 "constant": syn(&pal.number), "constructor": syn(types), "embedded": syn(fg),
-                "function": syn(function), "keyword": syn(keyword),
+                "function": syn(function), "function.macro": syn(&engine_macro),
+                "keyword": syn(keyword), "keyword.reflection": reflection_style,
                 "link_text": syn(function), "link_uri": syn(operator),
                 "number": syn(&pal.number), "operator": syn(operator),
                 "punctuation": syn(&mix(fg, bg, 0.35)), "punctuation.bracket": syn(&mix(fg, bg, 0.3)),
@@ -374,7 +388,7 @@ mod tests {
         let pal = builtin().into_iter().find(|p| p.name == "Orion").unwrap();
         let theme = build(&pal, 0.68, true);
         let color = |k: &str| theme["highlight"]["syntax"][k]["color"].as_str().unwrap().to_string();
-        for plain in ["keyword", "function", "type", "property", "operator", "tag", "constructor"] {
+        for plain in ["keyword", "function", "type", "property", "operator", "tag", "constructor", "keyword.reflection", "function.macro", "attribute.specifier"] {
             assert_eq!(color(plain), pal.text, "{plain} should be plain text in minimal mode");
         }
         assert_eq!(color("string"), pal.string);
@@ -385,6 +399,208 @@ mod tests {
         assert_ne!(color("comment"), pal.comment, "comments are lifted from the theme's dim grey");
         let full = build(&pal, 0.68, false);
         assert_eq!(full["highlight"]["syntax"]["keyword"]["color"], pal.keyword.as_str());
+    }
+
+    /// An Unreal header, highlighted by the real C++ highlighter with the
+    /// Unreal theme: each kind of name gets its own style.
+    #[test]
+    fn unreal_cpp_gets_its_own_colors() {
+        use gpui_kit::base::input::HighlightStyleResolver;
+        use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
+        const HEADER: &str = r#"#pragma once
+#include "CoreMinimal.h"
+#include "Spinner.generated.h"
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSpun, float, Degrees);
+
+UENUM(BlueprintType)
+enum class ESpinAxis : uint8
+{
+	Yaw UMETA(DisplayName = "Yaw"),
+	Pitch UMETA(DisplayName = "Pitch"),
+};
+
+USTRUCT(BlueprintType)
+struct FSpinStep
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, meta = (ClampMin = "0", UIMin = "0"))
+	float Degrees = 0.f;
+};
+
+// Spins.
+UCLASS(Blueprintable, meta = (DisplayName = "Spinner"))
+class QGAME_API ASpinner : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spin")
+	float DegreesPerSecond = 90.f;
+
+	UPROPERTY(VisibleAnywhere)
+	TArray<TSubclassOf<UObject>> Kinds;
+
+	UFUNCTION(BlueprintCallable, Category = "Spin")
+	void Spin(UPARAM(ref) FVector& Axis, int32 Times);
+
+	FORCEINLINE int32 Count() const { return Ticks; }
+};
+
+void ASpinner::Spin(FVector& Axis, int32 Times)
+{
+	check(Times > 0);
+	UE_LOG(LogTemp, Warning, TEXT("Spun %d"), Times);
+	FString Name = FString::FromInt(Times);
+}
+"#;
+        let pal = builtin().into_iter().find(|p| p.name == "Unreal").expect("the Unreal theme");
+        let theme: HighlightTheme =
+            serde_json::from_value(json!({ "name": "Unreal", "appearance": "dark", "style": build(&pal, 0.68, false)["highlight"] })).unwrap();
+        let want = |name: &str| HighlightStyleResolver::style(&theme, name).unwrap_or_else(|| panic!("theme has no {name}"));
+        // Every case whose `nth` occurrence of `token` (as a whole word) doesn't
+        // get the style of `name`.
+        let check = |header: &str, cases: &[(&str, usize, &str)]| -> Vec<String> {
+            let rope = gpui_kit::component::Rope::from_str(header);
+            let mut highlighter = SyntaxHighlighter::new("cpp");
+            highlighter.update(None, &rope, None);
+            let styles = highlighter.styles(&(0..header.len()), &theme);
+            let style_of = |token: &str, nth: usize| {
+                let word = |i: usize| header[..i].chars().last().is_none_or(|c| !c.is_alphanumeric() && c != '_');
+                let at = header.match_indices(token).map(|(i, _)| i).filter(|&i| word(i) && !header[i + token.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_')).nth(nth);
+                let at = at.unwrap_or_else(|| panic!("no {token} #{nth}"));
+                styles.iter().find(|(r, _)| r.contains(&at)).map(|(_, s)| *s).unwrap_or_default()
+            };
+            cases
+                .iter()
+                .filter(|(token, nth, name)| style_of(token, *nth) != want(name))
+                .map(|(token, nth, name)| format!("{token} #{nth} should be {name}, is {:?}", style_of(token, *nth)))
+                .collect()
+        };
+        let cases: &[(&str, usize, &str)] = &[
+            ("UENUM", 0, "keyword.reflection"),
+            ("UMETA", 0, "keyword.reflection"),
+            ("UMETA", 1, "keyword.reflection"),
+            ("USTRUCT", 0, "keyword.reflection"),
+            ("GENERATED_BODY", 0, "keyword.reflection"),
+            ("GENERATED_BODY", 1, "keyword.reflection"),
+            ("UCLASS", 0, "keyword.reflection"),
+            ("UPROPERTY", 0, "keyword.reflection"),
+            ("UPROPERTY", 1, "keyword.reflection"),
+            ("UFUNCTION", 0, "keyword.reflection"),
+            ("UPARAM", 0, "keyword.reflection"),
+            ("BlueprintType", 0, "attribute.specifier"),
+            ("BlueprintType", 1, "attribute.specifier"),
+            ("EditAnywhere", 0, "attribute.specifier"),
+            ("meta", 0, "attribute.specifier"),
+            ("ClampMin", 0, "attribute.specifier"),
+            ("UIMin", 0, "attribute.specifier"),
+            ("Blueprintable", 0, "attribute.specifier"),
+            ("DisplayName", 0, "attribute.specifier"),
+            ("DisplayName", 1, "attribute.specifier"),
+            ("DisplayName", 2, "attribute.specifier"),
+            ("EditAnywhere", 1, "attribute.specifier"),
+            ("BlueprintReadWrite", 0, "attribute.specifier"),
+            ("Category", 0, "attribute.specifier"),
+            ("VisibleAnywhere", 0, "attribute.specifier"),
+            ("BlueprintCallable", 0, "attribute.specifier"),
+            ("ref", 0, "attribute.specifier"),
+            ("\"Spin\"", 0, "string"),
+            ("DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam", 0, "function.macro"),
+            ("QGAME_API", 0, "function.macro"),
+            ("FORCEINLINE", 0, "function.macro"),
+            ("check", 0, "function.macro"),
+            ("UE_LOG", 0, "function.macro"),
+            ("TEXT", 0, "function.macro"),
+            ("ESpinAxis", 0, "type"),
+            ("uint8", 0, "type"),
+            ("FSpinStep", 0, "type"),
+            ("ASpinner", 0, "type"),
+            ("AActor", 0, "type"),
+            ("TArray", 0, "type"),
+            ("TSubclassOf", 0, "type"),
+            ("UObject", 0, "type"),
+            ("FVector", 0, "type"),
+            ("int32", 0, "type"),
+            ("FString", 0, "type"),
+            ("float", 1, "type"),
+            ("return", 0, "keyword"),
+            ("enum", 0, "keyword"),
+            ("struct", 0, "keyword"),
+            ("class", 1, "keyword"),
+            ("public", 1, "keyword"),
+            ("90.f", 0, "number"),
+            ("// Spins.", 0, "comment"),
+        ];
+        let mut wrong = check(HEADER, cases);
+        // Unreal headers parse differently depending on what's around them, so a
+        // second one, laid out like a real project's, gets the same colors.
+        const STEPS: &str = r#"#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "StepSpinner.generated.h"
+
+UENUM(BlueprintType)
+enum class ESpinAxis : uint8
+{
+	Yaw UMETA(DisplayName = "Yaw"),
+	Pitch UMETA(DisplayName = "Pitch"),
+};
+
+USTRUCT(BlueprintType)
+struct FSpinStep
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ClampMin = "0", UIMin = "0"))
+	float Degrees = 0.f;
+};
+
+/** Spins through a list of steps. */
+UCLASS(Blueprintable, meta = (DisplayName = "Step Spinner"))
+class QGAME_API AStepSpinner : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spin")
+	TArray<FSpinStep> Steps;
+};
+"#;
+        wrong.extend(check(
+            STEPS,
+            &[
+                ("UMETA", 1, "keyword.reflection"),
+                ("Yaw", 0, "variable"),
+                ("DisplayName", 0, "attribute.specifier"),
+                ("DisplayName", 1, "attribute.specifier"),
+                ("DisplayName", 2, "attribute.specifier"),
+                ("BlueprintType", 1, "attribute.specifier"),
+                ("enum", 0, "keyword"),
+                ("struct", 0, "keyword"),
+                ("class", 1, "keyword"),
+                ("QGAME_API", 0, "function.macro"),
+                ("AStepSpinner", 0, "type"),
+                ("public", 0, "keyword"),
+                ("public", 1, "keyword"),
+                ("UPROPERTY", 1, "keyword.reflection"),
+                ("Category", 0, "attribute.specifier"),
+                ("TArray", 0, "type"),
+            ],
+        ));
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        // The Unreal kinds look different from each other and from the rest.
+        let kinds = ["keyword.reflection", "function.macro", "attribute.specifier", "type", "keyword", "function", "string", "property"];
+        for (i, a) in kinds.iter().enumerate() {
+            for b in &kinds[i + 1..] {
+                assert_ne!(want(a), want(b), "{a} and {b} look the same in the Unreal theme");
+            }
+        }
+        // The specifiers are quieter than the macro they sit in.
+        let lightness = |name: &str| want(name).color.unwrap().l;
+        assert!(lightness("attribute.specifier") < lightness("keyword.reflection"));
     }
 
     #[test]
