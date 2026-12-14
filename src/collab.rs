@@ -905,7 +905,13 @@ mod tests {
                 out.push_str(&sealed(&mut send, &Msg::Update { path: path.into(), update: state.clone(), from: 0 }));
             }
             w.write_all(out.as_bytes()).unwrap();
-            std::thread::sleep(Duration::from_millis(500));
+            // Close politely: stop sending, then read what the guest sent
+            // until it hangs up. Dropping a socket with unread data resets
+            // the connection, and on Windows a reset can discard what the
+            // guest hadn't read yet.
+            let _ = stream.shutdown(std::net::Shutdown::Write);
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+            let _ = std::io::copy(&mut &stream, &mut std::io::sink());
         });
         let (_g, events) = Guest::connect(&invite("127.0.0.1", port, "t"), "me").unwrap();
         assert!(matches!(next(&events), Event::Welcome { .. }));
