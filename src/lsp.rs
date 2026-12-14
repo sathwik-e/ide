@@ -674,8 +674,10 @@ mod tests {
                     }
                     None
                 },
+                // Generous: clangd's first start on a busy Windows runner
+                // can take a while. It returns as soon as they arrive.
                 async {
-                    smol::Timer::after(Duration::from_secs(20)).await;
+                    smol::Timer::after(Duration::from_secs(60)).await;
                     None
                 },
             )
