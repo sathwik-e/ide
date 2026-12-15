@@ -43,6 +43,8 @@ mod plugins_glue;
 mod remote_glue;
 #[path = "workspace_collab.rs"]
 mod collab_glue;
+#[path = "workspace_unreal.rs"]
+mod unreal_glue;
 use gpui_kit::base::Selectable as _;
 
 use crate::{
@@ -483,6 +485,8 @@ pub struct Workspace {
     plugins: plugins_glue::PluginState,
     /// Where Run and new terminals execute: here, over SSH or in a dev container.
     remote: remote_glue::RemoteState,
+    /// The Unreal project open here, if any (see `unreal_glue`).
+    unreal: unreal_glue::UnrealState,
     /// Live collaboration session (see `collab_glue`).
     collab: collab_glue::CollabState,
     _index_task: Option<Task<()>>,
@@ -731,6 +735,7 @@ impl Workspace {
             prompt_answer: None,
             plugins: plugins_glue::PluginState::default(),
             remote: remote_glue::RemoteState::default(),
+            unreal: unreal_glue::UnrealState::default(),
             collab: collab_glue::CollabState::default(),
             last_head: None,
             session,
@@ -786,6 +791,10 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-remote") {
                 this.remote_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-unreal") {
+                this.unreal_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-misc") {
@@ -882,6 +891,8 @@ impl Workspace {
         for b in self.buffers.iter_mut() {
             b.doc = None;
         }
+        // An Unreal project changes how clangd starts.
+        self.unreal_on_root_changed(window, cx);
         let ids: Vec<u64> = self.buffers.iter().map(|b| b.id).collect();
         for id in ids {
             self.attach_lsp(id, window, cx);
@@ -1035,6 +1046,7 @@ impl Workspace {
         }
         let language = b.language.clone();
         let Some((spec, bin)) = lsp::resolve(&language) else { return };
+        let extra = if spec.name == "clangd" { self.unreal_clangd_args() } else { Vec::new() };
         match self.lsp.get_mut(spec.name) {
             Some(LspEntry::Ready(client)) => {
                 let client = client.clone();
@@ -1043,10 +1055,13 @@ impl Workspace {
             Some(LspEntry::Starting(waiting)) => waiting.push(id),
             Some(LspEntry::Failed) => {}
             None => {
+                if spec.name == "clangd" {
+                    self.unreal.clangd_with_database = !extra.is_empty();
+                }
                 self.lsp.insert(spec.name, LspEntry::Starting(vec![id]));
                 let tx = self.lsp_tx.clone();
                 let name = spec.name;
-                let task = cx.background_spawn(async move { lsp::LspClient::start(spec, &bin, &root, tx) });
+                let task = cx.background_spawn(async move { lsp::LspClient::start(spec, &bin, &root, &extra, tx) });
                 cx.spawn_in(window, async move |this, cx| {
                     let result = task.await;
                     let _ = this.update_in(cx, |this, window, cx| {
@@ -1153,7 +1168,7 @@ impl Workspace {
     fn diagnostic_counts(&self) -> (usize, usize) {
         let mut errors = 0;
         let mut warnings = 0;
-        for d in self.diagnostics.values().flatten() {
+        for d in self.diagnostics.values().chain(self.unreal.problems.values()).flatten() {
             match d.severity {
                 Some(lsp_types::DiagnosticSeverity::ERROR) => errors += 1,
                 Some(lsp_types::DiagnosticSeverity::WARNING) => warnings += 1,
@@ -1399,7 +1414,7 @@ impl Workspace {
             .to_ascii_lowercase();
         let id = self.next_id;
         self.next_id += 1;
-        let language = icons::language_for(&path);
+        let language = self.language_of(&path);
         let buffer = if let Some(kind) = crate::viewer::classify(&path) {
             let theme = cx.theme().clone();
             let palette = crate::viewer::Palette {
@@ -1548,7 +1563,7 @@ impl Workspace {
         }
         let id = self.next_id;
         self.next_id += 1;
-        let language = icons::language_for(&path);
+        let language = self.language_of(&path);
         let editor = self.make_editor(String::new(), &language, window, cx);
         let sub = self.subscribe_editor(id, &editor, window, cx);
         self.push_buffer(
@@ -1695,7 +1710,7 @@ impl Workspace {
                 if let Ok(Ok(Some(path))) = rx.await {
                     let _ = this.update_in(cx, |this, window, cx| {
                         if let Some(ix) = this.buffers.iter().position(|b| b.id == id) {
-                            let language = icons::language_for(&path);
+                            let language = this.language_of(&path);
                             if let Some(editor) = this.buffers[ix].editor() {
                                 let lang = language.clone();
                                 editor.update(cx, |e, cx| e.set_highlighter(lang, cx));
@@ -1895,7 +1910,7 @@ impl Workspace {
         let language = if matches!(self.buffers[ix].kind, BufferKind::Binary(..)) {
             "text".to_string()
         } else {
-            icons::language_for(&path)
+            self.language_of(&path)
         };
         let editor = self.make_editor(text, &language, window, cx);
         let sub = self.subscribe_editor(id, &editor, window, cx);
@@ -2411,6 +2426,7 @@ impl Workspace {
         c.extend(plugins_glue::commands());
         c.extend(remote_glue::commands());
         c.extend(collab_glue::commands());
+        c.extend(unreal_glue::commands(self.unreal.project.is_some()));
         let mut entries: Vec<CommandEntry> = c
             .into_iter()
             .map(|(label, keys, action)| CommandEntry {
@@ -3594,7 +3610,8 @@ impl Workspace {
     fn render_problems(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let root = self.root(cx);
-        if self.diagnostics.is_empty() {
+        let problems = self.all_problems();
+        if problems.is_empty() {
             let servers: Vec<&str> = self
                 .lsp
                 .iter()
@@ -3617,7 +3634,7 @@ impl Workspace {
             .size_full()
             .overflow_y_scroll()
             .py_1()
-            .children(self.diagnostics.iter().map(|(path, diags)| {
+            .children(problems.iter().map(|(path, diags)| {
                 let rel = root
                     .as_ref()
                     .and_then(|r| path.strip_prefix(r).ok())
@@ -4029,6 +4046,7 @@ impl Render for Workspace {
         let root = self.plugins_actions(root, cx);
         let root = self.remote_actions(root, cx);
         let root = self.collab_actions(root, cx);
+        let root = self.unreal_actions(root, cx);
         self.ext_actions(root, cx)
             .key_context("Workspace")
             .track_focus(&self.focus_handle)

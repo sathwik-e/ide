@@ -207,7 +207,7 @@ impl Tour {
                     .w(px(470.))
                     .gap_4()
                     .child(point(Lucide::Zap, "Native and fast", "Opens instantly and stays responsive on big projects."))
-                    .child(point(Lucide::Palette, "Looks the way you like", "20 themes, glass or solid windows, and a theme editor of your own."))
+                    .child(point(Lucide::Palette, "Looks the way you like", "21 themes, glass or solid windows, and a theme editor of your own."))
                     .child(point(
                         Lucide::Boxes,
                         "Batteries included",

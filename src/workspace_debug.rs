@@ -164,10 +164,12 @@ impl Drop for Session {
         let clients = std::mem::take(&mut self.clients);
         self.active = None;
         let open: Vec<&Arc<dap::Client>> = clients.iter().rev().filter(|c| !c.is_closed()).collect();
+        // A process QStar attached to keeps running.
+        let terminate = self.plan.request != "attach";
         if !open.is_empty() {
             let deadline = std::time::Instant::now() + Duration::from_millis(400);
             for c in open {
-                let rx = c.request("disconnect", json!({ "restart": false, "terminateDebuggee": true }));
+                let rx = c.request("disconnect", json!({ "restart": false, "terminateDebuggee": terminate }));
                 let left = deadline.saturating_duration_since(std::time::Instant::now());
                 smol::block_on(smol::future::or(
                     async {
@@ -526,7 +528,15 @@ impl Workspace {
         }
         self.dbg_show_panel(window, cx);
         let root = self.root(cx);
-        let plan = match debug::plan(&file, &language, root.as_deref()) {
+        let plan = debug::plan(&file, &language, root.as_deref());
+        self.dbg_run_plan(plan, file, window, cx);
+    }
+
+    /// Start a session from `plan` (or say what's missing). `file` is what
+    /// the session is about: the debugged file, or the plan's target.
+    pub(super) fn dbg_run_plan(&mut self, plan: Result<Plan, Missing>, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.dbg_show_panel(window, cx);
+        let plan = match plan {
             Ok(p) => p,
             Err(missing) => {
                 self.dbg_log(LineKind::Err, &missing.message());
@@ -542,8 +552,9 @@ impl Workspace {
         self.debug.session_gen += 1;
         let session_gen = self.debug.session_gen;
         let name = plan.name;
-        let file_name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        self.dbg_log(LineKind::Info, &format!("Debugging {file_name} ({name})"));
+        let file_name = plan.target.clone().unwrap_or_else(|| file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+        let verb = if plan.request == "attach" { "Attaching to" } else { "Debugging" };
+        self.dbg_log(LineKind::Info, &format!("{verb} {file_name} ({name})"));
         self.debug.session = Some(Session {
             name,
             file: file.clone(),
@@ -656,7 +667,8 @@ impl Workspace {
                         s.active = Some(client.clone());
                         let config = s.plan.config.clone();
                         let adapter_id = s.plan.adapter_id;
-                        this.dbg_initialize(client, adapter_id, "launch", config, window, cx);
+                        let request = s.plan.request;
+                        this.dbg_initialize(client, adapter_id, request, config, window, cx);
                     }
                     Err(err) => {
                         this.dbg_log(LineKind::Err, &err);
@@ -929,13 +941,17 @@ impl Workspace {
     }
 
     /// Break on uncaught exceptions where the adapter offers that filter.
+    /// Not on every C++ throw in a whole program (an attached editor, say):
+    /// big programs throw and catch all the time.
     fn dbg_exception_filters(&self, client: u64) -> (bool, Vec<String>) {
-        let Some(caps) = self.debug.session.as_ref().and_then(|s| s.caps.get(&client)) else { return (false, Vec::new()) };
+        let Some(s) = self.debug.session.as_ref() else { return (false, Vec::new()) };
+        let Some(caps) = s.caps.get(&client) else { return (false, Vec::new()) };
         let Some(filters) = caps["exceptionBreakpointFilters"].as_array() else { return (false, Vec::new()) };
+        let program = s.plan.target.is_some();
         let wanted: Vec<String> = filters
             .iter()
             .filter_map(|f| f["filter"].as_str())
-            .filter(|f| matches!(*f, "uncaught" | "userUnhandled" | "cpp_throw" | "rust_panic"))
+            .filter(|f| matches!(*f, "uncaught" | "userUnhandled" | "rust_panic") || (*f == "cpp_throw" && !program))
             .map(str::to_string)
             .collect();
         (true, wanted)
@@ -1184,11 +1200,12 @@ impl Workspace {
     pub(super) fn dbg_stop(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.debug.session.as_ref() else { return };
         let clients: Vec<Arc<dap::Client>> = s.clients.iter().rev().cloned().collect();
-        self.dbg_log(LineKind::Info, "Stopping…");
+        let terminate = s.plan.request != "attach";
+        self.dbg_log(LineKind::Info, if terminate { "Stopping…" } else { "Detaching (the program keeps running)…" });
         let session_gen = self.debug.session_gen;
         cx.spawn(async move |this, cx| {
             for c in clients {
-                let rx = c.request("disconnect", json!({ "restart": false, "terminateDebuggee": true }));
+                let rx = c.request("disconnect", json!({ "restart": false, "terminateDebuggee": terminate }));
                 let timeout = smol::Timer::after(Duration::from_secs(2));
                 let _ = smol::future::or(async { rx.recv().await.ok(); }, async { timeout.await; }).await;
             }
@@ -1223,10 +1240,12 @@ impl Workspace {
     }
 
     fn dbg_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(file) = self.debug.session.as_ref().map(|s| s.file.clone()) else {
+        let Some((file, plan)) = self.debug.session.as_ref().map(|s| (s.file.clone(), s.plan.clone())) else {
             self.dbg_start(window, cx);
             return;
         };
+        // Attaching or launching a program again rather than a file.
+        let again = plan.target.is_some().then_some(plan);
         self.dbg_stop(cx);
         let session_gen = self.debug.session_gen;
         cx.spawn_in(window, async move |this, cx| {
@@ -1240,8 +1259,13 @@ impl Workspace {
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 this.debug.session = None;
-                this.open_path(file, window, cx);
-                this.dbg_start(window, cx);
+                match again {
+                    Some(plan) => this.dbg_run_plan(Ok(plan), file, window, cx),
+                    None => {
+                        this.open_path(file, window, cx);
+                        this.dbg_start(window, cx);
+                    }
+                }
             });
         })
         .detach();
@@ -1337,7 +1361,7 @@ impl Workspace {
     /// Status bar label while a session runs.
     pub(super) fn dbg_status_label(&self) -> Option<(String, bool)> {
         let s = self.debug.session.as_ref()?;
-        let name = s.file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let name = s.plan.target.clone().unwrap_or_else(|| s.file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
         Some(match &s.status {
             Status::Building => (format!("Building {name}"), false),
             Status::Starting => (format!("Starting {name}"), false),

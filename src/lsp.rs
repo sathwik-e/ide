@@ -268,15 +268,18 @@ const MAX_MESSAGE: usize = 128 * 1024 * 1024;
 
 impl LspClient {
     /// Start a server and complete the initialize handshake. Blocking: run
-    /// it on a background thread.
+    /// it on a background thread. `extra_args` follow the spec's own (an
+    /// Unreal project's clangd flags, say).
     pub fn start(
         spec: &'static ServerSpec,
         bin: &Path,
         root: &Path,
+        extra_args: &[String],
         events: smol::channel::Sender<ServerEvent>,
     ) -> Result<Arc<Self>> {
         let mut child = Command::new(bin)
             .args(spec.args)
+            .args(extra_args)
             .current_dir(root)
             .env("PATH", crate::util::login_path())
             .stdin(Stdio::piped())
@@ -662,7 +665,7 @@ mod tests {
         let text = "int main(void) {\n  int value = 1;\n  return undefined_name;\n}\n";
         std::fs::write(&file, text).unwrap();
         let (tx, rx) = smol::channel::unbounded();
-        let client = LspClient::start(spec, &bin, &dir, tx).expect("clangd starts");
+        let client = LspClient::start(spec, &bin, &dir, &[], tx).expect("clangd starts");
         let _doc = Document::open(client.clone(), &file, "c", text);
         let got = smol::block_on(async {
             smol::future::or(
@@ -708,7 +711,7 @@ mod tests {
         let text = "def greet(name: str) -> str:\n    return 'hi ' + name\n\nprint(greet('a'))\nprint(undefined_name)\n";
         std::fs::write(&file, text).unwrap();
         let (tx, rx) = smol::channel::unbounded();
-        let client = LspClient::start(spec, &bin, &dir, tx).expect("python server starts");
+        let client = LspClient::start(spec, &bin, &dir, &[], tx).expect("python server starts");
         let _doc = Document::open(client.clone(), &file, "python", text);
         let diagnostics = smol::block_on(async {
             smol::future::or(

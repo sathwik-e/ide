@@ -185,6 +185,8 @@ impl From<ThemeStyle> for HighlightStyle {
 #[non_exhaustive]
 pub struct SyntaxColors {
     pub attribute: Option<ThemeStyle>,
+    #[serde(rename = "attribute.specifier")]
+    pub attribute_specifier: Option<ThemeStyle>,
     pub boolean: Option<ThemeStyle>,
     pub comment: Option<ThemeStyle>,
     pub comment_doc: Option<ThemeStyle>,
@@ -197,8 +199,12 @@ pub struct SyntaxColors {
     #[serde(rename = "enum")]
     pub enum_: Option<ThemeStyle>,
     pub function: Option<ThemeStyle>,
+    #[serde(rename = "function.macro")]
+    pub function_macro: Option<ThemeStyle>,
     pub hint: Option<ThemeStyle>,
     pub keyword: Option<ThemeStyle>,
+    #[serde(rename = "keyword.reflection")]
+    pub keyword_reflection: Option<ThemeStyle>,
     pub label: Option<ThemeStyle>,
     #[serde(rename = "link_text")]
     pub link_text: Option<ThemeStyle>,
@@ -252,6 +258,7 @@ impl SyntaxColors {
 
         let style = match name {
             "attribute" => self.attribute,
+            "attribute.specifier" => self.attribute_specifier,
             "boolean" => self.boolean,
             "comment" => self.comment,
             "comment.doc" => self.comment_doc,
@@ -262,8 +269,10 @@ impl SyntaxColors {
             "emphasis.strong" => self.emphasis_strong,
             "enum" => self.enum_,
             "function" => self.function,
+            "function.macro" => self.function_macro,
             "hint" => self.hint,
             "keyword" => self.keyword,
+            "keyword.reflection" => self.keyword_reflection,
             "label" => self.label,
             "link_text" => self.link_text,
             "link_uri" => self.link_uri,
@@ -306,8 +315,9 @@ impl SyntaxColors {
     }
 
     pub fn style_for_index(&self, index: usize) -> Option<HighlightStyle> {
-        const HIGHLIGHT_NAMES: [&str; 41] = [
+        const HIGHLIGHT_NAMES: [&str; 44] = [
             "attribute",
+            "attribute.specifier",
             "boolean",
             "comment",
             "comment.doc",
@@ -318,8 +328,10 @@ impl SyntaxColors {
             "emphasis.strong",
             "enum",
             "function",
+            "function.macro",
             "hint",
             "keyword",
+            "keyword.reflection",
             "label",
             "link_text",
             "link_uri",

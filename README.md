@@ -32,18 +32,19 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | **HTTP client** (Thunder Client-style) | `⌥⌘H`. Method, URL, headers, JSON body and Bearer auth. Pretty-printed, highlighted responses with status, time and size, plus request history. |
 | **Optional AI** | Off by default. Turn it on in the welcome tour, in Settings → Assistant, or from the palette (*AI: Set Up Assistant*) with your own key for **Claude**, **ChatGPT** or **Gemini**. Answers stream in a side panel (⌘I), and the open file is included as context unless you switch that off. The key stays in `settings.json` on this Mac (readable only by you, never synced), and nothing is sent until you ask. Links in answers open only if they're web or mail links. |
 | **Code intelligence (LSP)** | Uses language servers already on your machine: rust-analyzer, pyright/basedpyright/pylsp, typescript-language-server, gopls, clangd and sourcekit-lsp (both ship with Xcode), html/css/json servers, lua, zig, bash, java, ruby, php, yaml, toml, kotlin, dart, svelte, C#, Haskell, Elixir. You get completions, hover docs, go to definition (`F12` / ⌘-click) and live errors and warnings. |
-| **Problems panel** | `⇧⌘M`, or the error/warning counts in the status line. Click an entry to jump to it. |
+| **Problems panel** | `⇧⌘M`, or the error/warning counts in the status line. Click an entry to jump to it. Errors from the last Unreal build are listed too. |
 | **Source control** | `⌃⇧G`. Changed files with status, click for a diff (syntax highlighted), stage/unstage per file or all, discard (with confirmation), commit (`⌘↩`, commits all when nothing is staged), pull, push, ahead/behind counts. |
 | **Editing** | `⌘/` toggle comment · `⌥↑/↓` move line · `⇧⌥↑/↓` duplicate line · `⇧⌘K` delete line · `⌘D` select next occurrence · `⌥⌘↑/↓` add cursor · `⌘F` / `⌥⌘F` find and replace. Trim trailing whitespace and insert a final newline on save. |
 | **Workflow** | Tabs restore per project · `⇧⌘T` reopens a closed tab · open files reload when changed on disk · drag files or folders onto the window · `⌘=` `⌘-` `⌘0` zoom · `⌘K Z` zen mode · `⌘K ⌘S` keyboard shortcuts. |
-| **Tasks** | `⌥⌘R` runs project tasks: npm/yarn/pnpm/bun scripts, Cargo, Go, Swift, Make, just, Deno, pytest, docker compose. |
+| **Tasks** | `⌥⌘R` runs project tasks: npm/yarn/pnpm/bun scripts, Cargo, Go, Swift, Make, just, Deno, pytest, docker compose, and UnrealBuildTool for each target of an Unreal project. |
 | **Go to symbol** | `⇧⌘O`, or `@` in the palette. Works instantly with or without a language server. |
 | **Markdown preview** | `⇧⌘V`. Live side-by-side preview. |
 | **Open anything** | `⌘O` opens files or folders. Finder double-click, "Open With", dropping on the Dock icon, dragging onto the window and `open -a QStar <files>` all work. Built-in viewers for PDF, SVG, images (including HEIC/TIFF), audio and video (streamed), fonts (specimen page), Jupyter notebooks, CSV/TSV tables, Word/RTF/Pages documents, Office files (Quick Look preview) and archives (zip/tar/7z listing). Text in UTF-8, UTF-8 BOM and UTF-16 decodes automatically; anything else opens in a hex viewer with *Open as Text* and *Open with Default App*. |
 | **Performance** | Frames build in well under a millisecond on 10,000+ line files. Tabs you haven't looked at for 5 minutes go to sleep: the editor is dropped and reopened at the same cursor position when you return (Settings → Sleep inactive tabs). Rendering is GPU-accelerated through Metal. |
 | **Multiple windows** | `⇧⌘N` (File → New Window) opens another window with its own workspace, terminals and language servers, starting on the welcome page with **Open Folder…** / **Open File…**. Recent folders, tabs and bookmarks are shared across windows. Files opened from Finder or the terminal go to the window you used last; a folder gets a new window unless that window is empty (and a folder that's already open brings its window forward). Every window comes back at launch, with its folder, tabs and position. |
 | **Split editor** | `⌘\` puts the current tab on the other side (with one tab, the right side opens empty and the next file goes there). Drag tabs between sides or along a tab bar to reorder. `⌘1` / `⌘2` focus a side, `⌃Tab` cycles the focused side's tabs, and closing a side's last tab closes the split. |
-| **Debugger** | `F5` debugs the current file: **Python** (debugpy), **JavaScript/TypeScript** (js-debug) and **Rust, C, C++** (lldb-dap from the Xcode tools; Rust builds with Cargo first and shows `Vec`, `String`, `Option`… as values). Click left of a line number or press `F9` for a breakpoint. `F10` step over, `F11` step into, `⇧F11` step out, `F5` continue, `F6` pause, `⇧F5` stop, `⇧⌘F5` restart. The **Debug** panel shows the call stack, breakpoints, variables (expandable) and a debug console that evaluates expressions in the selected frame. Breakpoints follow your edits and are remembered. If an adapter is missing, the panel offers to install it into QStar's own folder. |
+| **Debugger** | `F5` debugs the current file: **Python** (debugpy), **JavaScript/TypeScript** (js-debug) and **Rust, C, C++** (lldb-dap from the Xcode tools; Rust builds with Cargo first and shows `Vec`, `String`, `Option`… as values). Click left of a line number or press `F9` for a breakpoint. `F10` step over, `F11` step into, `⇧F11` step out, `F5` continue, `F6` pause, `⇧F5` stop, `⇧⌘F5` restart. The **Debug** panel shows the call stack, breakpoints, variables (expandable) and a debug console that evaluates expressions in the selected frame. Breakpoints follow your edits and are remembered. If an adapter is missing, the panel offers to install it into QStar's own folder. *Debug: Attach to Process…* attaches LLDB to a running program; stopping detaches and leaves it running. |
+| **Unreal Engine C++** | Open a folder with a `.uproject`: QStar finds its engine and offers to set up code completion (clangd with the compile database Unreal's build tool writes, so `UCLASS`, `UPROPERTY`, `GENERATED_BODY` and engine headers resolve). Unreal's macros and types get colors of their own, in every theme, plus an *Unreal* theme. Build, clean, generate project files and launch the editor from the palette, with build errors in Problems; attach the debugger to a running editor or game, or launch the editor under it. See [Unreal Engine](#unreal-engine). |
 | **Inline git changes** | Click a change marker in the gutter (or `⌥F5` / `⇧⌥F5` for the next / previous change) to see what the last commit had there, with **Revert** to put it back (one undo step). |
 | **Unsaved changes** | Quitting, or closing a window, with unsaved files asks first: **Save All**, **Don't Save** or **Cancel** (Esc). |
 | **Updates** | QStar looks for a new release 10 seconds after launch and every 6 hours. When there is one, a notice and the status bar offer **Update**: a Homebrew install updates through `brew upgrade`, any other copy downloads the release and checks its SHA-256 before replacing itself (on Windows, QStar.exe is swapped for the release's after its checksum and version are checked). **Restart** reopens your windows as they were (it waits while files have unsaved changes). QStar → Check for Updates… checks now; Settings → Updates turns automatic checks off. |
@@ -51,7 +52,7 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | **`qstar` terminal command** | QStar menu → *Install 'qstar' Command in PATH* (or the palette). Then `qstar .` opens the current folder, `qstar file.py:12:5` opens at a line and column, `qstar -n` opens a new window, `qstar notes.md` opens a tab for a file that doesn't exist yet, `qstar --help` lists everything. Installs to `/usr/local/bin` (macOS asks for your password), or on Windows as `qstar.cmd` in your WindowsApps folder (already on PATH), and never overwrites someone else's `qstar`. |
 | **Command palette / quick open** | `⌘P` for files (fuzzy), `>` for commands, `@` for symbols, `:` to go to a line. `⇧⌘P` opens directly into commands. |
 | **Find in files** | `⇧⌘F`. Respects `.gitignore`. |
-| **Themes & customization** | 20 built-in themes (Orion, Nebula, Aurora, Midnight, Supernova, Andromeda, Event Horizon, Quasar, Mars, Saturn, Neptune, Pulsar, Titan, Galaxy, Comet, Lunar, Polaris, Quasar Light, Cosmic Latte, Solstice; the two Quasar themes are black and white, like the icon), a **Custom theme** editor with color pickers for every UI and syntax color, drop-in JSON themes, accent colors, Glass/Solid window with Clear/Frosted/Tinted strength, fonts and sizes. All in Settings (gear in the title bar, or `⌘,`), applied instantly. |
+| **Themes & customization** | 21 built-in themes (Orion, Nebula, Aurora, Midnight, Supernova, Andromeda, Event Horizon, Quasar, Mars, Saturn, Neptune, Pulsar, Titan, Galaxy, Comet, Unreal, Lunar, Polaris, Quasar Light, Cosmic Latte, Solstice; the two Quasar themes are black and white, like the icon), a **Custom theme** editor with color pickers for every UI and syntax color, drop-in JSON themes, accent colors, Glass/Solid window with Clear/Frosted/Tinted strength, fonts and sizes. All in Settings (gear in the title bar, or `⌘,`), applied instantly. |
 | **Your own extensions** | Write tools in any language (Python, Node, shell, Rust…) and they appear in the palette, on keys, and on save/open. *Extensions: Create New Extension…* scaffolds a working one; *Install from Git URL…* adds someone else's. See [Extensions](#extensions-make-your-own-tools). |
 | **Remote SSH** | *Remote-SSH: Connect to Host…* picks a host from `~/.ssh/config` (or `user@host:port`) and a folder. The folder is mirrored locally so editing, search, git and language servers run at full speed; every save uploads immediately, and terminals and **Run** execute on the server. One shared SSH connection, so you sign in once. A save that can't be uploaded is kept and sent before anything is pulled from the server. |
 | **Dev Containers** | Projects with `.devcontainer/devcontainer.json` offer **Reopen in Container**. QStar builds or pulls the image, starts the container with your folder mounted, forwards ports, runs `postCreateCommand` / `postStartCommand`, and terminals and **Run** then execute inside it. Rebuild and Stop from the palette. |
@@ -130,6 +131,47 @@ Printing plain text instead of JSON shows it as a notification, so `echo "hello"
 Palette commands: **Create New Extension…** (a working starter you can edit), **Install from Git URL…**, **Run Extension Command…**, **Enable / Disable…**, **Uninstall…** (to the Trash), **Reload** (after editing `extension.json`), **Open Extensions Folder**.
 
 Extensions run with your permissions, like any program you install: only install ones you trust.
+
+## Unreal Engine
+
+QStar is enough to write, build and debug the C++ of an Unreal Engine 5 project; you don't need to work in Xcode or Visual Studio. Unreal still compiles with their compilers: Xcode on the Mac, Visual Studio's C++ build tools on Windows.
+
+**Opening a project.** Open the folder that holds `YourGame.uproject`. QStar reads its `EngineAssociation`:
+- A version like `5.8` means an Epic Games Launcher install: wherever `LauncherInstalled.dat` says, or `UE_5.8` in `/Users/Shared/Epic Games` or `C:\Program Files\Epic Games`.
+- An id means a source build, registered in `~/Library/Application Support/Epic/UnrealEngine/Install.ini` (Mac) or in the registry under `HKCU\Software\Epic Games\Unreal Engine\Builds` (Windows).
+- With no association, QStar uses the engine the project sits in, else the only one installed. If there are several, it asks.
+
+**Code completion.** Click **Set Up** on the notice, or run *Unreal: Set Up Code Completion*. UnrealBuildTool runs Unreal's header tool and writes its compile database. QStar then writes its own copy, `Intermediate/QStar/compile_commands.json`, with every file's flags written out, so later builds and Cleans don't break it. Nothing is added to your sources or the project's root. clangd then restarts with that database. It indexes in the background with half your cores, and the first pass over the engine headers takes a while (the index is kept on disk). It never adds `#include`s by itself. Headers in the project and the engine open as C++. Set it up again after you add a module or change a `*.Build.cs`.
+
+**Syntax colors.** In C++ files, Unreal's names get colors of their own, in every built-in theme and the Custom theme:
+- Reflection macros (`UCLASS`, `USTRUCT`, `UENUM`, `UINTERFACE`, `UPROPERTY`, `UFUNCTION`, `UMETA`, `UPARAM`, `GENERATED_BODY`) are bold, in the theme's accent color for tags.
+- Their specifiers (`BlueprintReadWrite`, `EditAnywhere`, `Category`, `meta = (...)`) are quieter than the macro. Strings in them keep the string color.
+- Engine macros (`UE_LOG`, `TEXT`, `check`, `ensure`, `verify`, `DECLARE_*_DELEGATE*`, `FORCEINLINE`, `UE_DEPRECATED`, `YOURGAME_API`) get a color between the tag color and the text.
+- Unreal's type names (`AActor`, `UObject`, `FVector`, `TArray`, `EAxis`, `IInterface`, `SWidget`) and `int32`, `uint8` and the like are colored as types.
+
+The built-in **Unreal** theme (Settings → Theme) is a dark theme made for this: orange macros, teal types and grey-blue specifiers. With Minimal code colors these use the text color like other names. Hand-written JSON themes fall back to their `keyword`, `function` and `attribute` colors, or can set `keyword.reflection`, `function.macro` and `attribute.specifier`.
+
+**Building.** These commands run in the terminal:
+
+| Command | What it runs |
+| --- | --- |
+| *Unreal: Build Editor* | UnrealBuildTool for `<Name>Editor`, Development, this platform (`Build.sh` / `Build.bat` from the engine) |
+| *Unreal: Build Game* | the same for the game target |
+| *Unreal: Clean Editor Build* | the editor target with `-Clean` |
+| *Unreal: Generate Project Files* | an Xcode workspace or Visual Studio solution, if you still want one |
+| *Unreal: Launch Editor* | `UnrealEditor YourGame.uproject`, with its log in the terminal |
+
+Run Task (`⌥⌘R`) also lists Build and Clean for every target in `Source/*.Target.cs`. Every build QStar starts logs to `Intermediate/QStar/Build.log`. Errors and warnings from it go to Problems: clang, MSVC and Unreal Header Tool messages, each clickable. A notice says when the build succeeds or fails.
+
+**Debugging.** These use lldb-dap, and Unreal's LLDB formatters for `FString`, `TArray` and others load automatically:
+- *Debug: Attach to Unreal Editor or Game…* lists the running editors (yours first) and game builds, and leaves out Unreal's helper processes.
+- *Unreal: Launch Editor with Debugger* starts the editor under the debugger.
+
+Breakpoints you set in your sources bind once your module loads. Stopping an attached session detaches and leaves the editor running. With a debugger attached, Unreal breaks in by itself at failed `ensure`s and a few other checks (on the Mac, for example, once while its Python plugin starts); press `F5` to go on. Development builds are optimized, so some locals can show as unavailable.
+
+`qstar --selftest-unreal` drives all of this against the installed engine: it writes a small C++ project to a temporary folder, sets up completion, builds it with errors and without, attaches to a running editor and stops at a breakpoint, and launches the editor under the debugger. Then it runs Launch Editor, Generate Project Files, Build Game and Clean, and checks that completion still works after the Clean.
+
+**Windows.** The same commands use `Build.bat` and `UnrealEditor.exe`, and engines are found through the launcher's list and the registry. Attaching needs lldb-dap from LLVM on your `PATH`. The compile database is generated with clang, so it needs Unreal's supported clang installed. The Windows side is covered by unit tests but hasn't been run on a Windows PC yet.
 
 ## Remote SSH, Dev Containers and Live Share
 
@@ -325,6 +367,7 @@ src/
   opener.rs        routes Finder/`qstar` requests to windows; saves the window layout
   dap.rs           Debug Adapter Protocol client (stdio or TCP)
   debug.rs         picks and installs debug adapters, builds before debugging
+  unreal.rs        Unreal Engine: engines, .uproject, UnrealBuildTool lines, build problems, processes
   sync.rs          Settings Sync through iCloud Drive
   update.rs        Update checks and installs (GitHub releases, Homebrew)
   ext/             built-in extensions: lexer, brackets, todos, colors, tags,
@@ -347,6 +390,7 @@ src/
   workspace_plugins.rs user extensions in the window (palette, keys, hooks, actions)
   workspace_remote.rs  SSH and dev container sessions (terminals, Run, status bar)
   workspace_collab.rs  Live Share sessions (sharing, joining, syncing editors)
+  workspace_unreal.rs  Unreal projects in the window (completion setup, builds, attach); `--selftest-unreal`
   icons.rs         file icons and language detection
   themes.rs        theme engine: palettes → full themes, custom + user themes
   settings.rs      settings and session persistence
