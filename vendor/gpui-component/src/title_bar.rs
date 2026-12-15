@@ -423,6 +423,14 @@ impl RenderOnce for TitleBar {
                     // not turn into a window move on the smallest motion.
                     window.listener_for(&state, |state, _, window, cx| {
                         state.should_move = !window.default_prevented();
+                        // Windows: the whole bar is a caption area, so an
+                        // unhandled press goes on to Windows, which starts
+                        // moving the window and swallows the release; the
+                        // control's click would never complete. A press a
+                        // control took is handled here and stays with it.
+                        if cfg!(target_os = "windows") && !state.should_move {
+                            cx.stop_propagation();
+                        }
                         // The bar moves the window; it never starts a text
                         // selection. On Windows the press arrives through the
                         // caption hit test and the move loop swallows the

@@ -556,7 +556,7 @@ fn is_placeholder(tool: &str, found: &Path) -> bool {
 /// The Store's `python.exe` stand-ins live in …\Microsoft\WindowsApps; a
 /// Python installed from the Store sits beside them in a
 /// `PythonSoftwareFoundation.Python.3.x_…` folder.
-fn is_store_python_stub(found: &Path) -> bool {
+pub(crate) fn is_store_python_stub(found: &Path) -> bool {
     let Some(dir) = found.parent() else { return false };
     if !dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("WindowsApps")) {
         return false;
