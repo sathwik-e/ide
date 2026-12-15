@@ -1217,6 +1217,9 @@ mod tests {
         (engine, project)
     }
 
+    /// Mac paths, so only where `/` is the separator; `builds_windows_lines`
+    /// covers Windows.
+    #[cfg(unix)]
     #[test]
     fn builds_unreal_build_tool_lines() {
         let (engine, project) = sample();
@@ -1307,7 +1310,7 @@ mod tests {
         std::fs::remove_dir_all(&obj).unwrap();
         let db: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(project.database()).unwrap()).unwrap();
         let args: Vec<&str> = db[0]["arguments"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
-        let copy = project.qstar_dir().join("Include/0.QGame.Definitions.h");
+        let copy = project.qstar_dir().join("Include").join("0.QGame.Definitions.h");
         assert_eq!(args, ["/usr/bin/clang++", "-I../Inc", "-include", copy.to_str().unwrap(), cpp.to_str().unwrap()]);
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "#define QGAME_API\n");
         assert_eq!(db[0]["directory"], "/Engine/Source");
