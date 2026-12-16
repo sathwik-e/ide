@@ -182,6 +182,12 @@ fn main() {
     }
     #[cfg(windows)]
     update::remove_replaced();
+    // Linux: X11 (natively, or XWayland in a Wayland session), which the
+    // built-in browser and previews need: WebKitGTK is embedded as an X11
+    // child window.
+    #[cfg(target_os = "linux")]
+    let app = gpui_kit::platform::linux(gpui_kit::WindowingModes::X11).with_assets(assets::Assets);
+    #[cfg(not(target_os = "linux"))]
     let app = gpui_kit::application().with_assets(assets::Assets);
     {
         let incoming = incoming.clone();
