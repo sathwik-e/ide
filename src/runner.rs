@@ -205,7 +205,6 @@ pub fn linux_hint(tool: &str, mac_hint: &'static str) -> &'static str {
         "clojure" => "sudo apt install clojure",
         "elixir" | "mix" => "sudo apt install elixir",
         "escript" => "sudo apt install erlang",
-        "nim" => "sudo apt install nim",
         "fpc" => "sudo apt install fpc",
         "cobc" => "sudo apt install gnucobol",
         "gnatmake" => "sudo apt install gnat",
@@ -220,7 +219,6 @@ pub fn linux_hint(tool: &str, mac_hint: &'static str) -> &'static str {
         "plantuml" => "sudo apt install plantuml",
         "docker" => "sudo apt install docker.io docker-compose-v2",
         "mvn" => "sudo apt install maven",
-        "gradle" => "sudo apt install gradle",
         _ if mac_hint.starts_with("pip ") => mac_hint,
         _ => "",
     }
@@ -812,9 +810,10 @@ mod tests {
     fn placeholders_in_file_and_folder_names_stay_quoted() {
         // A name that contains a placeholder must not be expanded again.
         let cmd = posix(Path::new("/tmp/$file;touch pwned;/$file;id;.dot"), &none()).unwrap();
+        let open = if cfg!(target_os = "linux") { "xdg-open" } else { "open" };
         assert_eq!(
             cmd,
-            "cd '/tmp/$file;touch pwned;' && dot -Tsvg '$file;id;.dot' -o '$file;id;'.svg && open '$file;id;'.svg"
+            format!("cd '/tmp/$file;touch pwned;' && dot -Tsvg '$file;id;.dot' -o '$file;id;'.svg && {open} '$file;id;'.svg")
         );
         let cmd = posix(Path::new("/x/$dirName $fileName.c"), &none()).unwrap();
         assert_eq!(cmd, "cd /x && cc '$dirName $fileName.c' -o '$dirName $fileName' && ./'$dirName $fileName'");
@@ -1001,7 +1000,13 @@ mod tests {
 
     #[test]
     fn reports_missing_toolchains() {
-        let (file, tool, hint) = if cfg!(windows) { ("/x/a.go", "go", "GoLang.Go") } else { ("/x/a.kt", "kotlinc", "kotlin") };
+        let (file, tool, hint) = if cfg!(windows) {
+            ("/x/a.go", "go", "GoLang.Go")
+        } else if cfg!(target_os = "linux") {
+            ("/x/a.go", "go", "sudo apt install golang-go")
+        } else {
+            ("/x/a.kt", "kotlinc", "kotlin")
+        };
         let missing = missing_tool(Path::new(file), &none(), |_| None).unwrap();
         assert_eq!(missing.tool, tool);
         assert!(missing.install.contains(hint), "{}", missing.install);
