@@ -82,6 +82,8 @@ impl Workspace {
                     continue;
                 }
                 let action = RunPluginCommand { plugin: p.id().to_string(), command: c.id.clone() };
+                // Written for the Mac (`cmd-alt-w`): Ctrl on Windows and Linux.
+                let key = &crate::util::shortcut_in(key);
                 match KeyBinding::load(key, Box::new(action), None, false, None, cx) {
                     Ok(b) => {
                         self.plugins.bound.insert(tag);

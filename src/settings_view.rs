@@ -528,7 +528,7 @@ impl Render for SettingsView {
                             .child(row("Save before running", crate::util::keys("Saves the file when you press ⌘R"), toggle("set-run-save", s.runner_save_before_run, |s, v| s.runner_save_before_run = v), cx))
                             .child(row("Clear terminal before running", "Start each run with a clean screen", toggle("set-run-clear", s.runner_clear_before_run, |s, v| s.runner_clear_before_run = v), cx)),
                     )
-                    .child(
+                    .when(crate::sync::AVAILABLE, |d| d.child(
                         section("Sync", cx).child(row(
                             if cfg!(windows) { "Sync settings across your computers" } else { "Sync settings across your Macs" },
                             if cfg!(windows) {
@@ -548,7 +548,7 @@ impl Render for SettingsView {
                         .when(s.sync, |d| {
                             d.child(div().pt_1().text_xs().text_color(cx.theme().muted_foreground).child(crate::sync::status()))
                         }),
-                    )
+                    ))
                     .child(
                         section("Updates", cx).child(row(
                             "Check for updates automatically",

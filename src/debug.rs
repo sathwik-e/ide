@@ -102,11 +102,16 @@ fn js_debug_server() -> PathBuf {
     adapters_dir().join("js-debug").join("js-debug").join("src").join("dapDebugServer.js")
 }
 
-/// lldb-dap from the Xcode tools (or PATH).
+/// lldb-dap from the Xcode tools (or PATH). On Linux, LLVM's packages name
+/// it after their version (`lldb-dap-18`), and before LLVM 18 it was
+/// `lldb-vscode` (same protocol).
 fn lldb_dap() -> Option<PathBuf> {
     static FOUND: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     FOUND
         .get_or_init(|| {
+            if !cfg!(target_os = "macos") {
+                return find_tool("lldb-dap").or_else(linux_lldb_dap);
+            }
             Command::new("xcrun")
                 .args(["-f", "lldb-dap"])
                 .stderr(Stdio::null())
@@ -120,9 +125,28 @@ fn lldb_dap() -> Option<PathBuf> {
         .clone()
 }
 
+/// The newest LLDB adapter that Debian, Ubuntu or Mint packages installed:
+/// `lldb-dap-N` or `lldb-vscode-N` on PATH, or in /usr/lib/llvm-N/bin.
+fn linux_lldb_dap() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return None;
+    }
+    (11..=30).rev().find_map(|n| {
+        ["lldb-dap", "lldb-vscode"].into_iter().find_map(|name| {
+            find_tool(&format!("{name}-{n}")).or_else(|| {
+                let p = PathBuf::from(format!("/usr/lib/llvm-{n}/bin/{name}"));
+                p.is_file().then_some(p)
+            })
+        })
+    })
+    .or_else(|| find_tool("lldb-vscode"))
+}
+
 /// Where lldb-dap and clang come from.
 const NATIVE_TOOLS_HINT: &str = if cfg!(windows) {
     "Install LLVM: winget install -e --id LLVM.LLVM"
+} else if cfg!(target_os = "linux") {
+    "Install LLDB and Clang: sudo apt install lldb clang"
 } else {
     "Install the Xcode Command Line Tools: xcode-select --install"
 };
@@ -249,7 +273,13 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
     let path = file.to_string_lossy().to_string();
     match language {
         "python" => {
-            let hint = if cfg!(windows) { "Install it from python.org or with winget install -e --id Python.Python.3.13." } else { "Install it from python.org or with Homebrew." };
+            let hint = if cfg!(windows) {
+                "Install it from python.org or with winget install -e --id Python.Python.3.13."
+            } else if cfg!(target_os = "linux") {
+                "Install it with: sudo apt install python3 python3-venv"
+            } else {
+                "Install it from python.org or with Homebrew."
+            };
             let python = project_python(&cwd).ok_or(Missing::Tool("Python 3", hint))?;
             let qstar_python = venv_python(&debugpy_venv());
             let adapter_python = if python_has_debugpy(&qstar_python) {
@@ -282,7 +312,14 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
             })
         }
         "javascript" | "typescript" | "tsx" | "jsx" => {
-            let node = find_tool("node").ok_or(Missing::Tool("Node.js", if cfg!(windows) { "Install it from nodejs.org or with winget install -e --id OpenJS.NodeJS.LTS." } else { "Install it from nodejs.org or with Homebrew (brew install node)." }))?;
+            let node_hint = if cfg!(windows) {
+                "Install it from nodejs.org or with winget install -e --id OpenJS.NodeJS.LTS."
+            } else if cfg!(target_os = "linux") {
+                "Install it from nodejs.org, or with: sudo apt install nodejs"
+            } else {
+                "Install it from nodejs.org or with Homebrew (brew install node)."
+            };
+            let node = find_tool("node").ok_or(Missing::Tool("Node.js", node_hint))?;
             let server = js_debug_server();
             if !server.is_file() {
                 return Err(Missing::JsDebug);
@@ -378,6 +415,8 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
 fn lldb_missing() -> Missing {
     if cfg!(target_os = "macos") {
         Missing::Tool("lldb-dap", "Install the Xcode Command Line Tools: xcode-select --install")
+    } else if cfg!(target_os = "linux") {
+        Missing::Tool("lldb-dap", "Install LLDB: sudo apt install lldb")
     } else {
         Missing::Tool("lldb-dap", "Install LLVM (it includes lldb-dap) and make sure lldb-dap is on your PATH.")
     }
@@ -502,7 +541,10 @@ pub fn install_debugpy(log: &smol::channel::Sender<String>) -> Result<(), String
         if out.status.success() { Ok(()) } else { Err(format!("{} failed", program.display())) }
     };
     let venv_s = venv.to_string_lossy().to_string();
-    run(&python, &["-m", "venv", &venv_s])?;
+    // Debian, Ubuntu and Mint leave venv (and pip) out of their python3.
+    run(&python, &["-m", "venv", &venv_s]).map_err(|e| {
+        if cfg!(target_os = "linux") { format!("{e}. Install Python's venv module: sudo apt install python3-venv") } else { e }
+    })?;
     let vpy = venv_python(&venv);
     run(&vpy, &["-m", "pip", "install", "--disable-pip-version-check", "--quiet", "debugpy"])?;
     if !python_has_debugpy(&vpy) {

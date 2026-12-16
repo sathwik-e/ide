@@ -14,7 +14,7 @@ mod explorer;
 mod ext;
 mod formatter;
 mod git;
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 mod instance;
 mod http_client;
 mod icons;
@@ -142,9 +142,10 @@ fn main() {
         }
     }
 
-    // Windows starts a new QStar for each opened file: hand the paths to the
-    // one already running (before touching its log) and stop here.
-    #[cfg(windows)]
+    // Windows and Linux start a new QStar for each opened file: hand the
+    // paths to the one already running (before touching its log) and stop
+    // here.
+    #[cfg(not(target_os = "macos"))]
     let (from_args, testing) = {
         let args: Vec<String> = std::env::args().skip(1).collect();
         let testing = args.iter().any(|a| a.starts_with("--selftest") || a == "--bench-tabs");
@@ -167,7 +168,7 @@ fn main() {
     // possibly before the window exists; they're queued and delivered.
     let incoming = opener::Incoming::default();
     let (wake_tx, wake_rx) = smol::channel::unbounded::<()>();
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     {
         if let Ok(mut q) = incoming.0.lock() {
             q.extend(from_args);
@@ -178,8 +179,9 @@ fn main() {
                 let _ = wake.try_send(());
             });
         }
-        update::remove_replaced();
     }
+    #[cfg(windows)]
+    update::remove_replaced();
     let app = gpui_kit::application().with_assets(assets::Assets);
     {
         let incoming = incoming.clone();
@@ -207,7 +209,7 @@ fn main() {
                 while wake_rx.recv().await.is_ok() {
                     let _ = cx.update(|cx| {
                         // Started again with nothing to open: come to the front.
-                        if cfg!(windows) && cx.try_global::<opener::Incoming>().is_some_and(|q| q.is_empty()) {
+                        if !util::MAC && cx.try_global::<opener::Incoming>().is_some_and(|q| q.is_empty()) {
                             opener::bring_to_front(cx);
                         }
                         opener::deliver(cx)
@@ -275,6 +277,25 @@ pub(crate) fn quit_now(cx: &mut App) {
         }
     }
     cx.quit();
+}
+
+/// The name of QStar's launcher on Linux (`dev.qstar.app.desktop`), the
+/// same as the Mac's bundle ID.
+#[cfg(target_os = "linux")]
+pub const LINUX_APP_ID: &str = "dev.qstar.app";
+
+/// QStar's icon for X11 windows, decoded once. 128 px is plenty for panels
+/// and Alt+Tab; the launcher's own icon is the full-size one.
+#[cfg(target_os = "linux")]
+fn linux_window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    static ICON: std::sync::OnceLock<Option<std::sync::Arc<image::RgbaImage>>> = std::sync::OnceLock::new();
+    ICON.get_or_init(|| {
+        let png = image::load_from_memory_with_format(include_bytes!("../assets/icon.png"), image::ImageFormat::Png)
+            .map_err(|e| log::warn!("window icon: {e}"))
+            .ok()?;
+        Some(std::sync::Arc::new(image::imageops::resize(&png.to_rgba8(), 128, 128, image::imageops::FilterType::Lanczos3)))
+    })
+    .clone()
 }
 
 /// A bare binary (`cargo run`, the self-tests) isn't inside QStar.app, so
@@ -351,6 +372,13 @@ fn open_window_at(start: workspace::Start, saved_bounds: Option<WindowBounds>, c
     };
     if let Some(titlebar) = options.titlebar.as_mut() {
         titlebar.traffic_light_position = Some(point(px(16.), px(16.)));
+    }
+    // Linux: the app ID ties windows to QStar's launcher (its name, icon and
+    // pinned panel button); X11 also takes the icon from the window.
+    #[cfg(target_os = "linux")]
+    {
+        options.app_id = Some(LINUX_APP_ID.to_string());
+        options.icon = linux_window_icon();
     }
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
         window.set_window_title(APP_NAME);

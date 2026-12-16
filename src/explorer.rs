@@ -481,13 +481,8 @@ impl Render for Explorer {
                                     },
                                 ));
                                 let p = path.clone();
-                                menu = menu.item(PopupMenuItem::new("Reveal in Finder").on_click(
-                                    move |_, _, _| {
-                                        let _ = std::process::Command::new("open")
-                                            .arg("-R")
-                                            .arg(&p)
-                                            .spawn();
-                                    },
+                                menu = menu.item(PopupMenuItem::new(crate::util::FILE_MANAGER).on_click(
+                                    move |_, _, _| crate::util::reveal(&p),
                                 ));
                                 let p = path.clone();
                                 let v = view.clone();

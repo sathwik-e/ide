@@ -26,7 +26,7 @@ pub fn path_candidates(bin: &str) -> Vec<std::path::PathBuf> {
 pub fn login_path() -> String {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| default_shell().into());
         let from_shell = Command::new(&shell)
             .args(["-ilc", "printf '%s' \"$PATH\""])
             .output()
@@ -46,6 +46,96 @@ pub fn login_path() -> String {
     })
     .clone()
 }
+
+/// The shell to use when `$SHELL` isn't set: zsh is the Mac's, bash is
+/// what Linux Mint and Ubuntu give every user.
+#[cfg(not(windows))]
+pub fn default_shell() -> &'static str {
+    if MAC { "/bin/zsh" } else { "/bin/bash" }
+}
+
+/// Whether this is the Mac build. Everywhere else the Mac's ⌘ is Ctrl.
+pub const MAC: bool = cfg!(target_os = "macos");
+
+/// How messages name the computer QStar runs on.
+pub const THIS_COMPUTER: &str = if MAC {
+    "this Mac"
+} else if cfg!(windows) {
+    "this PC"
+} else {
+    "this computer"
+};
+
+/// Show `path` in the system's file manager, selected where it can be.
+pub fn reveal(path: &std::path::Path) {
+    let result = if MAC {
+        std::process::Command::new("open").arg("-R").arg(path).spawn().map(drop)
+    } else if cfg!(windows) {
+        // `explorer /select,"C:\a b\c.txt"`: one argument, quoted as a whole.
+        let mut cmd = std::process::Command::new("explorer.exe");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            cmd.raw_arg(format!("/select,\"{}\"", path.display()));
+        }
+        cmd.spawn().map(drop)
+    } else {
+        reveal_linux(path)
+    };
+    if let Err(e) = result {
+        log::warn!("couldn't show {} in the file manager: {e}", path.display());
+    }
+}
+
+/// Linux: ask the file manager (Nemo, Nautilus, Dolphin, Caja…) to select
+/// the file through the freedesktop FileManager1 interface; without one,
+/// open the folder it's in.
+fn reveal_linux(path: &std::path::Path) -> std::io::Result<()> {
+    let uri = format!("file://{}", percent_encode_path(&path.to_string_lossy()));
+    let selected = std::process::Command::new("dbus-send")
+        .args([
+            "--session",
+            "--print-reply",
+            "--dest=org.freedesktop.FileManager1",
+            "--type=method_call",
+            "/org/freedesktop/FileManager1",
+            "org.freedesktop.FileManager1.ShowItems",
+        ])
+        .arg(format!("array:string:{uri}"))
+        .arg("string:")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if selected {
+        return Ok(());
+    }
+    let folder = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
+    std::process::Command::new("xdg-open").arg(folder).spawn().map(drop)
+}
+
+/// A path as it goes in a `file://` URI: everything but unreserved
+/// characters and `/` percent-encoded (a comma would end dbus-send's array).
+fn percent_encode_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// What the file manager is called here, for "Reveal in …" menus.
+pub const FILE_MANAGER: &str = if MAC {
+    "Reveal in Finder"
+} else if cfg!(windows) {
+    "Show in File Explorer"
+} else {
+    "Show in Files"
+};
 
 pub fn human_size(bytes: usize) -> String {
     if bytes < 1024 {
@@ -161,10 +251,11 @@ mod tests {
 }
 
 /// A key binding as written for the Mac (`cmd-s`), for this computer: on
-/// Windows `cmd` (which GPUI reads as the Windows key) becomes `ctrl`.
-/// Each binding is converted once, so this is fine to call while drawing.
+/// Windows and Linux `cmd` (which GPUI reads as the Windows or Super key)
+/// becomes `ctrl`. Each binding is converted once, so this is fine to call
+/// while drawing.
 pub fn shortcut(binding: &'static str) -> &'static str {
-    if !cfg!(windows) {
+    if MAC {
         return binding;
     }
     use std::{collections::HashMap, sync::Mutex};
@@ -173,24 +264,29 @@ pub fn shortcut(binding: &'static str) -> &'static str {
     seen.entry(binding).or_insert_with(|| Box::leak(binding.replace("cmd-", "ctrl-").into_boxed_str()))
 }
 
+/// [`shortcut`] for a binding made at run time (an extension's).
+pub fn shortcut_in(binding: &str) -> String {
+    if MAC { binding.to_string() } else { binding.replace("cmd-", "ctrl-") }
+}
+
 /// Shortcut names in text (tooltips, hints) for this computer: the Mac's
-/// `⇧⌘P` is `Ctrl+Shift+P` on Windows. Each text is converted once.
+/// `⇧⌘P` is `Ctrl+Shift+P` on Windows and Linux. Each text is converted once.
 pub fn keys(text: &'static str) -> &'static str {
-    if !cfg!(windows) {
+    if MAC {
         return text;
     }
     use std::{collections::HashMap, sync::Mutex};
     static SEEN: std::sync::OnceLock<Mutex<HashMap<&'static str, &'static str>>> = std::sync::OnceLock::new();
     let mut seen = SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    seen.entry(text).or_insert_with(|| Box::leak(windows_keys(text).into_boxed_str()))
+    seen.entry(text).or_insert_with(|| Box::leak(ctrl_keys(text).into_boxed_str()))
 }
 
 /// [`keys`] for text made at run time.
 pub fn keys_in(text: &str) -> String {
-    if cfg!(windows) { windows_keys(text) } else { text.to_string() }
+    if MAC { text.to_string() } else { ctrl_keys(text) }
 }
 
-fn windows_keys(text: &str) -> String {
+fn ctrl_keys(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 16);
     let (mut ctrl, mut alt, mut shift) = (false, false, false);
     for c in text.chars() {
@@ -220,7 +316,7 @@ fn windows_keys(text: &str) -> String {
 mod key_names {
     #[test]
     fn mac_shortcuts_read_as_windows_ones() {
-        let w = super::windows_keys;
+        let w = super::ctrl_keys;
         assert_eq!(w("⇧⌘P"), "Ctrl+Shift+P");
         assert_eq!(w("Inspector  ⌥⌘I"), "Inspector  Ctrl+Alt+I");
         assert_eq!(w("Source Control  ⌃⇧G"), "Source Control  Ctrl+Shift+G");
@@ -231,6 +327,20 @@ mod key_names {
         assert_eq!(w("Settings  ⌘,"), "Settings  Ctrl+,");
         assert_eq!(w("no keys here ↩"), "no keys here ↩");
         assert_eq!(super::shortcut("f5"), "f5");
+    }
+
+    #[test]
+    fn bindings_use_ctrl_off_the_mac() {
+        let want = if super::MAC { "cmd-alt-w" } else { "ctrl-alt-w" };
+        assert_eq!(super::shortcut("cmd-alt-w"), want);
+        assert_eq!(super::shortcut_in("cmd-alt-w"), want);
+        assert_eq!(super::keys_in("⌘S"), if super::MAC { "⌘S" } else { "Ctrl+S" });
+    }
+
+    #[test]
+    fn file_uris_for_the_file_manager() {
+        assert_eq!(super::percent_encode_path("/home/me/My Code/a,b#1.rs"), "/home/me/My%20Code/a%2Cb%231.rs");
+        assert_eq!(super::percent_encode_path("/tmp/café"), "/tmp/caf%C3%A9");
     }
 }
 

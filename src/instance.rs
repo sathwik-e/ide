@@ -1,8 +1,9 @@
-//! One QStar at a time on Windows. Windows starts a new QStar.exe for every
-//! double-clicked file, "Open with" and `qstar` command, with the paths as
-//! arguments. The new copy hands them to the QStar already running (over a
-//! local connection only this user can use) and exits; with none running,
-//! it opens them itself. (macOS does this on its own, through Apple Events.)
+//! One QStar at a time on Windows and Linux. They start a new QStar for
+//! every double-clicked file, "Open with" and `qstar` command, with the
+//! paths as arguments. The new copy hands them to the QStar already running
+//! (over a local connection only this user can use) and exits; with none
+//! running, it opens them itself. (macOS does this on its own, through
+//! Apple Events.)
 
 use std::{
     io::{BufRead as _, BufReader, Write as _},
@@ -118,7 +119,9 @@ pub fn listen(dir: &Path, incoming: Incoming, wake: impl Fn() + Send + 'static) 
     let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) else { return };
     let Ok(addr) = listener.local_addr() else { return };
     let _ = std::fs::create_dir_all(dir);
-    if std::fs::write(address_file(dir), format!("{} {secret}\n", addr.port())).is_err() {
+    // Readable only by this user: the secret is what lets a program hand
+    // QStar files to open.
+    if crate::settings::write_private(&address_file(dir), format!("{} {secret}\n", addr.port()).as_bytes()).is_err() {
         return;
     }
     std::thread::spawn(move || {
@@ -198,6 +201,12 @@ mod tests {
 
         // The wrong secret gets nothing in.
         let text = std::fs::read_to_string(address_file(&dir)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(address_file(&dir)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "the secret is only this user's");
+        }
         let port = text.split_whitespace().next().unwrap().to_string();
         std::fs::write(address_file(&dir), format!("{port} wrong")).unwrap();
         assert!(!forward(&dir, &items));

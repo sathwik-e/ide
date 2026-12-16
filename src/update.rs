@@ -4,6 +4,7 @@
 //! A copy installed by Homebrew updates through `brew upgrade` (so Homebrew
 //! keeps track of the version); any other QStar.app downloads the release,
 //! checks it against the published SHA-256 and swaps the bundle in place.
+//! Windows swaps QStar.exe, and Linux the folder the installer put QStar in.
 //! A build that isn't in an app bundle (`cargo run`) only links to the
 //! release page.
 
@@ -91,15 +92,24 @@ pub fn release_from_json(v: &Value) -> Result<Release, String> {
     // Releases from 0.7.3 on are universal (Apple silicon and Intel); they
     // also carry the zip under its old arm64 name, for copies before 0.7.3.
     // Older releases only have the arm64 zip, which an Intel Mac can't run.
-    // Windows builds are x64 only.
+    // Windows and Linux builds are x64 only.
     let builds: &[&str] = if cfg!(windows) {
         &["windows-x64"]
+    } else if cfg!(target_os = "linux") {
+        &["linux-x64"]
     } else if cfg!(target_arch = "aarch64") {
         &["macos-universal", "macos-arm64"]
     } else {
         &["macos-universal"]
     };
     release_for(v, builds)
+}
+
+/// The file a release has for `build`: a zip, or for Linux a tarball (tar
+/// is on every Linux; unzip often isn't).
+pub fn asset_name(version: &str, build: &str) -> String {
+    let ext = if build.starts_with("linux") { "tar.gz" } else { "zip" };
+    format!("QStar-{version}-{build}.{ext}")
 }
 
 /// The release's zip for the first of `builds` it has, with its checksum.
@@ -116,7 +126,7 @@ fn release_for(v: &Value, builds: &[&str]) -> Result<Release, String> {
             .map(String::from)
     };
     for build in builds {
-        let name = format!("QStar-{version}-{build}.zip");
+        let name = asset_name(&version, build);
         if let (Some(zip), Some(sha)) = (url(&name), url(&format!("{name}.sha256"))) {
             return Ok(Release {
                 page: v["html_url"].as_str().unwrap_or("https://github.com/sathwik-e/ide/releases/latest").to_string(),
@@ -126,7 +136,7 @@ fn release_for(v: &Value, builds: &[&str]) -> Result<Release, String> {
             });
         }
     }
-    Err(format!("The release has no QStar-{version}-{}.zip.", builds[0]))
+    Err(format!("The release has no {}.", asset_name(&version, builds[0])))
 }
 
 fn agent(secs: u64) -> ureq::Agent {
@@ -161,6 +171,8 @@ pub enum Install {
     Bundle(PathBuf),
     /// Windows: the QStar.exe from a release zip.
     Exe(PathBuf),
+    /// Linux: the folder the installer unpacked QStar into.
+    LinuxDir(PathBuf),
     /// Not inside QStar.app (`cargo run`).
     Unbundled,
 }
@@ -179,6 +191,12 @@ pub fn install_kind() -> Install {
     if cfg!(windows) {
         return match running_exe() {
             Some(exe) => Install::Exe(exe),
+            None => Install::Unbundled,
+        };
+    }
+    if cfg!(target_os = "linux") {
+        return match running_linux_dir() {
+            Some(dir) => Install::LinuxDir(dir),
             None => Install::Unbundled,
         };
     }
@@ -357,6 +375,62 @@ fn install_exe_with(release: &Release, exe: &Path, version_of: impl Fn(&Path) ->
     result
 }
 
+/// What marks a folder as a QStar release for Linux (the tarball has it; a
+/// `cargo` build's folder doesn't).
+pub const LINUX_MARKER: &str = ".qstar-release";
+
+/// The folder of the QStar this process runs from, when it's one the
+/// installer unpacked. `QSTAR_UPDATE_DIR` lets tests name a stand-in.
+fn running_linux_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("QSTAR_UPDATE_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    dir.join(LINUX_MARKER).is_file().then_some(dir)
+}
+
+/// Linux: download `release`, check it, and put its `qstar` folder where
+/// `dir` is. Linux lets a running program's folder be renamed and deleted
+/// (the program keeps running from memory), so the whole folder is swapped,
+/// and the old one comes back if that fails.
+pub fn install_linux(release: &Release, dir: &Path) -> Result<(), String> {
+    install_linux_with(release, dir, exe_version)
+}
+
+fn install_linux_with(release: &Release, dir: &Path, version_of: impl Fn(&Path) -> Option<String>) -> Result<(), String> {
+    let parent = dir.parent().ok_or("QStar's folder has no parent.")?;
+    let staging = parent.join(format!(".qstar-update-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir(&staging).map_err(|e| format!("QStar can't write to {}: {e}", parent.display()))?;
+    let result = (|| {
+        let expected = expected_sha(release)?;
+        let tarball = staging.join("qstar.tar.gz");
+        std::fs::write(&tarball, download(&release.zip, 500 * 1024 * 1024)?).map_err(|e| e.to_string())?;
+        if sha256(&tarball)? != expected {
+            return Err("The download doesn't match the published checksum, so it wasn't installed.".into());
+        }
+        let ok = Command::new("tar").arg("-xzf").arg(&tarball).arg("-C").arg(&staging).status().is_ok_and(|s| s.success());
+        let new_dir = staging.join("qstar");
+        if !ok || !new_dir.join("qstar").is_file() || !new_dir.join(LINUX_MARKER).is_file() {
+            return Err("The download didn't contain QStar for Linux.".into());
+        }
+        if version_of(&new_dir.join("qstar")).as_deref() != Some(release.version.as_str()) {
+            return Err(format!("The download isn't QStar {}.", release.version));
+        }
+        let old = parent.join(format!(".qstar-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&old);
+        std::fs::rename(dir, &old).map_err(|e| format!("Couldn't replace {}: {e}", dir.display()))?;
+        if let Err(e) = std::fs::rename(&new_dir, dir) {
+            let _ = std::fs::rename(&old, dir);
+            return Err(format!("Couldn't replace {}: {e}", dir.display()));
+        }
+        let _ = std::fs::remove_dir_all(&old);
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&staging);
+    result
+}
+
 /// `brew upgrade --cask qstar`, then check the new version is in place.
 fn install_homebrew(release: &Release, brew: &Path) -> Result<(), String> {
     let prefix = brew.parent().map(|p| p.display().to_string()).unwrap_or_default();
@@ -483,6 +557,7 @@ pub fn install(cx: &mut App) {
             Install::Homebrew { brew } => install_homebrew(&r, brew),
             Install::Bundle(app) => install_bundle(&r, app),
             Install::Exe(exe) => install_exe(&r, exe),
+            Install::LinuxDir(dir) => install_linux(&r, dir),
             Install::Unbundled => Ok(()),
         }
     });
@@ -521,6 +596,19 @@ pub fn restart(cx: &mut App) {
     let spawned = if cfg!(windows) {
         let Some(exe) = running_exe() else { return };
         relaunch_windows(&exe)
+    } else if cfg!(target_os = "linux") {
+        // The new `qstar` is at the same path (this process's own file was
+        // swapped out from under it). Wait for this process to exit, then
+        // start it in its own session, apart from this one.
+        let Some(dir) = running_linux_dir() else { return };
+        let script = r#"i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done; kill -0 "$1" 2>/dev/null || exec setsid "$2" </dev/null >/dev/null 2>&1"#;
+        Command::new("/bin/sh")
+            .args(["-c", script, "qstar-relaunch", &std::process::id().to_string()])
+            .arg(dir.join("qstar"))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
     } else {
         let Some(app) = running_bundle() else { return };
         // Wait (up to a minute) for this process to exit, then open the app.
@@ -771,6 +859,70 @@ mod tests {
         let release = Release { version: "9.9.9".into(), page: String::new(), zip: format!("{base}/zip"), sha: format!("{base}/sha") };
         assert!(install_bundle(&release, &installed).unwrap_err().contains("isn't QStar 9.9.9"));
         assert_eq!(bundle_version(&installed).as_deref(), Some("0.1.0"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn linux_releases_are_tarballs() {
+        let v = serde_json::json!({
+            "tag_name": "v0.8.1",
+            "html_url": "https://x/page",
+            "assets": [
+                {"name": "QStar-0.8.1-macos-universal.zip", "browser_download_url": "https://x/mac-zip"},
+                {"name": "QStar-0.8.1-macos-universal.zip.sha256", "browser_download_url": "https://x/mac-sha"},
+                {"name": "QStar-0.8.1-linux-x64.tar.gz", "browser_download_url": "https://x/linux-tgz"},
+                {"name": "QStar-0.8.1-linux-x64.tar.gz.sha256", "browser_download_url": "https://x/linux-sha"}
+            ]
+        });
+        let r = release_for(&v, &["linux-x64"]).unwrap();
+        assert_eq!((r.zip.as_str(), r.sha.as_str(), r.version.as_str()), ("https://x/linux-tgz", "https://x/linux-sha", "0.8.1"));
+        // 0.8.0 and earlier have no Linux build: nothing is offered.
+        let old = serde_json::json!({"tag_name": "v0.8.0", "assets": [
+            {"name": "QStar-0.8.0-macos-universal.zip", "browser_download_url": "https://x/mac-zip"},
+            {"name": "QStar-0.8.0-macos-universal.zip.sha256", "browser_download_url": "https://x/mac-sha"}
+        ]});
+        let err = release_for(&old, &["linux-x64"]).unwrap_err();
+        assert!(err.contains("QStar-0.8.0-linux-x64.tar.gz"), "{err}");
+        assert_eq!(asset_name("1.2.3", "windows-x64"), "QStar-1.2.3-windows-x64.zip");
+    }
+
+    /// Linux: a release tarball's `qstar` folder replaces the installed one,
+    /// after its checksum and version are checked. "--version" is read from
+    /// the stand-in program's contents.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn replaces_the_installed_folder() {
+        let dir = scratch("linux");
+        let build = dir.join("build").join("qstar");
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::write(build.join("qstar"), b"new program").unwrap();
+        std::fs::write(build.join(LINUX_MARKER), b"").unwrap();
+        std::fs::write(build.join("qstar.png"), b"icon").unwrap();
+        let tgz = dir.join("QStar-9.9.9-linux-x64.tar.gz");
+        assert!(Command::new("tar").arg("-czf").arg(&tgz).arg("-C").arg(dir.join("build")).arg("qstar").status().unwrap().success());
+        let sha = format!("{}  QStar-9.9.9-linux-x64.tar.gz\n", sha256(&tgz).unwrap());
+        let base = serve(vec![("/tgz", std::fs::read(&tgz).unwrap()), ("/sha", sha.into_bytes()), ("/bad", format!("{}  x\n", "0".repeat(64)).into_bytes())]);
+
+        let share = dir.join("share");
+        let installed = share.join("qstar");
+        std::fs::create_dir_all(&installed).unwrap();
+        std::fs::write(installed.join("qstar"), b"old program").unwrap();
+        std::fs::write(installed.join(LINUX_MARKER), b"").unwrap();
+        let version_of = |p: &Path| Some(if std::fs::read(p).ok()? == b"new program" { "9.9.9".to_string() } else { "0.1.0".to_string() });
+
+        // A wrong checksum or version leaves the installed copy alone.
+        let bad = Release { version: "9.9.9".into(), page: String::new(), zip: format!("{base}/tgz"), sha: format!("{base}/bad") };
+        assert!(install_linux_with(&bad, &installed, version_of).unwrap_err().contains("checksum"));
+        let wrong = Release { version: "9.9.8".into(), page: String::new(), zip: format!("{base}/tgz"), sha: format!("{base}/sha") };
+        assert!(install_linux_with(&wrong, &installed, version_of).unwrap_err().contains("isn't QStar 9.9.8"));
+        assert_eq!(std::fs::read(installed.join("qstar")).unwrap(), b"old program");
+
+        let release = Release { version: "9.9.9".into(), page: String::new(), zip: format!("{base}/tgz"), sha: format!("{base}/sha") };
+        install_linux_with(&release, &installed, version_of).unwrap();
+        assert_eq!(std::fs::read(installed.join("qstar")).unwrap(), b"new program");
+        assert_eq!(std::fs::read(installed.join("qstar.png")).unwrap(), b"icon");
+        let left: Vec<_> = std::fs::read_dir(&share).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("qstar")], "no staging or backup left behind");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
