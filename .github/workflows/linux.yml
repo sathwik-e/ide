@@ -1,0 +1,35 @@
+# Build, test and package QStar for Linux (x86-64). Built on Ubuntu 22.04,
+# so it runs on Ubuntu 22.04 and later and on Linux Mint 21 and later.
+# The release workflow runs this for every tag; on its own it keeps the
+# tarball as a download on the run. Start it with: gh workflow run linux.yml
+name: Linux build
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config cmake clang \
+            libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev \
+            libfontconfig1-dev libfreetype6-dev libvulkan-dev libssl-dev libzstd-dev libasound2-dev
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Test
+        run: cargo test --release --locked
