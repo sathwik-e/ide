@@ -108,6 +108,11 @@ jobs:
           xwininfo -root -tree | grep -i 'qstar' || { echo "no QStar window"; exit 1; }
           xwininfo -root -tree | grep -q 'dev.qstar.app' || { echo "the window's WM_CLASS isn't dev.qstar.app"; xprop -root; exit 1; }
           import -window root "mint-${{ matrix.mint }}.png"
+          # A drawn window has detail; a window the GPU never drew into is flat.
+          spread=$(convert "mint-${{ matrix.mint }}.png" -format '%[fx:standard_deviation]' info:)
+          echo "screenshot spread: $spread"
+          grep 'Selected GPU adapter' ~/.config/qstar/qstar.log || true
+          awk -v s="$spread" 'BEGIN { exit !(s > 0.02) }' || { echo "the window is blank"; BLANK=1; }
           # A second launch hands its file to the running QStar and exits.
           echo 'print("opened from a second launch")' > "$PWD/second launch.py"
           timeout 20 ~/.local/share/qstar/qstar "$PWD/second launch.py" || { echo "a second QStar kept running"; exit 1; }
@@ -118,6 +123,16 @@ jobs:
           grep -q "window opened" ~/.config/qstar/qstar.log
           if grep -iE 'panicked|wgpu error|failed to open window' ~/.config/qstar/qstar.log qstar.out; then exit 1; fi
           kill $APP
+          sleep 3
+          # The same with Vulkan hidden, so OpenGL draws.
+          VK_ICD_FILENAMES=/nonexistent.json VK_DRIVER_FILES=/nonexistent.json ~/.local/share/qstar/qstar > qstar-gl.out 2>&1 &
+          GL=$!
+          sleep 25
+          import -window root "mint-${{ matrix.mint }}-gl.png"
+          echo "OpenGL screenshot spread: $(convert "mint-${{ matrix.mint }}-gl.png" -format '%[fx:standard_deviation]' info:)"
+          tail -n 30 ~/.config/qstar/qstar.log | grep -E 'GPU|adapter|ERROR' || true
+          kill $GL || true
+          test -z "${BLANK:-}"
       - name: Uninstall
         env:
           QSTAR_ALLOW_ROOT: "1"
