@@ -334,8 +334,34 @@ fn exe_version(exe: &Path) -> Option<String> {
 /// is. The running program is renamed out of the way (Windows allows that),
 /// and comes back if the swap fails.
 pub fn install_exe(release: &Release, exe: &Path) -> Result<(), String> {
-    install_exe_with(release, exe, exe_version)
+    install_exe_with(release, exe, exe_version)?;
+    note_installed_version(exe, &release.version);
+    Ok(())
 }
+
+/// The Setup's uninstall entry (Settings → Apps) names a version; after an
+/// update it names the new one. Only for the QStar the Setup put at `exe`.
+#[cfg(windows)]
+fn note_installed_version(exe: &Path, version: &str) {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{C56906A2-AD7D-4008-B971-9F7E93DF22AD}_is1";
+    let reg = || {
+        let mut c = Command::new("reg");
+        c.creation_flags(CREATE_NO_WINDOW).stdin(std::process::Stdio::null());
+        c
+    };
+    let Ok(out) = reg().args(["query", KEY, "/v", "InstallLocation"]).output() else { return };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let Some(location) = text.lines().find_map(|l| l.split_once("REG_SZ").map(|(_, v)| v.trim().trim_end_matches('\\').to_lowercase())) else { return };
+    let here = exe.parent().map(|p| p.to_string_lossy().trim_end_matches('\\').to_lowercase());
+    if out.status.success() && here.as_deref() == Some(location.as_str()) {
+        let _ = reg().args(["add", KEY, "/v", "DisplayVersion", "/t", "REG_SZ", "/d", version, "/f"]).output();
+    }
+}
+
+#[cfg(not(windows))]
+fn note_installed_version(_exe: &Path, _version: &str) {}
 
 fn install_exe_with(release: &Release, exe: &Path, version_of: impl Fn(&Path) -> Option<String>) -> Result<(), String> {
     let parent = exe.parent().ok_or("QStar.exe has no folder.")?;

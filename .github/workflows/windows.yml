@@ -40,6 +40,25 @@ jobs:
           "$sha  $zip" | Out-File -Encoding ascii "$zip.sha256"
           Get-Content "$zip.sha256"
 
+      # QStar-<version>-windows-x64-setup.exe: installs QStar on the PC
+      # (script/windows/qstar.iss).
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress | Out-Null
+          }
+          if (-not (Test-Path $iscc)) { throw "Inno Setup isn't installed" }
+          & $iscc /Q "/DAppVersion=$env:VERSION" "/DSourceExe=$((Resolve-Path dist/QStar.exe).Path)" "/O$((Resolve-Path dist).Path)" script\windows\qstar.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+          $setup = "QStar-$env:VERSION-windows-x64-setup.exe"
+          Move-Item "dist/$setup" $setup
+          $sha = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          "$sha  $setup" | Out-File -Encoding ascii "$setup.sha256"
+          Get-Content "$setup.sha256"
+
       # The packaged QStar.exe: version, icon, the qstar command, and that it
       # starts, keeps running, and takes files from a second launch.
       - name: Check the packaged app
@@ -82,10 +101,63 @@ jobs:
           Get-Content $log
           Stop-Process -Id $app.Id
 
+      # The installer, as someone runs it: installs for this user without
+      # an administrator, adds the Start Menu entry, the `qstar` command, the
+      # "Open with QStar" menu and the Apps entry, starts, and uninstalls.
+      - name: Check the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-Process QStar -ErrorAction SilentlyContinue | Stop-Process -Force
+          Remove-Item (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\qstar.cmd') -ErrorAction SilentlyContinue
+          $setup = (Resolve-Path "QStar-$env:VERSION-windows-x64-setup.exe").Path
+          $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LOG=setup.log' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { Get-Content setup.log; throw "Setup exited with $($p.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\QStar'
+          $exe = Join-Path $dir 'QStar.exe'
+          if (-not (Test-Path $exe)) { Get-Content setup.log; throw "Setup didn't put QStar.exe in $dir" }
+          $v = (& $exe --version | Out-String).Trim()
+          if ($v -ne $env:VERSION) { throw "installed QStar.exe says '$v'" }
+          $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\QStar.lnk'
+          if (-not (Test-Path $lnk)) { throw 'no Start Menu shortcut' }
+          $target = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath
+          if ($target -ne $exe) { throw "the shortcut opens '$target'" }
+          $cmd = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\qstar.cmd'
+          $cv = (& cmd /c $cmd -v | Out-String).Trim()
+          if ($cv -ne $env:VERSION) { throw "qstar -v said '$cv'" }
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{C56906A2-AD7D-4008-B971-9F7E93DF22AD}_is1'
+          $entry = Get-ItemProperty $key
+          if ($entry.DisplayName -ne 'QStar' -or $entry.DisplayVersion -ne $env:VERSION) { throw "Apps entry: $($entry.DisplayName) $($entry.DisplayVersion)" }
+          $open = (Get-ItemProperty 'HKCU:\Software\Classes\Directory\shell\QStar\command').'(default)'
+          if ($open -ne "`"$exe`" `"%1`"") { throw "Open with QStar runs '$open'" }
+          if (-not (Test-Path -LiteralPath 'HKCU:\Software\Classes\*\shell\QStar\command')) { throw 'no Open with QStar for files' }
+          # It starts and keeps running from where Setup put it.
+          $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 20
+          if ($app.HasExited) { throw "the installed QStar exited with $($app.ExitCode)" }
+          # Installing again over a running QStar (an upgrade) closes it first.
+          $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LOG=upgrade.log' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { Get-Content upgrade.log; throw "Setup over a running QStar exited with $($p.ExitCode)" }
+          Get-Process QStar -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 2
+          $uninstaller = $entry.UninstallString.Trim('"')
+          $p = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "the uninstaller exited with $($p.ExitCode)" }
+          # The uninstaller finishes in a copy of itself; give it a moment.
+          foreach ($i in 1..30) { if (-not (Test-Path $exe) -and -not (Test-Path $key)) { break }; Start-Sleep -Seconds 1 }
+          if (Test-Path $exe) { throw 'QStar.exe is still there after uninstalling' }
+          if (Test-Path $key) { throw 'the Apps entry is still there after uninstalling' }
+          if (Test-Path $lnk) { throw 'the Start Menu shortcut is still there' }
+          if (Test-Path $cmd) { throw 'qstar.cmd is still there' }
+          if (Test-Path -LiteralPath 'HKCU:\Software\Classes\*\shell\QStar') { throw 'Open with QStar is still in the menu' }
+          'Setup installs, runs, upgrades and uninstalls cleanly.'
+
       - uses: actions/upload-artifact@v4
         with:
           name: QStar-windows-x64
           path: |
             QStar-*-windows-x64.zip
             QStar-*-windows-x64.zip.sha256
+            QStar-*-windows-x64-setup.exe
+            QStar-*-windows-x64-setup.exe.sha256
           if-no-files-found: error
