@@ -60,6 +60,8 @@ objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSRe
 [patch.crates-io]
 gpui-base = { path = "vendor/gpui-base" }
 gpui-component = { path = "vendor/gpui-component" }
+# Software renderers draw through OpenGL first (see sort_adapters).
+gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
 
 [profile.dev]
 opt-level = 1
