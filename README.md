@@ -274,9 +274,9 @@ Or download `QStar-<version>-macos-universal.zip` from [Releases](https://github
 
 ### Windows
 
-Download `QStar-<version>-windows-x64.zip` from [Releases](https://github.com/sathwik-e/ide/releases), unzip it, and put `QStar.exe` in a folder of your own, such as `%LOCALAPPDATA%\Programs\QStar` (QStar updates itself there, so it must be a folder you can write to). Then run it, and use **Install 'qstar' Command in PATH** from the command palette if you want the `qstar` command.
+Download `QStar-<version>-windows-x64-setup.exe` from [Releases](https://github.com/sathwik-e/ide/releases) and run it. It installs QStar for your user account (no administrator prompt) into `%LOCALAPPDATA%\Programs\QStar`, adds it to the Start Menu, installs the `qstar` command, and adds **Open with QStar** to the right-click menu of files and folders (a checkbox; a desktop shortcut is another). QStar updates itself there. Uninstall it from **Settings → Apps** like any other app; your settings stay in `%APPDATA%\qstar`. Running Setup again repairs or upgrades it, and closes a running QStar first. If you'd rather not install anything, `QStar-<version>-windows-x64.zip` holds the same `QStar.exe`: put it in a folder you can write to and run it.
 
-QStar.exe isn't code-signed (that needs a paid certificate), so the first time you open it Windows SmartScreen says "Windows protected your PC". Click **More info → Run anyway**. Compare the zip with its `.sha256` first if you like: `Get-FileHash QStar-*-windows-x64.zip`.
+QStar.exe isn't code-signed (that needs a paid certificate), so the first time you open it Windows SmartScreen says "Windows protected your PC". Click **More info → Run anyway**. Compare the download with its `.sha256` first if you like: `Get-FileHash QStar-*-setup.exe`.
 
 On Windows, the terminal is Windows PowerShell; Run uses Windows commands (`python`, `gcc`, `.exe` outputs) and offers `winget install …` for missing tools; Settings Sync goes through iCloud for Windows' iCloud Drive folder. Double-clicking a file or using **Open with** sends it to the QStar that's already open.
 
@@ -340,7 +340,7 @@ QSTAR_COMPAT_OUT=compat/v0.7.0 cargo test write_compat_fixtures -- --ignored
 
 ## Build
 
-Requires Rust (stable) and Xcode command-line tools on macOS. On Windows: Rust (stable, MSVC) with Visual Studio's C++ build tools and the Windows SDK; build there, since GPUI compiles its DirectX shaders with the SDK's `fxc.exe` (cross-compiling from a Mac doesn't work). `.github/workflows/windows.yml` builds, tests and packages the Windows zip; every release runs it. On Linux (Ubuntu 22.04 or Linux Mint 21 and later): Rust (stable) and `sudo apt install build-essential pkg-config cmake clang libwebkit2gtk-4.1-dev libgtk-3-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig1-dev libfreetype6-dev libvulkan-dev libssl-dev libzstd-dev libasound2-dev`; `.github/workflows/linux.yml` builds the tarball, installs it with `script/install.sh` and starts it in Linux Mint.
+Requires Rust (stable) and Xcode command-line tools on macOS. On Windows: Rust (stable, MSVC) with Visual Studio's C++ build tools and the Windows SDK; build there, since GPUI compiles its DirectX shaders with the SDK's `fxc.exe` (cross-compiling from a Mac doesn't work). `.github/workflows/windows.yml` builds, tests and packages the Windows zip and Setup (Inno Setup, `script/windows/qstar.iss`), then installs, starts and uninstalls the Setup; every release runs it. On Linux (Ubuntu 22.04 or Linux Mint 21 and later): Rust (stable) and `sudo apt install build-essential pkg-config cmake clang libwebkit2gtk-4.1-dev libgtk-3-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig1-dev libfreetype6-dev libvulkan-dev libssl-dev libzstd-dev libasound2-dev`; `.github/workflows/linux.yml` builds the tarball, installs it with `script/install.sh` and starts it in Linux Mint.
 
 ```bash
 cargo run --release -- /path/to/project
@@ -417,6 +417,7 @@ script/
   release-macos.sh release zip + Homebrew cask update
   publish-release.sh publishes a tag's built zips as a GitHub release, updates the cask
   install.sh       installs, updates or removes QStar on Linux (the one-line install)
+  windows/qstar.iss the Windows Setup (Inno Setup)
   icon.py          draws the app icon (python3 script/icon.py; needs numpy + Pillow)
 Casks/qstar.rb     Homebrew cask
 build.rs           Windows: embeds QStar.exe's icon (assets/windows/QStar.ico) and version

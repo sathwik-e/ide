@@ -22,7 +22,7 @@ gh run download "$RUN" --name QStar-linux-x64 --dir "$WORK"
 
 shopt -s nullglob
 FILES=()
-for zip in "$WORK"/QStar-"$VERSION"-*.zip "$WORK"/QStar-"$VERSION"-*.tar.gz; do
+for zip in "$WORK"/QStar-"$VERSION"-*.zip "$WORK"/QStar-"$VERSION"-*.tar.gz "$WORK"/QStar-"$VERSION"-*.exe; do
   sum="$zip.sha256"
   [ -f "$sum" ] || { echo "Missing $(basename "$sum")"; exit 1; }
   want=$(cut -d' ' -f1 "$sum")
@@ -30,7 +30,7 @@ for zip in "$WORK"/QStar-"$VERSION"-*.zip "$WORK"/QStar-"$VERSION"-*.tar.gz; do
   [ "$want" = "$have" ] || { echo "Checksum mismatch: $(basename "$zip")"; exit 1; }
   FILES+=("$zip" "$sum")
 done
-for need in macos-universal.zip windows-x64.zip linux-x64.tar.gz; do
+for need in macos-universal.zip windows-x64.zip windows-x64-setup.exe linux-x64.tar.gz; do
   [ -f "$WORK/QStar-$VERSION-$need" ] || { echo "The run has no QStar-$VERSION-$need"; exit 1; }
 done
 
