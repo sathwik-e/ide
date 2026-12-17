@@ -73,7 +73,7 @@ impl TerminalView {
         let term = Arc::new(FairMutex::new(term));
 
         #[cfg(unix)]
-        let (shell, shell_args) = (std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()), vec!["-l".to_string()]);
+        let (shell, shell_args) = (std::env::var("SHELL").unwrap_or_else(|_| crate::util::default_shell().into()), vec!["-l".to_string()]);
         // Windows: PowerShell, without its logo banner.
         #[cfg(windows)]
         let (shell, shell_args) = ("powershell.exe".to_string(), vec!["-NoLogo".to_string()]);
@@ -226,10 +226,11 @@ impl TerminalView {
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
         let m = ks.modifiers;
-        // macOS: ⌘C/⌘V/⌘K/⌘A. Windows (where Ctrl keys belong to the shell):
-        // Ctrl+Shift+C/V, Ctrl+V, and Ctrl+C while text is selected; with
-        // nothing selected Ctrl+C interrupts, as in Windows Terminal.
-        let command_key = if cfg!(windows) {
+        // macOS: ⌘C/⌘V/⌘K/⌘A. Windows and Linux (where Ctrl keys belong to
+        // the shell): Ctrl+Shift+C/V, Ctrl+V, and Ctrl+C while text is
+        // selected; with nothing selected Ctrl+C interrupts, as in Windows
+        // Terminal.
+        let command_key = if !crate::util::MAC {
             m.control
                 && !m.alt
                 && match ks.key.as_str() {
@@ -247,7 +248,7 @@ impl TerminalView {
                     if let Some(text) = term.selection_to_string() {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
                     }
-                    if cfg!(windows) {
+                    if !crate::util::MAC {
                         term.selection = None;
                     }
                 }

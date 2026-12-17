@@ -517,7 +517,7 @@ pub fn docker_bin() -> Option<PathBuf> {
         let known: &[&str] = if cfg!(windows) {
             &[r"C:\Program Files\Docker\Docker\resources\bin\docker.exe"]
         } else {
-            &["/usr/local/bin/docker", "/opt/homebrew/bin/docker", "/Applications/Docker.app/Contents/Resources/bin/docker"]
+            &["/usr/local/bin/docker", "/opt/homebrew/bin/docker", "/Applications/Docker.app/Contents/Resources/bin/docker", "/usr/bin/docker"]
         };
         known
             .iter()

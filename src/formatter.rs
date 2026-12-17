@@ -98,6 +98,8 @@ fn formatter_for(path: &Path) -> Option<(String, Vec<String>)> {
     }
 }
 
+const LINUX: bool = cfg!(target_os = "linux");
+
 /// What to install to format this kind of file, when nothing is installed.
 pub fn missing_hint(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -105,10 +107,15 @@ pub fn missing_hint(path: &Path) -> Option<&'static str> {
         "py" | "pyi" => "Install a Python formatter: pip install ruff (or black).",
         "rs" => "Install rustfmt: rustup component add rustfmt",
         "go" => "Install Go to get gofmt.",
+        "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "m" | "mm" | "java" | "cs" if LINUX => "Install clang-format: sudo apt install clang-format",
         "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "m" | "mm" | "java" | "cs" => "Install clang-format: brew install clang-format",
+        "swift" if LINUX => "Install swift-format from swift.org.",
         "swift" => "Install swift-format: brew install swift-format",
+        "toml" if LINUX => "Install taplo: cargo install taplo-cli --locked",
         "toml" => "Install taplo: brew install taplo",
+        "sh" | "bash" if LINUX => "Install shfmt: sudo apt install shfmt",
         "sh" | "bash" => "Install shfmt: brew install shfmt",
+        "lua" if LINUX => "Install stylua: cargo install stylua",
         "lua" => "Install stylua: brew install stylua",
         e if PRETTIER_EXTS.contains(&e) => "Install Node.js to format with Prettier.",
         _ => return None,

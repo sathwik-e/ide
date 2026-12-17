@@ -1,4 +1,5 @@
-# Push a tag like v0.5.0 to test and build QStar for macOS and Windows. The
+# Push a tag like v0.5.0 to test and build QStar for macOS, Windows and
+# Linux (installed and started in Linux Mint as a check). The
 # zips are kept on the run; script/publish-release.sh then publishes them
 # from your own account (so the release is yours, not the Actions bot's)
 # and points the Homebrew cask at the new version.
@@ -47,3 +48,6 @@ jobs:
 
   windows:
     uses: ./.github/workflows/windows.yml
+
+  linux:
+    uses: ./.github/workflows/linux.yml

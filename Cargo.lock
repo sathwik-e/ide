@@ -2952,8 +2952,6 @@ dependencies = [
 [[package]]
 name = "gpui-fast-wgpu"
 version = "0.1.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ae3cf1a515694f25b13f55472239a98f5a8986034887841e54e3a9e350e2669"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -6261,7 +6259,7 @@ dependencies = [
 
 [[package]]
 name = "qstar"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -6274,6 +6272,7 @@ dependencies = [
  "gpui-webview",
  "http",
  "ignore",
+ "image",
  "lb-wry",
  "libc",
  "log",

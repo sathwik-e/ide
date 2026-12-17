@@ -128,16 +128,59 @@ echo   -h, --help            show this help\r
 exit /b 0\r
 ";
 
+/// Linux: a script in ~/.local/bin (which Linux Mint and Ubuntu put on
+/// PATH) that starts QStar with the arguments, apart from the terminal so
+/// it returns at once; QStar hands them to the copy already running.
+const LINUX_SCRIPT: &str = r#"#!/bin/sh
+# QStar command line launcher (installed by QStar; safe to delete).
+QSTAR=@EXE@
+if [ ! -x "$QSTAR" ]; then
+  echo "qstar: QStar isn't at $QSTAR any more. Install it again: https://github.com/sathwik-e/ide#linux" >&2
+  exit 1
+fi
+case "$1" in
+  -h|--help)
+    cat <<'USAGE'
+Usage: qstar [options] [paths...]
+
+  qstar                 bring QStar to the front
+  qstar .               open the current folder
+  qstar file.py         open a file in the front window
+  qstar file.py:12:5    open a file at line 12, column 5
+
+Options:
+  -n, --new-window      open in a new window
+  -v, --version         print the version
+  -h, --help            show this help
+USAGE
+    exit 0 ;;
+  -v|--version) exec "$QSTAR" --version ;;
+esac
+if command -v setsid >/dev/null 2>&1; then
+  setsid "$QSTAR" "$@" </dev/null >/dev/null 2>&1 &
+else
+  nohup "$QSTAR" "$@" </dev/null >/dev/null 2>&1 &
+fi
+"#;
+
+/// The Linux launcher for `exe`.
+pub fn linux_script(exe: &Path) -> String {
+    LINUX_SCRIPT.replace("@EXE@", &sh_quote(&exe.to_string_lossy()))
+}
+
 /// The Windows launcher for `exe` (`%` doubled, as batch files need).
 pub fn windows_script(exe: &Path) -> String {
     WINDOWS_SCRIPT.replace("@EXE@", &exe.to_string_lossy().replace('%', "%%"))
 }
 
 /// Where the launcher goes: /usr/local/bin on macOS; on Windows the
-/// WindowsApps folder in the user's profile, which Windows keeps on PATH.
+/// WindowsApps folder in the user's profile, which Windows keeps on PATH;
+/// on Linux ~/.local/bin.
 pub fn target() -> PathBuf {
     if cfg!(windows) {
         dirs::data_local_dir().unwrap_or_default().join("Microsoft").join("WindowsApps").join("qstar.cmd")
+    } else if cfg!(target_os = "linux") {
+        dirs::home_dir().unwrap_or_default().join(".local").join("bin").join("qstar")
     } else {
         PathBuf::from(TARGET)
     }
@@ -204,18 +247,33 @@ pub fn install() -> Result<PathBuf, String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         return install_windows(&target(), &exe);
     }
+    if cfg!(target_os = "linux") {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        return install_script(&target(), &linux_script(&exe));
+    }
     let app = app_bundle().ok_or("Couldn't find QStar.app. Move it to /Applications first.")?;
     install_to(Path::new(TARGET), &app, true)
 }
 
 pub fn install_windows(target: &Path, exe: &Path) -> Result<PathBuf, String> {
+    install_script(target, &windows_script(exe))
+}
+
+/// Write the launcher `text` to `target` (runnable), unless something that
+/// isn't QStar's is already there.
+fn install_script(target: &Path, text: &str) -> Result<PathBuf, String> {
     if !ours_or_free(target) {
         return Err(format!("{} already exists and isn't QStar's; leaving it alone.", target.display()));
     }
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(target, windows_script(exe)).map_err(|e| e.to_string())?;
+    std::fs::write(target, text).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    }
     Ok(target.to_path_buf())
 }
 
@@ -277,6 +335,48 @@ pub fn uninstall() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Linux launcher: version and help from the script, everything
+    /// else to QStar, which it starts and doesn't wait for.
+    #[core::prelude::v1::test]
+    #[cfg(unix)]
+    fn linux_launcher_starts_qstar_with_the_arguments() {
+        let dir = std::env::temp_dir().join(format!("qstar-linux-cli-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("it's here")).unwrap();
+        // A stand-in QStar that records its arguments.
+        let exe = dir.join("it's here").join("qstar");
+        let log = dir.join("args.txt");
+        std::fs::write(&exe, format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 9.9.9; exit 0; fi\nprintf '%s\\n' \"$@\" > {}\n", sh_quote(&log.to_string_lossy()))).unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let target = dir.join("bin").join("qstar");
+        assert_eq!(install_script(&target, &linux_script(&exe)).unwrap(), target);
+        assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755);
+        let run = |args: &[&str]| std::process::Command::new(&target).args(args).current_dir(&dir).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&run(&["-v"]).stdout).trim(), "9.9.9");
+        assert!(String::from_utf8_lossy(&run(&["--help"]).stdout).contains("Usage: qstar"));
+        assert!(run(&["-n", "a b.txt:3"]).status.success());
+        let mut got = String::new();
+        for _ in 0..50 {
+            got = std::fs::read_to_string(&log).unwrap_or_default();
+            if !got.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert_eq!(got, "-n\na b.txt:3\n");
+        // Someone else's `qstar` is left alone; ours is replaced.
+        assert!(install_script(&target, &linux_script(&exe)).is_ok());
+        std::fs::write(&target, "#!/bin/sh\necho mine\n").unwrap();
+        assert!(install_script(&target, &linux_script(&exe)).is_err());
+        // QStar moved away: say so.
+        std::fs::remove_file(&target).unwrap();
+        install_script(&target, &linux_script(&dir.join("gone"))).unwrap();
+        let out = run(&[]);
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("isn't at"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     #[cfg(unix)]
     use crate::util::Canonical as _;
 

@@ -222,8 +222,11 @@ impl Settings {
     pub fn dir() -> PathBuf {
         let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
         let dir = base.join("qstar");
-        // One-time migration from the app's earlier names.
-        for old in ["orion", "eclipse", "ide"] {
+        // One-time migration from the app's earlier names, which were only
+        // ever Mac builds. (Elsewhere a folder by those names is another
+        // program's.)
+        let old_names: &[&str] = if crate::util::MAC { &["orion", "eclipse", "ide"] } else { &[] };
+        for old in old_names {
             let old = base.join(old);
             if !dir.exists() && old.is_dir() {
                 let _ = std::fs::rename(&old, &dir);

@@ -609,10 +609,11 @@ mod tests {
         std::fs::write(&target, "old\n").unwrap();
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut shells = vec!["/bin/sh", "/bin/zsh", "/bin/bash"];
-        for fish in ["/opt/homebrew/bin/fish", "/usr/local/bin/fish"] {
-            if Path::new(fish).exists() {
-                shells.push(fish);
+        // sh and bash are everywhere; zsh and fish where they're installed.
+        let mut shells = vec!["/bin/sh", "/bin/bash"];
+        for other in ["/bin/zsh", "/usr/bin/zsh", "/opt/homebrew/bin/fish", "/usr/local/bin/fish", "/usr/bin/fish"] {
+            if Path::new(other).exists() && !(other == "/usr/bin/zsh" && shells.contains(&"/bin/zsh")) {
+                shells.push(other);
             }
         }
         for shell in shells {

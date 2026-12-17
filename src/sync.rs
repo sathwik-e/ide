@@ -15,16 +15,23 @@ use serde_json::{Value, json};
 
 use crate::settings::Settings;
 
+/// Whether Settings Sync exists here: it goes through iCloud Drive, which
+/// macOS and Windows (with the iCloud app) have and Linux doesn't.
+pub const AVAILABLE: bool = cfg!(any(target_os = "macos", windows));
+
 /// iCloud Drive's folder on this computer, if iCloud Drive is on (on
 /// Windows, through the iCloud app, in the user's folder).
 pub fn icloud_drive() -> Option<PathBuf> {
+    if !AVAILABLE {
+        return None;
+    }
     let home = dirs::home_dir()?;
     let dir = if cfg!(windows) { home.join("iCloudDrive") } else { home.join("Library/Mobile Documents/com~apple~CloudDocs") };
     dir.is_dir().then_some(dir)
 }
 
 /// What this computer is called in messages.
-const THIS: &str = if cfg!(windows) { "this PC" } else { "this Mac" };
+const THIS: &str = crate::util::THIS_COMPUTER;
 
 pub fn folder() -> Option<PathBuf> {
     // Tests point sync at a scratch folder instead of iCloud Drive.
@@ -41,6 +48,8 @@ fn now_ms() -> u64 {
 fn device() -> String {
     let name = if cfg!(windows) {
         std::env::var("COMPUTERNAME").ok()
+    } else if !crate::util::MAC {
+        std::fs::read_to_string("/etc/hostname").ok().map(|n| n.trim().to_string())
     } else {
         std::process::Command::new("/usr/sbin/scutil")
             .args(["--get", "ComputerName"])

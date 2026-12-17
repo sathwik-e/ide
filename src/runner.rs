@@ -149,6 +149,81 @@ fn posix_by_file_name(name: &str) -> Option<Runner> {
     })
 }
 
+// Linux: the same commands as the Mac's, but files open with `xdg-open`,
+// Mac-only languages have no runner, and the hints are apt commands for
+// Linux Mint and Ubuntu.
+fn linux_by_extension(ext: &str) -> Option<Runner> {
+    let runner = match ext {
+        "applescript" | "scpt" | "m" | "mm" => return None,
+        "tex" => (
+            "cd $dir && latexmk -pdf -interaction=nonstopmode $fileName && xdg-open $fileNameWithoutExt.pdf",
+            "latexmk",
+            "",
+        ),
+        "dot" | "gv" => ("cd $dir && dot -Tsvg $fileName -o $fileNameWithoutExt.svg && xdg-open $fileNameWithoutExt.svg", "dot", ""),
+        "puml" | "plantuml" => ("cd $dir && plantuml -tsvg $fileName && xdg-open $fileNameWithoutExt.svg", "plantuml", ""),
+        "mmd" => (
+            "cd $dir && npx --yes -p @mermaid-js/mermaid-cli mmdc -i $fileName -o $fileNameWithoutExt.svg && xdg-open $fileNameWithoutExt.svg",
+            "npx",
+            "",
+        ),
+        _ => posix_by_extension(ext)?,
+    };
+    Some(for_linux(runner))
+}
+
+fn for_linux((template, tool, mac_hint): Runner) -> Runner {
+    (template, tool, linux_hint(tool, mac_hint))
+}
+
+/// How to install `tool` on Linux Mint or Ubuntu. Tools that aren't in
+/// their package lists (or whose packaged version is too old to help) get
+/// no hint rather than a wrong one; pip installs stay as they are.
+pub fn linux_hint(tool: &str, mac_hint: &'static str) -> &'static str {
+    match tool {
+        "python3" => "sudo apt install python3",
+        "node" | "npx" | "npm" => "sudo apt install nodejs npm",
+        "ruby" => "sudo apt install ruby",
+        "bundle" => "sudo apt install ruby-bundler",
+        "php" => "sudo apt install php-cli",
+        "perl" => "sudo apt install perl",
+        "raku" => "sudo apt install rakudo",
+        "lua" => "sudo apt install lua5.4",
+        "zsh" => "sudo apt install zsh",
+        "fish" => "sudo apt install fish",
+        "tclsh" => "sudo apt install tcl",
+        "Rscript" => "sudo apt install r-base",
+        "groovy" => "sudo apt install groovy",
+        "cc" | "c++" | "make" => "sudo apt install build-essential",
+        "gfortran" => "sudo apt install gfortran",
+        "rustc" | "cargo" => "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh",
+        "go" => "sudo apt install golang-go",
+        "java" | "javac" => "sudo apt install default-jdk",
+        "dotnet" => "sudo apt install dotnet-sdk-8.0",
+        "runghc" => "sudo apt install ghc",
+        "ocaml" => "sudo apt install ocaml",
+        "clojure" => "sudo apt install clojure",
+        "elixir" | "mix" => "sudo apt install elixir",
+        "escript" => "sudo apt install erlang",
+        "fpc" => "sudo apt install fpc",
+        "cobc" => "sudo apt install gnucobol",
+        "gnatmake" => "sudo apt install gnat",
+        "racket" => "sudo apt install racket",
+        "guile" => "sudo apt install guile-3.0",
+        "sbcl" => "sudo apt install sbcl",
+        "emacs" => "sudo apt install emacs",
+        "vala" => "sudo apt install valac",
+        "sqlite3" => "sudo apt install sqlite3",
+        "latexmk" => "sudo apt install latexmk texlive-latex-recommended",
+        "dot" => "sudo apt install graphviz",
+        "plantuml" => "sudo apt install plantuml",
+        "docker" => "sudo apt install docker.io docker-compose-v2",
+        "mvn" => "sudo apt install maven",
+        _ if mac_hint.starts_with("pip ") => mac_hint,
+        _ => "",
+    }
+}
+
 // Windows: commands for PowerShell (QStar's terminal there), Windows
 // program names (`python`, `gcc`, `.exe` outputs) and winget installs.
 // Steps joined by ` && ` run only while the previous one succeeded; each
@@ -277,6 +352,7 @@ impl Shell {
 
     fn by_extension(self, ext: &str) -> Option<Runner> {
         match self {
+            Shell::Posix if cfg!(target_os = "linux") => linux_by_extension(ext),
             Shell::Posix => posix_by_extension(ext),
             Shell::PowerShell => windows_by_extension(ext),
         }
@@ -284,6 +360,7 @@ impl Shell {
 
     fn by_file_name(self, name: &str) -> Option<Runner> {
         match self {
+            Shell::Posix if cfg!(target_os = "linux") => posix_by_file_name(name).map(for_linux),
             Shell::Posix => posix_by_file_name(name),
             Shell::PowerShell => windows_by_file_name(name),
         }
@@ -733,9 +810,10 @@ mod tests {
     fn placeholders_in_file_and_folder_names_stay_quoted() {
         // A name that contains a placeholder must not be expanded again.
         let cmd = posix(Path::new("/tmp/$file;touch pwned;/$file;id;.dot"), &none()).unwrap();
+        let open = if cfg!(target_os = "linux") { "xdg-open" } else { "open" };
         assert_eq!(
             cmd,
-            "cd '/tmp/$file;touch pwned;' && dot -Tsvg '$file;id;.dot' -o '$file;id;'.svg && open '$file;id;'.svg"
+            format!("cd '/tmp/$file;touch pwned;' && dot -Tsvg '$file;id;.dot' -o '$file;id;'.svg && {open} '$file;id;'.svg")
         );
         let cmd = posix(Path::new("/x/$dirName $fileName.c"), &none()).unwrap();
         assert_eq!(cmd, "cd /x && cc '$dirName $fileName.c' -o '$dirName $fileName' && ./'$dirName $fileName'");
@@ -922,7 +1000,13 @@ mod tests {
 
     #[test]
     fn reports_missing_toolchains() {
-        let (file, tool, hint) = if cfg!(windows) { ("/x/a.go", "go", "GoLang.Go") } else { ("/x/a.kt", "kotlinc", "kotlin") };
+        let (file, tool, hint) = if cfg!(windows) {
+            ("/x/a.go", "go", "GoLang.Go")
+        } else if cfg!(target_os = "linux") {
+            ("/x/a.go", "go", "sudo apt install golang-go")
+        } else {
+            ("/x/a.kt", "kotlinc", "kotlin")
+        };
         let missing = missing_tool(Path::new(file), &none(), |_| None).unwrap();
         assert_eq!(missing.tool, tool);
         assert!(missing.install.contains(hint), "{}", missing.install);
@@ -967,6 +1051,7 @@ mod real_runs {
             ("hello.java", "class Hello{public static void main(String[] a){System.out.println(\"hello from java\");}}"),
             ("hello.sql", "select 'hello from sql';"),
             ("data.json", "{\"hello\":\"from json\"}"),
+            #[cfg(target_os = "macos")]
             ("hello.m", "#import <Foundation/Foundation.h>\nint main(){@autoreleasepool{printf(\"hello from objc\\n\");}return 0;}"),
             ("script", "#!/usr/bin/env python3\nprint('hello from shebang')"),
         ];

@@ -1,6 +1,6 @@
 [package]
 name = "qstar"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 description = "QStar: a fast, native code editor written in Rust."
 license = "Apache-2.0"
@@ -48,6 +48,10 @@ dunce = "1"
 # Windows only: QStar.exe's icon and version (already used by GPUI).
 embed-resource = "3"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Already in the tree (GPUI's); the X11 window icon.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSData"] }
@@ -56,6 +60,8 @@ objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSRe
 [patch.crates-io]
 gpui-base = { path = "vendor/gpui-base" }
 gpui-component = { path = "vendor/gpui-component" }
+# Software renderers draw through OpenGL first (see sort_adapters).
+gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
 
 [profile.dev]
 opt-level = 1

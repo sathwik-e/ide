@@ -10,3 +10,6 @@
 
 > [!NOTE]
 > **Windows:** `QStar-<version>-windows-x64.zip` holds `QStar.exe` for Windows 10 (1809 or later) and 11, 64-bit. Unzip it into a folder of your own (such as `%LOCALAPPDATA%\Programs\QStar`); QStar updates itself there. It isn't code-signed, so SmartScreen says "Windows protected your PC" the first time: click **More info → Run anyway**. Check the zip with `Get-FileHash QStar-*-windows-x64.zip` against its `.sha256`. Details: [Windows](https://github.com/sathwik-e/ide#windows).
+
+> [!NOTE]
+> **Linux:** `QStar-<version>-linux-x64.tar.gz` is for 64-bit Linux Mint 21 or later and Ubuntu 22.04 or later. Install or update it with one command: `wget -qO- https://raw.githubusercontent.com/sathwik-e/ide/main/script/install.sh | bash`. It checks the download against its `.sha256`, adds QStar to the app menu and the `qstar` command, and asks for your password only if system libraries are missing. Details: [Linux](https://github.com/sathwik-e/ide#linux).
