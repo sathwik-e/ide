@@ -37,6 +37,8 @@ mod quit_glue;
 pub use quit_glue::{request_quit, should_close};
 #[path = "workspace_prompt.rs"]
 mod prompt_glue;
+#[path = "workspace_git.rs"]
+mod git_glue;
 #[path = "workspace_code.rs"]
 mod code_glue;
 #[path = "workspace_plugins.rs"]
@@ -679,6 +681,7 @@ impl Workspace {
             GitEvent::OpenDiff { path, staged, untracked } => {
                 this.open_diff(path.clone(), *staged, *untracked, window, cx)
             }
+            GitEvent::OpenConflict(path) => this.open_conflict(path.clone(), window, cx),
             GitEvent::Changed(n) => {
                 this.git_changes = *n;
                 this.ext_head_check(window, cx);
@@ -816,6 +819,10 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-unreal") {
                 this.unreal_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-git") {
+                this.git_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-code") {
@@ -978,13 +985,16 @@ impl Workspace {
         let tab = detect_indent(&text, settings.tab_size);
         let language = language.to_string();
         cx.new(|cx| {
-            EditorState::new(window, cx)
+            let mut state = EditorState::new(window, cx)
                 .language(language)
                 .line_number(settings.line_numbers)
                 .indent_guides(settings.rainbow_indent)
                 .tab_size(tab)
                 .soft_wrap(settings.soft_wrap)
-                .default_value(text)
+                .default_value(text);
+            // ⌘. in a merge conflict, with or without a language server.
+            state.lsp_mut().code_action_providers.push(git_glue::ConflictFixes::new());
+            state
         })
     }
 
@@ -1142,7 +1152,8 @@ impl Workspace {
             let l = e.lsp_mut();
             l.hover_provider = Some(provider.clone());
             l.definition_provider = Some(provider);
-            l.code_action_providers = vec![quick_fixes];
+            l.code_action_providers.retain(|p| p.id() != "lsp");
+            l.code_action_providers.push(quick_fixes);
             // Definitions in other files open in a tab.
             l.show_document = Some(Rc::new(move |params, window, cx| {
                 let Some(target) = lsp::uri_to_path(params.uri.as_str()) else { return false };
@@ -1295,9 +1306,6 @@ impl Workspace {
             Path::new(&rel).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(rel.clone()),
             if staged { "staged" } else { "changes" }
         );
-        if let Some(ix) = self.buffers.iter().position(|b| matches!(&b.kind, BufferKind::Diff(_, t) if *t == title)) {
-            self.remove_buffer(ix, window, cx);
-        }
         let patch = match crate::git::diff(&root, &rel, staged, untracked) {
             Ok(p) => p,
             Err(err) => {
@@ -1305,16 +1313,29 @@ impl Workspace {
                 return;
             }
         };
-        let language = icons::language_for(Path::new(&rel));
-        let files: Vec<DiffFile> = DiffFile::parse(&patch)
+        if !self.open_patch(title, &patch, Some(root.join(&rel)), window, cx) {
+            self.open_path(root.join(&rel), window, cx);
+        }
+    }
+
+    /// Show a unified diff (one file or many) in a tab called `title`,
+    /// replacing a tab of that name. False when the patch has no files.
+    pub(super) fn open_patch(&mut self, title: String, patch: &str, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(ix) = self.buffers.iter().position(|b| matches!(&b.kind, BufferKind::Diff(_, t) if *t == title)) {
+            self.remove_buffer(ix, window, cx);
+        }
+        let files: Vec<DiffFile> = DiffFile::parse(patch)
             .unwrap_or_default()
             .into_iter()
-            .map(|f| f.with_language(language.clone()))
+            .map(|f| {
+                let language = icons::language_for(Path::new(f.path().as_ref()));
+                f.with_language(language)
+            })
             .collect();
         if files.is_empty() {
-            self.open_path(root.join(&rel), window, cx);
-            return;
+            return false;
         }
+        let language = path.as_deref().map(icons::language_for).unwrap_or_default();
         let state = cx.new(|cx| DiffState::new(files, cx));
         let id = self.next_id;
         self.next_id += 1;
@@ -1322,7 +1343,7 @@ impl Workspace {
             Buffer {
                 id,
                 pane: 0,
-                path: Some(root.join(&rel)),
+                path,
                 kind: BufferKind::Diff(state, title),
                 language,
                 dirty: false,
@@ -1335,6 +1356,7 @@ impl Workspace {
             window,
             cx,
         );
+        true
     }
 
     /// Run an editing command against the active code editor.
@@ -2467,6 +2489,7 @@ impl Workspace {
         c.extend(ext_glue::commands());
         c.extend(peek_glue::commands());
         c.extend(code_glue::commands());
+        c.extend(git_glue::commands());
         c.extend(split_glue::commands());
         c.extend(debug_glue::commands());
         c.extend(plugins_glue::commands());
@@ -2822,7 +2845,7 @@ impl Workspace {
                 .and_then(|r| r.file_name().map(|n| n.to_string_lossy().to_string()))
                 .unwrap_or_else(|| "Explorer".into()),
             SidebarMode::Search => "Search".into(),
-            SidebarMode::Git => self.branch.clone().unwrap_or_else(|| "Source Control".into()),
+            SidebarMode::Git => "Source Control".into(),
         };
         let git_changes = self.git_changes;
         let has_root = self.root(cx).is_some();
@@ -3981,10 +4004,8 @@ impl Workspace {
                                 .child(gpui_kit::component::Icon::new(Lucide::GitBranch).size(px(12.)))
                                 .child(branch)
                                 .when(changes > 0, |d| d.child(format!("· {changes}")))
-                                .tooltip(|window, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new(crate::util::keys("Source Control  ⌃⇧G")).build(window, cx)
-                                })
-                                .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowSourceControl), cx)),
+                                .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("Switch branch").build(window, cx))
+                                .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::git::SwitchBranch), cx)),
                         )
                     })
                     .map(|d| {
@@ -4106,6 +4127,7 @@ impl Render for Workspace {
         let root = v_flex().id("workspace");
         let root = self.peek_actions(root, cx);
         let root = self.code_actions(root, cx);
+        let root = self.git_actions(root, cx);
         let root = self.split_actions(root, cx);
         let root = self.debug_actions(root, cx);
         let root = self.plugins_actions(root, cx);

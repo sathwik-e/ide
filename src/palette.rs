@@ -153,6 +153,13 @@ impl Palette {
         self.input.clone()
     }
 
+    /// Replace what's typed and filter the list, as typing it would.
+    #[allow(dead_code)]
+    pub fn set_query(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |i, cx| i.set_value(text.to_string(), window, cx));
+        self.refresh(cx);
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value().to_string();
         self.selected = 0;

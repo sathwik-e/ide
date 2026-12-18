@@ -1356,7 +1356,6 @@ mod tests {
         // Signature help inside a call.
         let typed = format!("{app_text}print(greet(");
         let sig = smol::block_on(client.clone().request("textDocument/signatureHelp", doc.at(&typed, typed.len()))).unwrap();
-        eprintln!("SIG {sig}");
         let help: lsp_types::SignatureHelp = serde_json::from_value(sig).expect("signature help parses");
         assert!(signature_markdown(&help).unwrap().contains("**name: str**"), "{help:?}");
         assert_eq!(new_app, "from lib import welcome\n\nprint(welcome('a'))\nprint(welcome('b'))\n");

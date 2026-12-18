@@ -618,6 +618,20 @@ impl Workspace {
             let stays_closed = this.update(cx, |w, cx| hover_text(w, cx).is_none()).unwrap_or(false);
             report.push((again && escaped && stays_closed, format!("Escape closes it until the next ( or , (shown {again}, closed {escaped}, stays closed {stays_closed})")));
 
+            // ---------------------------------------------------- completions
+            // Enter accepts the highlighted item and types nothing else.
+            typing(cx, &this, "\nprin");
+            let menu = until(&this, cx, 30, |w, cx| w.active_editor().is_some_and(|e| e.read(cx).completion_menu_state().open)).await;
+            wait(400).await;
+            let before = this.update(cx, |w, cx| text_of(w, &app, cx)).ok().flatten().unwrap_or_default();
+            key(cx, "enter");
+            let accepted = until(&this, cx, 10, |w, cx| text_of(w, &app, cx).is_some_and(|t| t != before)).await;
+            wait(300).await;
+            let after = this.update(cx, |w, cx| text_of(w, &app, cx)).ok().flatten().unwrap_or_default();
+            let tail = after.rsplit('\n').take(2).collect::<Vec<_>>();
+            let same_lines = after.matches('\n').count() == before.matches('\n').count();
+            report.push((menu && accepted && same_lines, format!("Enter accepts a completion without adding a line (menu {menu}, last lines {tail:?})")));
+
             // ----------------------------------------------------- quick fix
             // The cursor on the squiggle (clangd puts it on `return`).
             let ready = open_at(&this, cx, &c, MAIN_C.find("return total").unwrap() + 2).await;
@@ -647,7 +661,7 @@ impl Workspace {
                     let diags = doc.diagnostics.lock().map(|d| d.len()).unwrap_or(0);
                     let providers = e.update(cx, |e, _| e.lsp_mut().code_action_providers.len());
                     let range = e.read(cx).selected_range();
-                    let provider = e.update(cx, |e, _| e.lsp_mut().code_action_providers.first().cloned())?;
+                    let provider = e.update(cx, |e, _| e.lsp_mut().code_action_providers.iter().find(|p| p.id() == "lsp").cloned())?;
                     let task = provider.code_actions(e.clone(), range.clone(), window, cx);
                     Some((focused, diags, providers, range, task))
                 })
@@ -662,8 +676,10 @@ impl Workspace {
             };
             report.push((!titles.is_empty(), format!("⌘. shows the fixes for the line ({titles:?}; {probe})")));
             key(cx, "enter");
-            let fixed = until(&this, cx, 10, |w, cx| text_of(w, &c, cx).is_some_and(|t| t.contains("add(total, 3);"))).await;
-            report.push((fixed, "Enter applies the first fix: the ; is added".into()));
+            let want = MAIN_C.replace("add(total, 3)\n", "add(total, 3);\n");
+            let fixed = until(&this, cx, 10, |w, cx| text_of(w, &c, cx).is_some_and(|t| t == want)).await;
+            let got = this.update(cx, |w, cx| text_of(w, &c, cx)).ok().flatten();
+            report.push((fixed, format!("Enter applies the first fix: the ; is added and nothing else ({got:?})")));
 
             let failed = report.iter().filter(|(ok, _)| !ok).count();
             let mut out = String::new();
