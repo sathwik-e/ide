@@ -79,13 +79,15 @@ const RUN: &[Feature] = &[
     (Lucide::Bug, "Debugger", "Breakpoints and stepping for Python, JS/TS, Rust and C++", "F5"),
     (Lucide::SquareTerminal, "Terminal", "Real terminals in tabs, right under your code", "⌘J"),
     (Lucide::RadioTower, "Live Server", "Serves your site and reloads it every time you save", "⌥L"),
-    (Lucide::Globe, "Built-in browser", "Preview pages inside QStar, at phone and tablet sizes too", "⇧⌘B"),
+    (Lucide::Globe, "Built-in browser", "Preview pages at phone and tablet sizes; Markdown with ⇧⌘V", "⇧⌘B"),
     (Lucide::Send, "HTTP client", "Send API requests and read the responses", "⌥⌘H"),
-    (Lucide::FileText, "Markdown preview", "Your Markdown, rendered as you type", "⇧⌘V"),
+    (Lucide::FlaskConical, "Run tests", "The test at the cursor, or the file's: pytest, cargo, Go, Vitest, Jest", "⌥⌘T"),
 ];
 
 const TEAM: &[Feature] = &[
-    (Lucide::GitBranch, "Source control", "Stage, commit, push, pull and switch branches", "⌃⇧G"),
+    (Lucide::GitCommitHorizontal, "Source control", "Stage, commit, push and pull", "⌃⇧G"),
+    (Lucide::GitBranch, "Branches, history, stash", "Switch, create and merge branches; read any commit", ""),
+    (Lucide::GitMerge, "Merge conflicts", "Keep your change, the incoming one or both with ⌘.", ""),
     (Lucide::GitCompare, "Changes beside each line", "See what changed since the last commit; peek and revert", "⌥F5"),
     (Lucide::Eye, "Git blame", "Who last changed the current line, and when", ""),
     (Lucide::Users, "Live Share", "Edit one project together over an encrypted link", ""),
@@ -97,7 +99,7 @@ const FIND: &[Feature] = &[
     (Lucide::Search, "Go to file", "Any file, by typing part of its name", "⌘P"),
     (Lucide::Command, "Command palette", "Every command, searchable", "⇧⌘P"),
     (Lucide::TextSearch, "Find in files", "Search and replace across the whole project", "⇧⌘F"),
-    (Lucide::ScanSearch, "Go to symbol", "Functions, types and headings in the file", "⇧⌘O"),
+    (Lucide::ScanSearch, "Go to symbol", "Functions and headings; the breadcrumbs show where you are", "⇧⌘O"),
     (Lucide::CircleAlert, "Problems", "Every error and warning in one list", "⇧⌘M"),
     (Lucide::Bookmark, "Bookmarks", "Mark lines and jump between them", "⌥⌘K"),
     (Lucide::Columns2, "Split editor", "Two files side by side; more windows with ⇧⌘N", "⌘\\"),
