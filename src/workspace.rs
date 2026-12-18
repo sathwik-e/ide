@@ -484,6 +484,8 @@ pub struct Workspace {
     preview: Option<(u64, SharedString)>,
     /// Inspector data for the active file: (buffer id, line count, symbols).
     inspector: Option<(u64, usize, Vec<symbols::Symbol>)>,
+    /// The active file's symbols and where each ends, for the breadcrumbs.
+    crumbs: Option<(u64, Vec<symbols::Symbol>, Vec<u32>)>,
     session: Rc<std::cell::RefCell<Session>>,
     /// Built-in extension state per text buffer id.
     ext: HashMap<u64, crate::ext::BufferExt>,
@@ -754,6 +756,7 @@ impl Workspace {
             _live_task: None,
             preview: None,
             inspector: None,
+            crumbs: None,
             ext: HashMap::new(),
             ext_settings: Settings::get(cx).extensions.clone(),
             ext_theme_key: String::new(),
@@ -954,6 +957,9 @@ impl Workspace {
 
     fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = Settings::get(cx).clone();
+        if settings.breadcrumbs != self.crumbs.is_some() {
+            self.refresh_crumbs(cx);
+        }
         let theme_key = format!("{}|{}|{}", settings.theme, settings.accent, cx.theme().is_dark());
         if settings.extensions != self.ext_settings || theme_key != self.ext_theme_key {
             self.ext_settings = settings.extensions.clone();
@@ -1067,6 +1073,7 @@ impl Workspace {
                 if this.tool == Some(Tool::Inspector) {
                     this.refresh_inspector(cx);
                 }
+                this.refresh_crumbs(cx);
             });
         })
         .detach();
@@ -1684,6 +1691,7 @@ impl Workspace {
         if self.tool == Some(Tool::Inspector) {
             self.refresh_inspector(cx);
         }
+        self.refresh_crumbs(cx);
         cx.notify();
     }
 
@@ -3521,6 +3529,96 @@ impl Workspace {
             })
         });
         cx.notify();
+    }
+
+    /// Recompute the breadcrumbs' symbols for the active file (on tab switch
+    /// and after edits settle).
+    fn refresh_crumbs(&mut self, cx: &mut Context<Self>) {
+        let on = Settings::get(cx).breadcrumbs;
+        self.crumbs = self.active.and_then(|ix| self.buffers.get(ix)).filter(|_| on).and_then(|b| {
+            let text = b.editor()?.read(cx).value();
+            let syms = symbols::extract(&text, &b.language);
+            let ends = symbols::ends(&text, &syms);
+            Some((b.id, syms, ends))
+        });
+    }
+
+    /// Above the editor: the file's folders (each opens Go to File in that
+    /// folder), its name and the symbols around the cursor (Go to Symbol).
+    pub(super) fn render_crumbs(&self, ix: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !Settings::get(cx).breadcrumbs {
+            return None;
+        }
+        let b = self.buffers.get(ix)?;
+        let editor = b.editor()?;
+        let path = b.path.as_ref()?;
+        let theme = cx.theme().clone();
+        let root = self.root(cx);
+        let inside = root.as_ref().and_then(|r| path.strip_prefix(r).ok());
+        // Outside the project: from the home folder, as ~.
+        let (rel, home) = match inside {
+            Some(rel) => (rel.to_path_buf(), false),
+            None => match dirs::home_dir().and_then(|h| path.strip_prefix(&h).ok().map(Path::to_path_buf)) {
+                Some(rel) => (rel, true),
+                None => (path.clone(), false),
+            },
+        };
+        let mut parts: Vec<String> = rel.iter().map(|p| p.to_string_lossy().to_string()).filter(|p| p != "/").collect();
+        if home {
+            parts.insert(0, "~".into());
+        }
+        // Long paths keep their last three folders.
+        let hidden = parts.len().saturating_sub(4);
+        let clickable = inside.is_some();
+        let line = editor.read(cx).cursor_position().line + 1;
+        let around: Vec<symbols::Symbol> = match &self.crumbs {
+            Some((id, syms, ends)) if *id == b.id => symbols::path_at(syms, ends, line).into_iter().cloned().collect(),
+            _ => Vec::new(),
+        };
+        let sep = || gpui_kit::component::Icon::new(IconName::ChevronRight).size(px(11.)).text_color(theme.muted_foreground.opacity(0.5));
+        let crumb = |id: SharedString, label: String, strong: bool| {
+            div()
+                .id(id)
+                .px_1()
+                .rounded(px(4.))
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .text_color(if strong { theme.foreground.opacity(0.9) } else { theme.muted_foreground })
+                .hover(|d| d.bg(theme.muted.opacity(0.6)).text_color(theme.foreground))
+                .child(label)
+        };
+        let mut row = h_flex().id(("crumbs", ix)).h(px(24.)).px_2().gap_0p5().text_xs().overflow_x_hidden().flex_shrink_0();
+        let dirs = parts.len().saturating_sub(1);
+        if hidden > 0 {
+            row = row.child(div().px_1().text_color(theme.muted_foreground).child("…"));
+        }
+        for (i, name) in parts.iter().enumerate().skip(hidden) {
+            if i > hidden || hidden > 0 {
+                row = row.child(sep());
+            }
+            if i < dirs && !clickable {
+                row = row.child(div().px_1().whitespace_nowrap().text_color(theme.muted_foreground).child(name.clone()));
+            } else if i < dirs {
+                let folder = parts[..=i].join("/");
+                row = row.child(crumb(SharedString::from(format!("crumb-dir-{i}")), name.clone(), false).on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_palette(&format!("{folder}/"), window, cx)
+                })));
+            } else {
+                row = row.child(
+                    crumb("crumb-file".into(), name.clone(), around.is_empty())
+                        .on_click(cx.listener(|this, _, window, cx| this.open_palette("@", window, cx))),
+                );
+            }
+        }
+        let last = around.len();
+        for (i, s) in around.iter().enumerate() {
+            let name = s.name.trim_start_matches('#').trim().to_string();
+            row = row.child(sep()).child(
+                crumb(SharedString::from(format!("crumb-sym-{i}")), name, i + 1 == last)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_palette("@", window, cx))),
+            );
+        }
+        Some(row.into_any_element())
     }
 
     fn render_inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {

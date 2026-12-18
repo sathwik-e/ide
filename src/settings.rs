@@ -42,6 +42,9 @@ pub struct Settings {
     pub sleep_after_minutes: f32,
     pub insert_final_newline: bool,
     pub rainbow_indent: bool,
+    /// The file's folder path and the symbols around the cursor, above the
+    /// editor.
+    pub breadcrumbs: bool,
     /// Code colors: "full" (every kind of token) or "minimal" (only comments,
     /// strings and constants; the rest in the text color).
     pub syntax_colors: String,
@@ -175,6 +178,7 @@ impl Default for Settings {
             sleep_after_minutes: 5.0,
             insert_final_newline: true,
             rainbow_indent: true,
+            breadcrumbs: true,
             syntax_colors: "full".into(),
             tour_seen: false,
             live_server_port: 5500,

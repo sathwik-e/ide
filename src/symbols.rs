@@ -98,9 +98,87 @@ pub fn extract(text: &str, language: &str) -> Vec<Symbol> {
     out
 }
 
+/// Where each symbol ends (1-based, inclusive), judged by indentation: a
+/// symbol runs until the next non-blank line indented no deeper than its
+/// own first line. A closing `}` at that depth is the symbol's last line;
+/// a `)` or `]` there still belongs to a multi-line signature. Markdown
+/// headings run until the next heading of the same or a higher level.
+pub fn ends(text: &str, symbols: &[Symbol]) -> Vec<u32> {
+    let lines: Vec<&str> = text.lines().take(20_000).collect();
+    let indent = |l: &str| l.chars().take_while(|c| *c == ' ' || *c == '\t').map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>();
+    let last = lines.len() as u32;
+    symbols
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            if s.kind == "heading" {
+                let level = s.name.chars().take_while(|c| *c == '#').count();
+                return symbols[i + 1..]
+                    .iter()
+                    .find(|n| n.name.chars().take_while(|c| *c == '#').count() <= level)
+                    .map_or(last, |n| n.line - 1);
+            }
+            let Some(first) = lines.get(s.line as usize - 1) else { return s.line };
+            let depth = indent(first);
+            let mut end = s.line;
+            for (k, line) in lines.iter().enumerate().skip(s.line as usize) {
+                let body = line.trim_start();
+                if body.is_empty() {
+                    continue;
+                }
+                if indent(line) > depth || body.starts_with(')') || body.starts_with(']') {
+                    end = k as u32 + 1;
+                    continue;
+                }
+                if body.starts_with('}') {
+                    end = k as u32 + 1;
+                }
+                break;
+            }
+            end
+        })
+        .collect()
+}
+
+/// The symbols around 1-based `line`, outermost first.
+pub fn path_at<'a>(symbols: &'a [Symbol], ends: &[u32], line: u32) -> Vec<&'a Symbol> {
+    symbols.iter().zip(ends).filter(|(s, end)| s.line <= line && line <= **end).map(|(s, _)| s).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn symbol_paths_follow_indentation() {
+        let py = "import os\n\nclass Cart:\n    def total(self,\n              items):\n        return 1\n\n    def add(self):\n        pass\n\nprint(1)\n";
+        let syms = extract(py, "python");
+        let e = ends(py, &syms);
+        let at = |line: u32| path_at(&syms, &e, line).iter().map(|s| s.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(at(1), Vec::<&str>::new());
+        assert_eq!(at(3), vec!["Cart"]);
+        assert_eq!(at(6), vec!["Cart", "total"]);
+        assert_eq!(at(7), vec!["Cart"]);
+        assert_eq!(at(9), vec!["Cart", "add"]);
+        assert_eq!(at(11), Vec::<&str>::new());
+
+        let rs = "impl App {\n    pub fn run(\n        &self,\n    ) {\n        go();\n    }\n}\nfn main() {}\n";
+        let syms = extract(rs, "rust");
+        let e = ends(rs, &syms);
+        let at = |line: u32| path_at(&syms, &e, line).iter().map(|s| s.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(at(5), vec!["App", "run"]);
+        assert_eq!(at(6), vec!["App", "run"]);
+        assert_eq!(at(7), vec!["App"]);
+        assert_eq!(at(8), vec!["main"]);
+
+        let md = "# Guide\nintro\n## Install\nsteps\n## Use\nmore\n# Other\n";
+        let syms = extract(md, "markdown");
+        let e = ends(md, &syms);
+        let at = |line: u32| path_at(&syms, &e, line).iter().map(|s| s.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(at(4), vec!["# Guide", "## Install"]);
+        assert_eq!(at(6), vec!["# Guide", "## Use"]);
+        assert_eq!(at(7), vec!["# Other"]);
+    }
 
     #[test]
     fn finds_symbols() {
