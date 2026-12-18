@@ -23,8 +23,25 @@ pub struct CommandEntry {
     pub action: Box<dyn Action>,
 }
 
+/// `cart.py:12:5` → (`cart.py`, line 12, column 5); `cart.py:12` → column 1.
+fn split_line(query: &str) -> (&str, Option<(u32, u32)>) {
+    let mut parts = query.rsplitn(3, ':').collect::<Vec<_>>();
+    parts.reverse();
+    let num = |s: &str| s.trim().parse::<u32>().ok().filter(|n| *n > 0);
+    match parts.as_slice() {
+        [name, line, col] if !name.is_empty() && num(line).is_some() && num(col).is_some() => (name, Some((num(line).unwrap(), num(col).unwrap()))),
+        [.., line, col] if num(col).is_some() && num(line).is_none() => {
+            let name = &query[..query.len() - col.len() - 1];
+            if name.is_empty() { (query, None) } else { (name, Some((num(col).unwrap(), 1))) }
+        }
+        [name, line] if !name.is_empty() && num(line).is_some() => (name, Some((num(line).unwrap(), 1))),
+        _ => (query, None),
+    }
+}
+
 pub enum PaletteEvent {
-    OpenFile(PathBuf),
+    /// A file, and the line and column typed after its name (`cart.py:12`).
+    OpenFile(PathBuf, Option<(u32, u32)>),
     Run(Box<dyn Action>),
     GoToLine(u32, u32),
     RunTask(String),
@@ -154,7 +171,6 @@ impl Palette {
     }
 
     /// Replace what's typed and filter the list, as typing it would.
-    #[allow(dead_code)]
     pub fn set_query(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |i, cx| i.set_value(text.to_string(), window, cx));
         self.refresh(cx);
@@ -215,7 +231,7 @@ impl Palette {
                     .collect();
             }
         } else {
-            let q = query.trim();
+            let (q, _) = split_line(query.trim());
             if q.is_empty() {
                 self.items = self
                     .files
@@ -248,7 +264,8 @@ impl Palette {
         match item {
             Item::File { rel } => {
                 if let Some(root) = &self.root {
-                    cx.emit(PaletteEvent::OpenFile(root.join(rel)));
+                    let (_, at) = split_line(self.input.read(cx).value().trim());
+                    cx.emit(PaletteEvent::OpenFile(root.join(rel), at));
                 }
             }
             Item::Command { ix } => {
@@ -466,5 +483,20 @@ impl Render for Palette {
                     .h(px((count.min(12) as f32) * 30. + 8.)),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::split_line;
+
+    #[core::prelude::v1::test]
+    fn splits_a_line_after_the_name() {
+        assert_eq!(split_line("cart.py:12"), ("cart.py", Some((12, 1))));
+        assert_eq!(split_line("src/cart.py:12:5"), ("src/cart.py", Some((12, 5))));
+        assert_eq!(split_line("cart.py"), ("cart.py", None));
+        assert_eq!(split_line("cart.py:"), ("cart.py:", None));
+        assert_eq!(split_line("a:b:7"), ("a:b", Some((7, 1))));
+        assert_eq!(split_line(":7"), (":7", None));
     }
 }

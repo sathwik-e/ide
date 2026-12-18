@@ -39,6 +39,8 @@ pub use quit_glue::{request_quit, should_close};
 mod prompt_glue;
 #[path = "workspace_git.rs"]
 mod git_glue;
+#[path = "workspace_tests.rs"]
+mod tests_glue;
 #[path = "workspace_code.rs"]
 mod code_glue;
 #[path = "workspace_plugins.rs"]
@@ -96,6 +98,8 @@ actions!(
         ToggleHttp,
         ToggleAi,
         RunFile,
+        RunTestAtCursor,
+        RunTestsInFile,
         FormatDocument,
         ToggleLiveServer,
         OpenSettings,
@@ -173,6 +177,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::util::shortcut("cmd-i"), ToggleAi, None),
         KeyBinding::new("ctrl-alt-n", RunFile, None),
         KeyBinding::new(crate::util::shortcut("cmd-r"), RunFile, None),
+        // ⌥⌘T on a Mac; Ctrl+Alt+T opens a terminal on Linux desktops.
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-alt-t" } else { "ctrl-alt-shift-t" }, RunTestAtCursor, None),
         KeyBinding::new("shift-alt-f", FormatDocument, None),
         KeyBinding::new("alt-l", ToggleLiveServer, None),
         KeyBinding::new(crate::util::shortcut("cmd-,"), OpenSettings, None),
@@ -321,6 +327,8 @@ pub fn set_menus(cx: &mut App) {
             name: "Run".into(),
             items: vec![
                 MenuItem::action("Run File", RunFile),
+                MenuItem::action("Run Test at Cursor", RunTestAtCursor),
+                MenuItem::action("Run Tests in File", RunTestsInFile),
                 MenuItem::action("Run Task…", RunTask),
                 MenuItem::separator(),
                 MenuItem::action("Start Debugging / Continue", debug_glue::StartDebugging),
@@ -485,7 +493,7 @@ pub struct Workspace {
     /// Inspector data for the active file: (buffer id, line count, symbols).
     inspector: Option<(u64, usize, Vec<symbols::Symbol>)>,
     /// The active file's symbols and where each ends, for the breadcrumbs.
-    crumbs: Option<(u64, Vec<symbols::Symbol>, Vec<u32>)>,
+    crumbs: Option<(u64, Vec<symbols::Symbol>, Vec<u32>, Vec<crate::testing::Test>)>,
     session: Rc<std::cell::RefCell<Session>>,
     /// Built-in extension state per text buffer id.
     ext: HashMap<u64, crate::ext::BufferExt>,
@@ -827,6 +835,10 @@ impl Workspace {
                 this.unreal_selftest(window, cx);
                 return;
             }
+            if restore && std::env::args().any(|a| a == "--selftest-tests") {
+                this.tests_selftest(window, cx);
+                return;
+            }
             if restore && std::env::args().any(|a| a == "--selftest-git") {
                 this.git_selftest(window, cx);
                 return;
@@ -991,6 +1003,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Entity<EditorState> {
         let settings = Settings::get(cx).clone();
+        let ws = cx.weak_entity();
         let tab = detect_indent(&text, settings.tab_size);
         let language = language.to_string();
         cx.new(|cx| {
@@ -1003,6 +1016,8 @@ impl Workspace {
                 .default_value(text);
             // ⌘. in a merge conflict, with or without a language server.
             state.lsp_mut().code_action_providers.push(git_glue::ConflictFixes::new());
+            // ⌘. in a test: run it, or the file's tests.
+            state.lsp_mut().code_action_providers.push(tests_glue::TestActions::new(ws.clone()));
             state
         })
     }
@@ -1389,7 +1404,7 @@ impl Workspace {
             ("Editing", &[("⌘/", "Toggle comment"), ("⌥↑ ⌥↓", "Move line"), ("⇧⌥↑ ⇧⌥↓", "Duplicate line"), ("⇧⌘K", "Delete line"), ("⌘D", "Select next occurrence"), ("⌥⌘↑ ⌥⌘↓", "Add cursor"), ("⌘F / ⌥⌘F", "Find / Replace"), ("⇧⌥F", "Format document")]),
             ("Code", &[("F12", "Go to definition"), ("⇧F12", "Find all references"), ("F2", "Rename symbol"), ("⌘.", "Quick fix"), ("⇧⌘Space", "Parameter hints")]),
             ("Workspace", &[("⇧⌘P", "Commands"), ("⇧⌘F", "Find in files"), ("⌃⇧G", "Source control"), ("⇧⌘M", "Problems"), ("⌘B", "Sidebar"), ("⌘J", "Terminal"), ("⌘K Z", "Zen mode"), ("⌘= ⌘- ⌘0", "Zoom")]),
-            ("Run & Tools", &[("⌘R", "Run file"), ("⌥⌘R", "Run task"), ("⌥L", "Live Server"), ("⇧⌘B", "Browser"), ("⌥⌘H", "HTTP client"), ("⇧⌘V", "Markdown preview"), ("⌘I", "AI assistant"), ("⌘,", "Settings")]),
+            ("Run & Tools", &[("⌘R", "Run file"), ("⌥⌘T", "Run test at cursor"), ("⌥⌘R", "Run task"), ("⌥L", "Live Server"), ("⇧⌘B", "Browser"), ("⌥⌘H", "HTTP client"), ("⇧⌘V", "Markdown preview"), ("⌘I", "AI assistant"), ("⌘,", "Settings")]),
             ("Debug", &[("F5", "Start / continue"), ("F9", "Toggle breakpoint"), ("F10", "Step over"), ("F11", "Step into"), ("⇧F11", "Step out"), ("F6", "Pause"), ("⇧F5", "Stop"), ("⇧⌘F5", "Restart")]),
             ("Windows & Views", &[("⇧⌘N", "New window"), ("⌘\\", "Split editor"), ("⌘1 ⌘2", "Focus left / right"), ("⌘K ⌘\\", "Close split"), ("⌃Tab", "Next tab"), ("⌥F5", "Next git change"), ("⇧⌥F5", "Previous git change")]),
         ];
@@ -2235,6 +2250,13 @@ impl Workspace {
             .root(cx)
             .filter(|r| path.starts_with(r))
             .or_else(|| path.parent().map(Path::to_path_buf));
+        self.run_in_runner_terminal(cwd, command, window, cx);
+    }
+
+    /// Run `command` in `cwd` in Run's terminal (made if needed), keeping
+    /// typing focus there so programs can read input.
+    pub(super) fn run_in_runner_terminal(&mut self, cwd: Option<PathBuf>, command: String, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = Settings::get(cx).clone();
         let existing = self
             .runner_terminal
             .and_then(|id| self.terminals.iter().position(|t| t.entity_id() == id));
@@ -2449,6 +2471,8 @@ impl Workspace {
         let ai_enabled = Settings::get(cx).ai.enabled;
         let mut c = vec![
             ("Run File", Some("cmd-r"), Box::new(RunFile) as Box<dyn Action>),
+            ("Run Test at Cursor", Some(if cfg!(target_os = "macos") { "cmd-alt-t" } else { "ctrl-alt-shift-t" }), Box::new(RunTestAtCursor)),
+            ("Run Tests in File", None, Box::new(RunTestsInFile)),
             ("Format Document", Some("shift-alt-f"), Box::new(FormatDocument)),
             ("Live Server: Go Live / Stop", Some("alt-l"), Box::new(ToggleLiveServer)),
             ("Live Server: Open in Default Browser", None, Box::new(LiveOpenExternal)),
@@ -2546,10 +2570,13 @@ impl Workspace {
         });
         let sub = cx.subscribe_in(&palette, window, |this, _, event, window, cx| {
             match event {
-                PaletteEvent::OpenFile(path) => {
-                    let path = path.clone();
+                PaletteEvent::OpenFile(path, at) => {
+                    let (path, at) = (path.clone(), *at);
                     this.close_palette(window, cx);
                     this.open_path(path, window, cx);
+                    if let Some((line, col)) = at {
+                        this.go_to(line, col, window, cx);
+                    }
                 }
                 PaletteEvent::Run(action) => {
                     let action = action.boxed_clone();
@@ -3539,7 +3566,8 @@ impl Workspace {
             let text = b.editor()?.read(cx).value();
             let syms = symbols::extract(&text, &b.language);
             let ends = symbols::ends(&text, &syms);
-            Some((b.id, syms, ends))
+            let tests = b.path.as_deref().map(|p| crate::testing::find(&text, &b.language, p)).unwrap_or_default();
+            Some((b.id, syms, ends, tests))
         });
     }
 
@@ -3571,9 +3599,12 @@ impl Workspace {
         let hidden = parts.len().saturating_sub(4);
         let clickable = inside.is_some();
         let line = editor.read(cx).cursor_position().line + 1;
-        let around: Vec<symbols::Symbol> = match &self.crumbs {
-            Some((id, syms, ends)) if *id == b.id => symbols::path_at(syms, ends, line).into_iter().cloned().collect(),
-            _ => Vec::new(),
+        let (around, test): (Vec<symbols::Symbol>, Option<String>) = match &self.crumbs {
+            Some((id, syms, ends, tests)) if *id == b.id => (
+                symbols::path_at(syms, ends, line).into_iter().cloned().collect(),
+                crate::testing::at(tests, line).map(|t| t.name.rsplit("::").next().unwrap_or(&t.name).to_string()),
+            ),
+            _ => (Vec::new(), None),
         };
         let sep = || gpui_kit::component::Icon::new(IconName::ChevronRight).size(px(11.)).text_color(theme.muted_foreground.opacity(0.5));
         let crumb = |id: SharedString, label: String, strong: bool| {
@@ -3616,6 +3647,18 @@ impl Workspace {
             row = row.child(sep()).child(
                 crumb(SharedString::from(format!("crumb-sym-{i}")), name, i + 1 == last)
                     .on_click(cx.listener(|this, _, window, cx| this.open_palette("@", window, cx))),
+            );
+        }
+        if let Some(name) = test {
+            let key = if cfg!(target_os = "macos") { "⌥⌘T" } else { "Ctrl+Alt+Shift+T" };
+            row = row.child(div().flex_1()).child(
+                Button::new(("crumb-run-test", ix))
+                    .ghost()
+                    .xsmall()
+                    .icon(Lucide::Play)
+                    .label("Run test")
+                    .tooltip(format!("Run {name}  {key}"))
+                    .on_click(cx.listener(|this, _, window, cx| this.run_tests(false, window, cx))),
             );
         }
         Some(row.into_any_element())
@@ -4229,6 +4272,9 @@ impl Render for Workspace {
         let root = self.peek_actions(root, cx);
         let root = self.code_actions(root, cx);
         let root = self.git_actions(root, cx);
+        let root = root
+            .on_action(cx.listener(|this, _: &RunTestAtCursor, window, cx| this.run_tests(false, window, cx)))
+            .on_action(cx.listener(|this, _: &RunTestsInFile, window, cx| this.run_tests(true, window, cx)));
         let root = self.split_actions(root, cx);
         let root = self.debug_actions(root, cx);
         let root = self.plugins_actions(root, cx);

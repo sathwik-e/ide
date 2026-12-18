@@ -181,6 +181,14 @@ impl TerminalView {
         }
     }
 
+    /// Everything on screen and in the scrollback, as text.
+    pub fn text(&self) -> String {
+        let term = self.term.lock();
+        let top = GridPoint::new(term.grid().topmost_line(), Column(0));
+        let bottom = GridPoint::new(term.grid().bottommost_line(), term.grid().last_column());
+        term.bounds_to_string(top, bottom)
+    }
+
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
         self.notifier.notify(bytes);
     }
