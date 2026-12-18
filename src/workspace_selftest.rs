@@ -400,8 +400,9 @@ impl Workspace {
 
     /// `qstar --selftest-update`, with `QSTAR_UPDATE_FEED` serving a newer
     /// release and `QSTAR_UPDATE_APP` naming a stand-in QStar.app: finds the
-    /// update, installs it, refuses to restart over unsaved changes, then
-    /// restarts (the caller checks the stand-in app was opened).
+    /// update and offers it (automatic installs off), then installs it on
+    /// its own (on), refuses to restart over unsaved changes, then restarts
+    /// (the caller checks the stand-in app was opened).
     pub(super) fn update_selftest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::update::{self, State};
         let app = std::path::PathBuf::from(std::env::var_os("QSTAR_UPDATE_APP").expect("QSTAR_UPDATE_APP"));
@@ -409,6 +410,13 @@ impl Workspace {
         std::fs::write(&file, "draft\n").unwrap();
         let file = file.canon().unwrap();
         self.open_path(file.clone(), window, cx);
+        // This process only (nothing is written to settings.json).
+        let auto = |on: bool, cx: &mut App| {
+            let mut settings = crate::settings::Settings::get(cx).clone();
+            settings.auto_update = on;
+            cx.set_global(settings);
+        };
+        auto(false, cx);
         cx.spawn_in(window, async move |this, cx| {
             let mut report: Vec<(bool, String)> = Vec::new();
             async fn until(cx: &mut AsyncWindowContext, secs: u64, f: impl Fn(&State) -> bool) -> State {
@@ -432,12 +440,23 @@ impl Workspace {
             let after = notes(cx);
             report.push((after > before, format!("a notice offers the update ({before} → {after} notices)")));
 
-            // The notice's Update button and the status bar run this.
-            let _ = cx.update(|_, cx| cx.defer(update::install));
-            let s = until(cx, 90, |s| matches!(s, State::Ready(_) | State::Available(_)) && !matches!(s, State::Installing(_))).await;
-            let s = if matches!(s, State::Available(_)) { until(cx, 90, |s| matches!(s, State::Ready(_))).await } else { s };
+            report.push((update::bundle_version(&app).as_deref() != Some("9.9.9"), "nothing is installed until asked".into()));
+
+            // Automatic installs on: the next timed check installs it, with
+            // no click (the Update button runs the same install).
+            let _ = cx.update(|_, cx| {
+                auto(true, cx);
+                update::check(cx, false);
+            });
+            let s = until(cx, 20, |s| matches!(s, State::Installing(_) | State::Ready(_))).await;
+            report.push((matches!(s, State::Installing(_) | State::Ready(_)), format!("with automatic installs on, the check installs it by itself ({s:?})")));
+            let s = until(cx, 120, |s| matches!(s, State::Ready(_))).await;
             let version = update::bundle_version(&app);
-            report.push((matches!(s, State::Ready(_)) && version.as_deref() == Some("9.9.9"), format!("installs it in place of the app ({s:?}, app is {version:?})")));
+            let notice = cx.update(|_, cx| cx.global::<update::Updater>().last_notice).ok().flatten();
+            report.push((
+                matches!(s, State::Ready(_)) && version.as_deref() == Some("9.9.9") && notice == Some("Update ready"),
+                format!("installs it in place of the app and offers Restart ({s:?}, app is {version:?}, notice {notice:?})"),
+            ));
 
             // Unsaved changes: restarting must not quit.
             let marked = this

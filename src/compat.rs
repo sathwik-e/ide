@@ -311,6 +311,7 @@ fn sample_settings() -> Value {
     (e.bracket_colors, e.auto_rename_tag, e.auto_close_tag, e.path_intellisense, e.editorconfig) = (false, false, false, false, false);
     s.sync = true;
     s.check_for_updates = false;
+    s.auto_update = false;
     s.ai.enabled = true;
     s.ai.provider = "gemini".into();
     s.ai.anthropic.api_key = "test-anthropic-key".into();

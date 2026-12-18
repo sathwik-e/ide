@@ -2620,6 +2620,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
         M::clear_inline_completion(self, cx);
 
+        // A hover (or signature help shown in one) goes before the rest.
+        if M::has_hover(self) {
+            M::clear_hover_state(self, cx);
+            return;
+        }
+
         // The handles and the edit menu are the topmost surface to dismiss.
         if self.touch_selection().is_some() {
             self.dismiss_touch_selection(cx);

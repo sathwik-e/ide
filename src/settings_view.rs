@@ -113,6 +113,38 @@ pub(crate) fn section(title: &'static str, cx: &App) -> Div {
     )
 }
 
+/// Code and a terminal line at the chosen font and sizes, so a change
+/// shows here as it's made (Settings covers the editor it applies to).
+fn font_preview(s: &Settings, cx: &App) -> Div {
+    let theme = cx.theme();
+    let pal = themes::palette_for(&s.theme, s);
+    let known = !pal.name.is_empty() && !pal.text.is_empty();
+    let (fg, kw, name, st, cm) = if known {
+        (to_hsla(&pal.text), to_hsla(&pal.keyword), to_hsla(&pal.function), to_hsla(&pal.string), to_hsla(&pal.comment))
+    } else {
+        (theme.foreground, theme.primary, theme.foreground, hsla(0.33, 0.45, 0.6, 1.), theme.muted_foreground)
+    };
+    let span = |t: &'static str, c: Hsla| div().text_color(c).child(t);
+    let pane = || v_flex().p_3().rounded(px(8.)).border_1().border_color(theme.border).overflow_hidden().whitespace_nowrap().font_family(theme.mono_font_family.clone());
+    v_flex()
+        .gap_2()
+        .pt_2()
+        .pb_1()
+        .child(
+            pane()
+                .text_size(px(s.font_size))
+                .child(span("// preview", cm))
+                .child(h_flex().child(span("fn ", kw)).child(span("greet", name)).child(span("(name: &str) {", fg)))
+                .child(h_flex().pl_4().child(span("println!(", fg)).child(span("\"hi {name}\"", st)).child(span(");", fg)))
+                .child(span("}", fg)),
+        )
+        .child(
+            pane()
+                .text_size(px(s.terminal_font_size))
+                .child(h_flex().child(span("~/project % ", theme.muted_foreground)).child(span("cargo run", fg))),
+        )
+}
+
 pub(crate) fn row(label: &'static str, hint: &'static str, control: impl IntoElement, cx: &App) -> Div {
     let theme = cx.theme();
     h_flex()
@@ -454,7 +486,8 @@ impl Render for SettingsView {
                                 "Points",
                                 stepper("term-size", s.terminal_font_size, 10., 24., |s, v| s.terminal_font_size = v, cx),
                                 cx,
-                            )),
+                            ))
+                            .child(font_preview(&s, cx)),
                     )
                     .child(
                         section("Editor", cx)
@@ -550,12 +583,21 @@ impl Render for SettingsView {
                         }),
                     ))
                     .child(
-                        section("Updates", cx).child(row(
-                            "Check for updates automatically",
-                            concat!("You have QStar ", env!("CARGO_PKG_VERSION"), ". Updates install only when you choose."),
-                            toggle("set-updates", s.check_for_updates, |s, v| s.check_for_updates = v),
-                            cx,
-                        )),
+                        section("Updates", cx)
+                            .child(row(
+                                "Check for updates automatically",
+                                concat!("You have QStar ", env!("CARGO_PKG_VERSION"), ". Looks shortly after launch and every 6 hours."),
+                                toggle("set-updates", s.check_for_updates, |s, v| s.check_for_updates = v),
+                                cx,
+                            ))
+                            .when(s.check_for_updates, |d| {
+                                d.child(row(
+                                    "Install updates automatically",
+                                    "Downloads and installs new versions in the background (checksum verified). They take effect when QStar restarts.",
+                                    toggle("set-auto-update", s.auto_update, |s, v| s.auto_update = v),
+                                    cx,
+                                ))
+                            }),
                     )
                     .child(
                         section("Assistant", cx).child(row(

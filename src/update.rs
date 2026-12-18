@@ -522,6 +522,12 @@ pub fn check(cx: &mut App, manual: bool) {
             Ok(release) if is_newer(&release.version, CURRENT) => {
                 log::info!("update: QStar {} is available (running {CURRENT})", release.version);
                 set_state(cx, State::Available(release.clone()));
+                if Settings::get(cx).auto_update && install_kind() != Install::Unbundled {
+                    // Install it now, in the background; say so only
+                    // once it's ready (or if it fails).
+                    install_now(cx, !manual);
+                    return;
+                }
                 let updater = cx.default_global::<Updater>();
                 if manual || updater.announced.as_deref() != Some(release.version.as_str()) {
                     updater.announced = Some(release.version.clone());
@@ -564,6 +570,13 @@ fn announce_ready(cx: &mut App, release: &Release) {
 
 /// Install the available update.
 pub fn install(cx: &mut App) {
+    install_now(cx, false);
+}
+
+/// Install the available update. `quiet`: started on its own, so no
+/// "Downloading" notice, and a failure is said once per version (it's
+/// tried again at the next check).
+fn install_now(cx: &mut App, quiet: bool) {
     let State::Available(release) = state(cx) else {
         if let State::Ready(r) = state(cx) {
             announce_ready(cx, &r);
@@ -576,7 +589,9 @@ pub fn install(cx: &mut App) {
         return;
     }
     set_state(cx, State::Installing(release.clone()));
-    notify(cx, "Updating", Notification::info(format!("Downloading QStar {}…", release.version)));
+    if !quiet {
+        notify(cx, "Updating", Notification::info(format!("Downloading QStar {}…", release.version)));
+    }
     let r = release.clone();
     let task = cx.background_spawn(async move {
         match &kind {
@@ -598,7 +613,16 @@ pub fn install(cx: &mut App) {
             Err(err) => {
                 log::warn!("update: install failed: {err}");
                 set_state(cx, State::Available(release.clone()));
-                notify(cx, "Update failed", Notification::warning(err));
+                let updater = cx.default_global::<Updater>();
+                if !quiet || updater.announced.as_deref() != Some(release.version.as_str()) {
+                    updater.announced = Some(release.version.clone());
+                    notify(
+                        cx,
+                        "Update failed",
+                        Notification::warning(format!("QStar {} couldn't be installed: {err}", release.version))
+                            .action(button("update-retry", "Try again", install)),
+                    );
+                }
             }
         });
     })

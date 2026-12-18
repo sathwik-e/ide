@@ -37,6 +37,8 @@ mod quit_glue;
 pub use quit_glue::{request_quit, should_close};
 #[path = "workspace_prompt.rs"]
 mod prompt_glue;
+#[path = "workspace_code.rs"]
+mod code_glue;
 #[path = "workspace_plugins.rs"]
 mod plugins_glue;
 #[path = "workspace_remote.rs"]
@@ -144,6 +146,7 @@ pub fn bind_keys(cx: &mut App) {
     crate::tour::bind_keys(cx);
     cx.bind_keys(ext_glue::key_bindings());
     cx.bind_keys(peek_glue::key_bindings());
+    cx.bind_keys(code_glue::key_bindings());
     cx.bind_keys(split_glue::key_bindings());
     cx.bind_keys(debug_glue::key_bindings());
     cx.bind_keys([
@@ -255,6 +258,12 @@ pub fn set_menus(cx: &mut App) {
                 ),
                 MenuItem::separator(),
                 MenuItem::action("Format Document", FormatDocument),
+                MenuItem::separator(),
+                MenuItem::action("Go to Definition", gpui_kit::component::input::GoToDefinition),
+                MenuItem::action("Find All References", code_glue::FindReferences),
+                MenuItem::action("Rename Symbol", code_glue::RenameSymbol),
+                MenuItem::action("Quick Fix…", gpui_kit::component::input::ToggleCodeActions),
+                MenuItem::action("Show Parameter Hints", code_glue::ShowSignatureHelp),
                 MenuItem::separator(),
                 MenuItem::action("Toggle Comment", ToggleComment),
                 MenuItem::action("Move Line Up", MoveLineUp),
@@ -462,6 +471,10 @@ pub struct Workspace {
     closed: Vec<PathBuf>,
     zen: Option<(bool, bool, Option<Tool>)>,
     sync_pending: bool,
+    /// Signature help: the tab showing it, and the latest request's number
+    /// (older answers are dropped). See `code_glue`.
+    signature: Option<u64>,
+    signature_seq: u64,
     auto_save_gen: u64,
     format_error: Option<String>,
     _live_task: Option<Task<()>>,
@@ -677,8 +690,14 @@ impl Workspace {
         let (lsp_tx, lsp_rx) = smol::channel::unbounded::<lsp::ServerEvent>();
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(event) = lsp_rx.recv().await {
-                let lsp::ServerEvent::Diagnostics { uri, diagnostics } = event;
-                let ok = this.update_in(cx, |this, _, cx| this.set_diagnostics(&uri, diagnostics, cx));
+                let ok = match event {
+                    lsp::ServerEvent::Diagnostics { uri, diagnostics } => {
+                        this.update_in(cx, |this, _, cx| this.set_diagnostics(&uri, diagnostics, cx))
+                    }
+                    lsp::ServerEvent::ApplyEdit(edit) => this.update_in(cx, |this, window, cx| {
+                        this.apply_workspace_edit(&edit, "Quick Fix", window, cx);
+                    }),
+                };
                 if ok.is_err() {
                     break;
                 }
@@ -722,6 +741,8 @@ impl Workspace {
             closed: Vec::new(),
             zen: None,
             sync_pending: false,
+            signature: None,
+            signature_seq: 0,
             auto_save_gen: 0,
             format_error: None,
             _live_task: None,
@@ -795,6 +816,10 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-unreal") {
                 this.unreal_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-code") {
+                this.code_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-misc") {
@@ -1003,6 +1028,7 @@ impl Workspace {
                     this.schedule_auto_save(id, window, cx);
                 }
                 this.schedule_lsp_sync(window, cx);
+                this.signature_on_change(id, window, cx);
                 if this.tool == Some(Tool::Preview) {
                     this.refresh_preview(cx);
                 }
@@ -1097,11 +1123,26 @@ impl Workspace {
         let text = editor.read(cx).value().to_string();
         let doc = lsp::Document::open(client, &path, &lsp::language_id(&b.language, &path), &text);
         b.doc = Some(doc.clone());
+        if let Some(diags) = self.diagnostics.get(&path) {
+            doc.set_diagnostics(diags);
+        }
+        let apply_ws = ws.clone();
+        let quick_fixes = Rc::new(lsp::QuickFixes {
+            doc: doc.clone(),
+            apply: Rc::new(move |edit, window, cx| {
+                if let Some(ws) = apply_ws.upgrade() {
+                    ws.update(cx, |this, cx| {
+                        this.apply_workspace_edit(&edit, "Quick Fix", window, cx);
+                    });
+                }
+            }),
+        });
         let provider = Rc::new(lsp::Provider(doc));
         editor.update(cx, |e, cx| {
             let l = e.lsp_mut();
             l.hover_provider = Some(provider.clone());
             l.definition_provider = Some(provider);
+            l.code_action_providers = vec![quick_fixes];
             // Definitions in other files open in a tab.
             l.show_document = Some(Rc::new(move |params, window, cx| {
                 let Some(target) = lsp::uri_to_path(params.uri.as_str()) else { return false };
@@ -1126,6 +1167,9 @@ impl Workspace {
     fn set_diagnostics(&mut self, uri: &str, diagnostics: Vec<lsp_types::Diagnostic>, cx: &mut Context<Self>) {
         let Some(path) = lsp::uri_to_path(uri) else { return };
         let path = path.canon().unwrap_or(path);
+        if let Some(doc) = self.buffers.iter().find(|b| b.path.as_deref() == Some(path.as_path())).and_then(|b| b.doc.as_ref()) {
+            doc.set_diagnostics(&diagnostics);
+        }
         self.apply_diagnostics(&path, &diagnostics, cx);
         if diagnostics.is_empty() {
             self.diagnostics.remove(&path);
@@ -1310,7 +1354,8 @@ impl Workspace {
     fn show_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Files", &[("⌘P", "Go to file"), ("⇧⌘O", "Go to symbol"), ("⌃G", "Go to line"), ("⌘N", "New file"), ("⌘O", "Open folder"), ("⌘S", "Save"), ("⌘W", "Close tab"), ("⇧⌘T", "Reopen closed tab")]),
-            ("Editing", &[("⌘/", "Toggle comment"), ("⌥↑ ⌥↓", "Move line"), ("⇧⌥↑ ⇧⌥↓", "Duplicate line"), ("⇧⌘K", "Delete line"), ("⌘D", "Select next occurrence"), ("⌥⌘↑ ⌥⌘↓", "Add cursor"), ("⌘F / ⌥⌘F", "Find / Replace"), ("⇧⌥F", "Format document"), ("F12", "Go to definition")]),
+            ("Editing", &[("⌘/", "Toggle comment"), ("⌥↑ ⌥↓", "Move line"), ("⇧⌥↑ ⇧⌥↓", "Duplicate line"), ("⇧⌘K", "Delete line"), ("⌘D", "Select next occurrence"), ("⌥⌘↑ ⌥⌘↓", "Add cursor"), ("⌘F / ⌥⌘F", "Find / Replace"), ("⇧⌥F", "Format document")]),
+            ("Code", &[("F12", "Go to definition"), ("⇧F12", "Find all references"), ("F2", "Rename symbol"), ("⌘.", "Quick fix"), ("⇧⌘Space", "Parameter hints")]),
             ("Workspace", &[("⇧⌘P", "Commands"), ("⇧⌘F", "Find in files"), ("⌃⇧G", "Source control"), ("⇧⌘M", "Problems"), ("⌘B", "Sidebar"), ("⌘J", "Terminal"), ("⌘K Z", "Zen mode"), ("⌘= ⌘- ⌘0", "Zoom")]),
             ("Run & Tools", &[("⌘R", "Run file"), ("⌥⌘R", "Run task"), ("⌥L", "Live Server"), ("⇧⌘B", "Browser"), ("⌥⌘H", "HTTP client"), ("⇧⌘V", "Markdown preview"), ("⌘I", "AI assistant"), ("⌘,", "Settings")]),
             ("Debug", &[("F5", "Start / continue"), ("F9", "Toggle breakpoint"), ("F10", "Step over"), ("F11", "Step into"), ("⇧F11", "Step out"), ("F6", "Pause"), ("⇧F5", "Stop"), ("⇧⌘F5", "Restart")]),
@@ -2421,6 +2466,7 @@ impl Workspace {
         c.push(("Shell Command: Uninstall 'qstar' Command from PATH", None, Box::new(UninstallShellCommand)));
         c.extend(ext_glue::commands());
         c.extend(peek_glue::commands());
+        c.extend(code_glue::commands());
         c.extend(split_glue::commands());
         c.extend(debug_glue::commands());
         c.extend(plugins_glue::commands());
@@ -3100,6 +3146,24 @@ impl Workspace {
         let font_size = Settings::get(cx).font_size;
         let content: AnyElement = match &buffer.kind {
             BufferKind::Text(editor) => Editor::new(editor)
+                .context_menu({
+                    let editor = editor.clone();
+                    let smart = buffer.doc.is_some();
+                    move |menu, _, cx| {
+                        use gpui_kit::component::input as i;
+                        let selected = !editor.read(cx).selected_range().is_empty();
+                        menu.menu_with_disabled("Go to Definition", !smart, Box::new(i::GoToDefinition))
+                            .menu_with_disabled("Find All References", !smart, Box::new(code_glue::FindReferences))
+                            .menu_with_disabled("Rename Symbol…", !smart, Box::new(code_glue::RenameSymbol))
+                            .menu_with_disabled("Quick Fix…", !smart, Box::new(i::ToggleCodeActions))
+                            .separator()
+                            .menu_with_disabled("Cut", !selected, Box::new(i::Cut))
+                            .menu_with_disabled("Copy", !selected, Box::new(i::Copy))
+                            .menu("Paste", Box::new(i::Paste))
+                            .separator()
+                            .menu("Select All", Box::new(i::SelectAll))
+                    }
+                })
                 .bordered(false)
                 .p_0()
                 .h_full()
@@ -4041,6 +4105,7 @@ impl Render for Workspace {
 
         let root = v_flex().id("workspace");
         let root = self.peek_actions(root, cx);
+        let root = self.code_actions(root, cx);
         let root = self.split_actions(root, cx);
         let root = self.debug_actions(root, cx);
         let root = self.plugins_actions(root, cx);
@@ -4248,8 +4313,8 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|_, _: &ZoomReset, _, cx| {
                 Settings::update(cx, |s| {
-                    s.font_size = 13.;
-                    s.terminal_font_size = 13.;
+                    s.font_size = crate::settings::DEFAULT_FONT_SIZE;
+                    s.terminal_font_size = crate::settings::DEFAULT_FONT_SIZE;
                 })
             }))
             .on_action(cx.listener(|this, _: &ToggleMarkdownPreview, window, cx| this.show_tool(Tool::Preview, window, cx)))

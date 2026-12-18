@@ -42,6 +42,14 @@ pub struct Prompt {
     pub placeholder: String,
     pub empty_hint: String,
     pub free_text: bool,
+    /// Text already typed when the prompt opens, selected (a rename shows
+    /// the old name).
+    pub initial: String,
+    /// The icon on each item; a play icon when unset.
+    pub icon: Option<gpui_kit::assets::IconName>,
+    /// The row for typed text says this before it (\u{201c}Use\u{201d} when
+    /// unset). That row hides while the text is still `initial`.
+    pub typed_verb: Option<String>,
 }
 
 impl EventEmitter<PaletteEvent> for Palette {}
@@ -124,9 +132,21 @@ impl Palette {
     /// empty one).
     pub fn set_prompt(&mut self, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = prompt.placeholder.clone();
-        self.input.update(cx, |i, cx| i.set_placeholder(placeholder, window, cx));
+        let initial = prompt.initial.clone();
+        self.input.update(cx, |i, cx| {
+            i.set_placeholder(placeholder, window, cx);
+            if !initial.is_empty() {
+                i.set_value(initial, window, cx);
+                i.select_all(window, cx);
+            }
+        });
         self.prompt = Some(prompt);
-        cx.notify();
+        self.refresh(cx);
+    }
+
+    /// The prompt's hint, shown while nothing is typed.
+    pub fn placeholder(&self, _: &App) -> String {
+        self.prompt.as_ref().map(|p| p.placeholder.clone()).unwrap_or_default()
     }
 
     pub fn input(&self) -> Entity<InputState> {
@@ -146,7 +166,8 @@ impl Palette {
             }
             self.items = matched.into_iter().map(|(l, _)| Item::Task { ix: l.0 }).collect();
             let free = self.prompt.as_ref().is_some_and(|p| p.free_text);
-            if free && !q.is_empty() && !tasks.iter().any(|t| t.label == q) {
+            let unchanged = self.prompt.as_ref().is_some_and(|p| !p.initial.is_empty() && p.initial == q);
+            if free && !q.is_empty() && !unchanged && !tasks.iter().any(|t| t.label == q) {
                 self.items.push(Item::Typed);
             }
         } else if let Some(rest) = query.strip_prefix('@') {
@@ -267,7 +288,7 @@ impl Render for Palette {
         let count = self.items.len();
         let q = self.input.read(cx).value().to_string();
         let empty_hint: SharedString = if let Some(p) = &self.prompt {
-            if p.free_text && !q.trim().is_empty() {
+            if p.free_text && !q.trim().is_empty() && q.trim() != p.initial {
                 format!("Press Enter to use \u{201c}{}\u{201d}", q.trim()).into()
             } else {
                 p.empty_hint.clone().into()
@@ -399,8 +420,13 @@ impl Render for Palette {
                                             .and_then(|t| t.get(*tix))
                                             .map(|t| t.label.clone())
                                             .unwrap_or_default();
+                                        let icon = this
+                                            .prompt
+                                            .as_ref()
+                                            .and_then(|p| p.icon.clone())
+                                            .unwrap_or(gpui_kit::assets::IconName::Play);
                                         row.child(
-                                            gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Play)
+                                            gpui_kit::component::Icon::new(icon)
                                                 .size(px(12.))
                                                 .text_color(theme.muted_foreground),
                                         )
@@ -412,7 +438,11 @@ impl Render for Palette {
                                                 .size(px(12.))
                                                 .text_color(theme.muted_foreground),
                                         )
-                                        .child(format!("Use \u{201c}{}\u{201d}", q.trim())),
+                                        .child(format!(
+                                            "{} \u{201c}{}\u{201d}",
+                                            this.prompt.as_ref().and_then(|p| p.typed_verb.as_deref()).unwrap_or("Use"),
+                                            q.trim()
+                                        )),
                                 };
                                 let view = view.clone();
                                 row.on_click(move |_, _, cx| {

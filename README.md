@@ -19,7 +19,7 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | Feature | How you use it |
 | --- | --- |
 | **Editor** with syntax highlighting for ~200 languages | Tree-sitter grammars for 35 common languages (with folding), plus Sublime grammars for everything else. Any text file opens and edits. |
-| **Welcome tour** | On first launch a one-minute walkthrough introduces the features, lets you pick a theme, accent, glass or solid window, code colors, font and size (each applies as you click), turns the AI assistant on and walks through getting and saving a key, and shows where every other setting lives. Steps slide in from the side they come from, with spring-driven progress (← → or Enter move between them; Reduce Motion is respected). Take it again any time: Help → *Welcome Tour*, or *Help: Welcome Tour* in the palette. |
+| **Welcome tour** | On first launch a two-minute walkthrough shows every major feature with its shortcut (writing code, running and previewing, git and teamwork, finding your way), lets you pick a theme, accent, glass or solid window, code colors, font and size (each applies as you click), turns the AI assistant on and walks through getting and saving a key, and shows where every other setting lives. Steps slide in from the side they come from, with spring-driven progress (← → or Enter move between them; Reduce Motion is respected). Take it again any time: Help → *Welcome Tour*, or *Help: Welcome Tour* in the palette. |
 | **Minimal code colors** | Settings → Theme → *Code colors* → **Minimal** (or *Toggle Minimal Code Colors* in the palette). Only comments, strings and constants get color; keywords, names, types and operators use the text color, so color points at what you scan for. Comments are lifted from the usual dim grey so they read as text. Works with every built-in theme and the Custom theme (hand-written JSON themes keep their own colors). |
 | **Rainbow indent guides** | On by default. Each indent depth gets its own color. Toggle from the palette. |
 | **File badges** | Small colored type tags (`RS`, `PY`, `TS`…) in the explorer, tabs and quick open, or classic file-icon artwork (Settings → File badges). |
@@ -31,7 +31,7 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | **Built-in browser** | `⇧⌘B`. Desktop, iPhone, Pixel and iPad views with the matching user agent and viewport, rotation, auto-fit scaling, and Web Inspector. |
 | **HTTP client** (Thunder Client-style) | `⌥⌘H`. Method, URL, headers, JSON body and Bearer auth. Pretty-printed, highlighted responses with status, time and size, plus request history. |
 | **Optional AI** | Off by default. Turn it on in the welcome tour, in Settings → Assistant, or from the palette (*AI: Set Up Assistant*) with your own key for **Claude**, **ChatGPT** or **Gemini**. Answers stream in a side panel (⌘I), and the open file is included as context unless you switch that off. The key stays in `settings.json` on this Mac (readable only by you, never synced), and nothing is sent until you ask. Links in answers open only if they're web or mail links. |
-| **Code intelligence (LSP)** | Uses language servers already on your machine: rust-analyzer, pyright/basedpyright/pylsp, typescript-language-server, gopls, clangd and sourcekit-lsp (both ship with Xcode), html/css/json servers, lua, zig, bash, java, ruby, php, yaml, toml, kotlin, dart, svelte, C#, Haskell, Elixir. You get completions, hover docs, go to definition (`F12` / ⌘-click) and live errors and warnings. |
+| **Code intelligence (LSP)** | Uses language servers already on your machine: rust-analyzer, pyright/basedpyright/pylsp, typescript-language-server, gopls, clangd and sourcekit-lsp (both ship with Xcode), html/css/json servers, lua, zig, bash, java, ruby, php, yaml, toml, kotlin, dart, svelte, C#, Haskell, Elixir. You get completions, hover docs, go to definition (`F12` / ⌘-click), live errors and warnings, and:<br>• **Find All References** (`⇧F12`): every use of the name under the cursor, across the project, in a list you can filter and jump from.<br>• **Rename Symbol** (`F2`): renames it everywhere the server finds it. Open tabs change in the editor (one undo puts a tab back, and nothing is saved for you); files that aren't open change on disk.<br>• **Quick Fix** (`⌘.` / `Ctrl+.`): the server's fixes and refactorings for the cursor, such as adding a missing import or `;`. Put the cursor on the squiggle.<br>• **Parameter hints**: typing `(` or `,` in a call shows the function's parameters, with the one you're typing in bold. `Esc` hides them; `⇧⌘Space` brings them back.<br>All four are also in **Edit** and in the editor's right-click menu. |
 | **Problems panel** | `⇧⌘M`, or the error/warning counts in the status line. Click an entry to jump to it. Errors from the last Unreal build are listed too. |
 | **Source control** | `⌃⇧G`. Changed files with status, click for a diff (syntax highlighted), stage/unstage per file or all, discard (with confirmation), commit (`⌘↩`, commits all when nothing is staged), pull, push, ahead/behind counts. |
 | **Editing** | `⌘/` toggle comment · `⌥↑/↓` move line · `⇧⌥↑/↓` duplicate line · `⇧⌘K` delete line · `⌘D` select next occurrence · `⌥⌘↑/↓` add cursor · `⌘F` / `⌥⌘F` find and replace. Trim trailing whitespace and insert a final newline on save. |
@@ -47,7 +47,7 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | **Unreal Engine C++** | Open a folder with a `.uproject`: QStar finds its engine and offers to set up code completion (clangd with the compile database Unreal's build tool writes, so `UCLASS`, `UPROPERTY`, `GENERATED_BODY` and engine headers resolve). Unreal's macros and types get colors of their own, in every theme, plus an *Unreal* theme. Build, clean, generate project files and launch the editor from the palette, with build errors in Problems; attach the debugger to a running editor or game, or launch the editor under it. See [Unreal Engine](#unreal-engine). |
 | **Inline git changes** | Click a change marker in the gutter (or `⌥F5` / `⇧⌥F5` for the next / previous change) to see what the last commit had there, with **Revert** to put it back (one undo step). |
 | **Unsaved changes** | Quitting, or closing a window, with unsaved files asks first: **Save All**, **Don't Save** or **Cancel** (Esc). |
-| **Updates** | QStar looks for a new release 10 seconds after launch and every 6 hours. When there is one, a notice and the status bar offer **Update**: a Homebrew install updates through `brew upgrade`, any other copy downloads the release and checks its SHA-256 before replacing itself (on Windows, QStar.exe is swapped for the release's after its checksum and version are checked). **Restart** reopens your windows as they were (it waits while files have unsaved changes). QStar → Check for Updates… checks now; Settings → Updates turns automatic checks off. |
+| **Updates** | QStar looks for a new release 10 seconds after launch and every 6 hours. When there is one, QStar installs it in the background and offers **Restart** (the next launch uses it either way); with Settings → Updates → *Install updates automatically* off, a notice and the status bar offer **Update** instead. Either way a Homebrew install updates through `brew upgrade`, any other copy downloads the release and checks its SHA-256 before replacing itself (on Windows, QStar.exe is swapped for the release's after its checksum and version are checked). **Restart** reopens your windows as they were (it waits while files have unsaved changes). QStar → Check for Updates… checks now; Settings → Updates turns automatic checks off. |
 | **Settings Sync** | Settings → Sync. Settings and custom themes follow you to every Mac signed in to your iCloud account (through iCloud Drive). API keys stay on each Mac. |
 | **`qstar` terminal command** | QStar menu → *Install 'qstar' Command in PATH* (or the palette). Then `qstar .` opens the current folder, `qstar file.py:12:5` opens at a line and column, `qstar -n` opens a new window, `qstar notes.md` opens a tab for a file that doesn't exist yet, `qstar --help` lists everything. Installs to `/usr/local/bin` (macOS asks for your password), or on Windows as `qstar.cmd` in your WindowsApps folder (already on PATH), and never overwrites someone else's `qstar`. |
 | **Command palette / quick open** | `⌘P` for files (fuzzy), `>` for commands, `@` for symbols, `:` to go to a line. `⇧⌘P` opens directly into commands. |
@@ -207,8 +207,8 @@ On Windows and Linux, `⌘` is Ctrl and `⌥` is Alt (QStar's own labels say so 
   "custom_theme": { "dark": true, "background": "#0e0f13", "accent": "#8ab4ff", "...": "..." },
   "accent": "",                    // "" = theme accent, or a hex like "#4fd8b8"
   "editor_font": "JetBrains Mono",
-  "font_size": 13.0,
-  "terminal_font_size": 13.0,
+  "font_size": 14.0,
+  "terminal_font_size": 14.0,
   "line_numbers": true,
   "file_icons": "tags",            // "tags" | "icons"
   "tab_size": 4,                   // default; each file's own indentation is detected
@@ -227,7 +227,8 @@ On Windows and Linux, `⌘` is Ctrl and `⌥` is Alt (QStar's own labels say so 
     "path_intellisense": true, "editorconfig": true
   },
   "sync": false,                   // share settings and themes through iCloud Drive
-  "check_for_updates": true,       // look for new releases (install only when you choose)
+  "check_for_updates": true,       // look for new releases shortly after launch and every 6 hours
+  "auto_update": true,             // install them right away, in the background
   "disabled_user_extensions": [],  // your extensions that are installed but off
   "remote_exclude": ["node_modules", "target", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".cache"],
   "collab_name": "",               // name shown in Live Share (defaults to your login name)
@@ -403,6 +404,7 @@ src/
   devcontainer.rs  devcontainer.json parsing, docker build/run/exec
   collab.rs        Live Share: CRDT documents (yrs) and the TCP host/guest protocol
   workspace_prompt.rs  pickers and text prompts in the palette
+  workspace_code.rs    find references, rename, quick fixes, parameter hints
   workspace_plugins.rs user extensions in the window (palette, keys, hooks, actions)
   workspace_remote.rs  SSH and dev container sessions (terminals, Run, status bar)
   workspace_collab.rs  Live Share sessions (sharing, joining, syncing editors)
