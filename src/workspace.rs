@@ -618,7 +618,9 @@ impl Workspace {
                     this.git.update(cx, |g, cx| g.refresh(cx));
                     this.ext_schedule_todo_scan(cx);
                 }
+                ExplorerEvent::Created(..) => this.remote_mirror_change(event.clone(), cx),
                 ExplorerEvent::Deleted(path) => {
+                    this.remote_mirror_change(event.clone(), cx);
                     let gone: Vec<usize> = this
                         .buffers
                         .iter()
@@ -631,6 +633,7 @@ impl Workspace {
                     }
                 }
                 ExplorerEvent::Renamed(from, to) => {
+                    this.remote_mirror_change(event.clone(), cx);
                     for b in this.buffers.iter_mut() {
                         if let Some(p) = &b.path {
                             if let Ok(rest) = p.strip_prefix(from) {

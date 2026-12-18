@@ -442,6 +442,40 @@ impl SshTarget {
         }
     }
 
+    /// Run a POSIX `sh` script on the server. Blocking.
+    fn run_sh(&self, script: &str) -> Result<String, String> {
+        run(Command::new(ssh_bin()).args(ssh_args(&self.host, self.port, true)).arg(format!("sh -c {}", sh_quote(script))).stdin(Stdio::null()))
+    }
+
+    /// A file or folder was renamed (or moved) in the mirror: do the same
+    /// on the server. Blocking.
+    pub fn rename_on_server(&self, from: &Path, to: &Path) -> Result<(), String> {
+        let from = self.remote_path(from).ok_or("it isn't in the remote folder")?;
+        let to = self.remote_path(to).ok_or("it isn't in the remote folder")?;
+        self.run_sh(&rename_script(&from, &to)).map(|_| ())
+    }
+
+    /// A file or folder was moved to the Trash in the mirror: move it to
+    /// the server's Trash too, where it can be restored. Blocking.
+    pub fn trash_on_server(&self, local: &Path) -> Result<(), String> {
+        let remote = self.remote_path(local).ok_or("it isn't in the remote folder")?;
+        if remote.trim_end_matches('/') == self.remote_dir.trim_end_matches('/') {
+            return Err("that's the whole remote folder".into());
+        }
+        self.run_sh(&trash_script(&remote)).map(|_| ())
+    }
+
+    /// A new file or folder was made in the mirror: make it on the server.
+    /// Blocking.
+    pub fn create_on_server(&self, local: &Path, folder: bool) -> Result<(), String> {
+        if folder {
+            let remote = self.remote_path(local).ok_or("it isn't in the remote folder")?;
+            self.run_sh(&format!("mkdir -p -- {}", sh_quote(&remote))).map(|_| ())
+        } else {
+            self.push_file(local)
+        }
+    }
+
     /// Upload everything changed locally (never deletes on the server),
     /// including saves that failed earlier. Blocking.
     pub fn push_all(&self, exclude: &[String]) -> Result<(), String> {
@@ -528,6 +562,34 @@ pub fn upload_script(remote: &str, len: usize) -> String {
         p = sh_quote(parent),
         t = sh_quote_keep_dollar(&tmp),
         f = sh_quote(remote),
+    )
+}
+
+/// Rename on the server, refusing to replace something already there.
+pub fn rename_script(from: &str, to: &str) -> String {
+    let parent = to.rsplit_once('/').map(|(p, _)| p).filter(|p| !p.is_empty()).unwrap_or("/");
+    format!(
+        "set -e; [ -e {t} ] && [ ! {f} -ef {t} ] && {{ echo \"{name} already exists on the server\" >&2; exit 1; }}; mkdir -p -- {p}; mv -- {f} {t}",
+        f = sh_quote(from),
+        t = sh_quote(to),
+        p = sh_quote(parent),
+        name = to.rsplit('/').next().unwrap_or(to).replace(['"', '\\', '$', '`'], ""),
+    )
+}
+
+/// Move a path into the server's Trash (the freedesktop.org one that Linux
+/// file managers restore from), with a `.trashinfo` saying where it was.
+pub fn trash_script(remote: &str) -> String {
+    let name = remote.trim_end_matches('/').rsplit('/').next().unwrap_or("item");
+    format!(
+        "set -e; src={src}; [ -e \"$src\" ] || [ -L \"$src\" ] || exit 0; \
+         d=\"${{XDG_DATA_HOME:-$HOME/.local/share}}/Trash\"; mkdir -p \"$d/files\" \"$d/info\"; \
+         base={name}; n=\"$base\"; i=2; \
+         while [ -e \"$d/files/$n\" ] || [ -e \"$d/info/$n.trashinfo\" ]; do n=\"$base $i\"; i=$((i+1)); done; \
+         printf '[Trash Info]\\nPath=%s\\nDeletionDate=%s\\n' \"$src\" \"$(date +%Y-%m-%dT%H:%M:%S)\" > \"$d/info/$n.trashinfo\"; \
+         mv -- \"$src\" \"$d/files/$n\"",
+        src = sh_quote(remote),
+        name = sh_quote(name),
     )
 }
 
@@ -688,6 +750,42 @@ mod tests {
         let dir = path.trim_end_matches("%C").to_lowercase();
         assert!(cfg.lines().any(|l| l.starts_with("controlpath ") && l.contains(dir.trim_end_matches('/'))), "{cfg}");
         assert!(cfg.contains("controlmaster auto") && cfg.contains("port 2222"), "{cfg}");
+    }
+
+    #[test]
+    fn rename_and_trash_scripts_in_a_real_shell() {
+        let base = std::env::temp_dir().join(format!("qstar-rtrash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let proj = base.join("my proj");
+        std::fs::create_dir_all(proj.join("src")).unwrap();
+        std::fs::write(proj.join("src/a b.txt"), "a").unwrap();
+        std::fs::write(proj.join("taken.txt"), "t").unwrap();
+        let sh = |script: String| {
+            let out = Command::new("sh").arg("-c").arg(script).env("HOME", &base).env_remove("XDG_DATA_HOME").output().unwrap();
+            (out.status.success(), String::from_utf8_lossy(&out.stderr).to_string())
+        };
+        let p = |rel: &str| proj.join(rel).to_string_lossy().to_string();
+        // Rename into a new folder.
+        assert!(sh(rename_script(&p("src/a b.txt"), &p("lib/it's.txt"))).0);
+        assert_eq!(std::fs::read_to_string(proj.join("lib/it's.txt")).unwrap(), "a");
+        // Never over something already there.
+        let (ok, err) = sh(rename_script(&p("lib/it's.txt"), &p("taken.txt")));
+        assert!(!ok && err.contains("taken.txt already exists"), "{err}");
+        assert_eq!(std::fs::read_to_string(proj.join("taken.txt")).unwrap(), "t");
+        // Trash twice under the same name: both kept, with their origin.
+        assert!(sh(trash_script(&p("taken.txt"))).0);
+        std::fs::write(proj.join("taken.txt"), "t2").unwrap();
+        assert!(sh(trash_script(&p("taken.txt"))).0);
+        let trash = base.join(".local/share/Trash");
+        assert_eq!(std::fs::read_to_string(trash.join("files/taken.txt")).unwrap(), "t");
+        assert_eq!(std::fs::read_to_string(trash.join("files/taken.txt 2")).unwrap(), "t2");
+        let info = std::fs::read_to_string(trash.join("info/taken.txt.trashinfo")).unwrap();
+        assert!(info.starts_with("[Trash Info]\nPath=") && info.contains(&p("taken.txt")) && info.contains("DeletionDate="), "{info}");
+        // A folder, and something already gone.
+        assert!(sh(trash_script(&p("lib"))).0);
+        assert!(trash.join("files/lib/it's.txt").is_file() && !proj.join("lib").exists());
+        assert!(sh(trash_script(&p("nothing-here"))).0);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

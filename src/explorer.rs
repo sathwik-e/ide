@@ -28,6 +28,7 @@ struct Row {
     is_dir: bool,
 }
 
+#[derive(Clone, Debug)]
 pub enum ExplorerEvent {
     Open(PathBuf),
     OpenTerminalAt(PathBuf),
@@ -35,6 +36,8 @@ pub enum ExplorerEvent {
     FilesChanged(Vec<PathBuf>),
     Deleted(PathBuf),
     Renamed(PathBuf, PathBuf),
+    /// A new file (false) or folder (true) was made.
+    Created(PathBuf, bool),
 }
 
 impl EventEmitter<ExplorerEvent> for Explorer {}
@@ -50,6 +53,9 @@ pub struct Explorer {
     focus_handle: FocusHandle,
     _watcher: Option<notify::RecommendedWatcher>,
     _watch_task: Option<Task<()>>,
+    /// The server, when the folder is a Remote SSH mirror: deletes go to
+    /// its Trash too.
+    remote: Option<String>,
 }
 
 const HIDDEN: &[&str] = &[".git", ".DS_Store", ".hg", ".svn", ".localized", "Icon\r", ".Spotlight-V100", ".Trashes", ".fseventsd"];
@@ -90,6 +96,7 @@ impl Explorer {
             focus_handle: cx.focus_handle(),
             _watcher: None,
             _watch_task: None,
+            remote: None,
         }
     }
 
@@ -265,6 +272,7 @@ impl Explorer {
                 if result.is_ok() {
                     this.rebuild();
                     this.selected = Some(path.clone());
+                    cx.emit(ExplorerEvent::Created(path.clone(), folder));
                     if !folder {
                         cx.emit(ExplorerEvent::Open(path));
                     }
@@ -280,13 +288,20 @@ impl Explorer {
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        prompt_text("Rename", &current, window, cx, move |name, _, cx| {
+        prompt_text("Rename", &current, window, cx, move |name, window, cx| {
             let name = name.trim();
             if name.is_empty() {
                 return;
             }
             let Some(parent) = path.parent() else { return };
             let to = parent.join(name);
+            // Renaming over another file would replace it (only a change of
+            // case is the same file on macOS).
+            let same = to.file_name().zip(path.file_name()).is_some_and(|(a, b)| a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()));
+            if to != path && to.exists() && !same {
+                window.push_notification(format!("\u{201c}{name}\u{201d} already exists here."), cx);
+                return;
+            }
             if to != path && std::fs::rename(&path, &to).is_ok() {
                 explorer.update(cx, |this, cx| {
                     this.rebuild();
@@ -304,12 +319,16 @@ impl Explorer {
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
+        let description = match &self.remote {
+            Some(host) => format!("It also goes to the Trash on {host} (~/.local/share/Trash). You can restore it from either."),
+            None => "You can restore it from the Trash.".to_string(),
+        };
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let path = path.clone();
             let explorer = explorer.clone();
             dialog
                 .title(format!("Move “{name}” to Trash?"))
-                .description("You can restore it from the Trash.")
+                .description(description.clone())
                 .confirm()
                 .ok_text("Move to Trash")
                 .ok_variant(ButtonVariant::Danger)
@@ -324,6 +343,11 @@ impl Explorer {
                     true
                 })
         });
+    }
+
+    /// Name the server whose folder this is (None for a local folder).
+    pub fn set_remote(&mut self, host: Option<String>) {
+        self.remote = host;
     }
 
     fn relative(&self, path: &Path) -> String {

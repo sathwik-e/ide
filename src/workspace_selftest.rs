@@ -676,6 +676,33 @@ impl Workspace {
                 started && changed && pulled && mine == "v3 saved offline\n" && theirs == "v3 saved offline\n" && new_here == "hi\n" && crate::remote::pending(&mirror).is_empty(),
                 format!("back online, the kept save goes up before the pull, and new files come down (started {started} {out}; here {mine:?}, server {theirs:?}, new.txt {new_here:?})"),
             ));
+
+            // The file list's rename, new file/folder and Move to Trash reach the server.
+            use crate::explorer::ExplorerEvent as E;
+            let emit = |this: &WeakEntity<Workspace>, cx: &mut AsyncWindowContext, e: E| {
+                let _ = this.update(cx, |w, cx| w.explorer.update(cx, |_, cx| cx.emit(e)));
+            };
+            let _ = std::fs::rename(mirror.join("new.txt"), mirror.join("it's renamed.txt"));
+            emit(&this, cx, E::Renamed(mirror.join("new.txt"), mirror.join("it's renamed.txt")));
+            let _ = std::fs::create_dir_all(mirror.join("made"));
+            emit(&this, cx, E::Created(mirror.join("made"), true));
+            let _ = std::fs::write(mirror.join("made/empty.py"), "");
+            emit(&this, cx, E::Created(mirror.join("made/empty.py"), false));
+            let synced = until(&this, cx, 20, |w| w.remote.pushing == 0).await;
+            let (_, listing) = on_server(&format!("cd {} && ls -1 . made", q(&dir)));
+            let renamed = listing.lines().any(|l| l == "it's renamed.txt") && !listing.lines().any(|l| l == "new.txt");
+            let made = listing.contains("made:\nempty.py");
+            report.push((synced && renamed && made, format!("renaming and new files and folders in the file list happen on the server too ({listing:?})")));
+            let _ = std::fs::remove_file(mirror.join("it's renamed.txt"));
+            emit(&this, cx, E::Deleted(mirror.join("it's renamed.txt")));
+            let synced = until(&this, cx, 20, |w| w.remote.pushing == 0).await;
+            let (gone, _) = on_server(&format!("test ! -e {}", q(&format!("{dir}/it's renamed.txt"))));
+            let (_, trashed) = on_server("cat \"${XDG_DATA_HOME:-$HOME/.local/share}/Trash/files/it's renamed.txt\"");
+            report.push((synced && gone && trashed == "hi\n", format!("Move to Trash moves it to the server's Trash, not away for good (gone {gone}, in Trash {trashed:?})")));
+            let _ = this.update_in(cx, |w, window, cx| w.pull_from_host(window, cx));
+            let pulled = until(&this, cx, 60, |w| w.remote.busy.is_none()).await;
+            let back = mirror.join("it's renamed.txt").exists() || mirror.join("new.txt").exists();
+            report.push((pulled && !back && mirror.join("made/empty.py").is_file(), format!("a pull afterwards agrees with the file list (deleted file back: {back})")));
             finish(report, cx);
 
             fn finish(report: Vec<(bool, String)>, cx: &mut AsyncWindowContext) {
