@@ -752,6 +752,8 @@ mod tests {
         assert!(cfg.contains("controlmaster auto") && cfg.contains("port 2222"), "{cfg}");
     }
 
+    // The scripts run on the server (POSIX paths and sh).
+    #[cfg(unix)]
     #[test]
     fn rename_and_trash_scripts_in_a_real_shell() {
         let base = std::env::temp_dir().join(format!("qstar-rtrash-{}", std::process::id()));

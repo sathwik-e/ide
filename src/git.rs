@@ -1503,6 +1503,8 @@ refs/remotes/origin/wip\u{1f} \u{1f}5 days ago\u{1f}WIP\n";
         git(&["config", "user.email", "t@example.com"]);
         git(&["config", "user.name", "T"]);
         git(&["config", "commit.gpgsign", "false"]);
+        // Git for Windows checks files out with CRLF by default.
+        git(&["config", "core.autocrlf", "false"]);
         std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
         git(&["add", "-A"]);
         git(&["commit", "-qm", "first"]);
