@@ -405,6 +405,8 @@ impl SharedSession {
 #[serde(default)]
 pub struct Session {
     pub recent: Vec<PathBuf>,
+    /// Folders added beside each opened folder (multi-folder workspaces).
+    pub workspace_folders: std::collections::BTreeMap<String, Vec<PathBuf>>,
     pub last_folder: Option<PathBuf>,
     /// Open tabs per folder, restored when the folder is opened again.
     pub tabs: std::collections::BTreeMap<String, Vec<PathBuf>>,

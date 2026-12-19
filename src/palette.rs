@@ -1,7 +1,7 @@
 //! One overlay for everything you'd otherwise click through menus for:
 //! type to fuzzy-find files, `>` for commands, `:` to go to a line.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::component::{
     ActiveTheme as _,
@@ -92,6 +92,8 @@ pub struct Palette {
     tasks: Option<Vec<ProjectTask>>,
     prompt: Option<Prompt>,
     items: Vec<Item>,
+    /// Added workspace folders: files listed as "name/…" open from `folder`.
+    folders: Vec<(String, PathBuf)>,
     selected: usize,
     scroll: UniformListScrollHandle,
     matcher: Matcher,
@@ -137,6 +139,7 @@ impl Palette {
             tasks,
             prompt: None,
             items: Vec::new(),
+            folders: Vec::new(),
             selected: 0,
             scroll: UniformListScrollHandle::new(),
             matcher: Matcher::new(Config::DEFAULT.match_paths()),
@@ -170,6 +173,10 @@ impl Palette {
     /// The choices of a prompt (for self-tests).
     pub fn prompt_labels(&self) -> Vec<String> {
         self.tasks.as_ref().map(|t| t.iter().map(|i| i.label.clone()).collect()).unwrap_or_default()
+    }
+
+    pub fn set_folders(&mut self, folders: Vec<(String, PathBuf)>) {
+        self.folders = folders;
     }
 
     pub fn input(&self) -> Entity<InputState> {
@@ -271,7 +278,7 @@ impl Palette {
             Item::File { rel } => {
                 if let Some(root) = &self.root {
                     let (_, at) = split_line(self.input.read(cx).value().trim());
-                    cx.emit(PaletteEvent::OpenFile(root.join(rel), at));
+                    cx.emit(PaletteEvent::OpenFile(resolve_file(root, &self.folders, &rel), at));
                 }
             }
             Item::Command { ix } => {
@@ -511,5 +518,40 @@ mod line_tests {
         assert_eq!(split_line("cart.py:"), ("cart.py:", None));
         assert_eq!(split_line("a:b:7"), ("a:b", Some((7, 1))));
         assert_eq!(split_line(":7"), (":7", None));
+    }
+}
+
+/// The file a Quick Open entry names: "name/…" in an added folder called
+/// `name` (when that file exists there), else under the root.
+pub fn resolve_file(root: &Path, folders: &[(String, PathBuf)], rel: &str) -> PathBuf {
+    for (name, folder) in folders {
+        if let Some(rest) = rel.strip_prefix(name.as_str()).and_then(|r| r.strip_prefix('/')) {
+            let p = folder.join(rest);
+            if p.is_file() {
+                return p;
+            }
+        }
+    }
+    root.join(rel)
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn quick_open_finds_files_in_added_folders() {
+        let dir = std::env::temp_dir().join(format!("qstar-palfolders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("app/src")).unwrap();
+        std::fs::create_dir_all(dir.join("lib/src")).unwrap();
+        std::fs::write(dir.join("lib/src/a.rs"), "").unwrap();
+        std::fs::write(dir.join("app/src/b.rs"), "").unwrap();
+        let folders = vec![("lib".to_string(), dir.join("lib"))];
+        assert_eq!(resolve_file(&dir.join("app"), &folders, "lib/src/a.rs"), dir.join("lib/src/a.rs"));
+        assert_eq!(resolve_file(&dir.join("app"), &folders, "src/b.rs"), dir.join("app/src/b.rs"));
+        // A root folder of the same name wins when the added one lacks the file.
+        assert_eq!(resolve_file(&dir.join("app"), &folders, "lib/x.rs"), dir.join("app/lib/x.rs"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

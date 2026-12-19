@@ -26,10 +26,14 @@ struct Row {
     name: SharedString,
     depth: usize,
     is_dir: bool,
+    /// A workspace folder's own row (only when there are several).
+    header: bool,
 }
 
 #[derive(Clone, Debug)]
 pub enum ExplorerEvent {
+    /// "Remove Folder from Workspace" on an added folder.
+    RemoveFolder(PathBuf),
     Open(PathBuf),
     OpenTerminalAt(PathBuf),
     OpenLive(PathBuf),
@@ -44,6 +48,8 @@ impl EventEmitter<ExplorerEvent> for Explorer {}
 
 pub struct Explorer {
     root: Option<PathBuf>,
+    /// Folders added to the workspace beside the root.
+    extra: Vec<PathBuf>,
     expanded: HashSet<PathBuf>,
     rows: Vec<Row>,
     selected: Option<PathBuf>,
@@ -87,6 +93,7 @@ impl Explorer {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             root: None,
+            extra: Vec::new(),
             expanded: HashSet::new(),
             rows: Vec::new(),
             selected: None,
@@ -104,9 +111,46 @@ impl Explorer {
         self.root.as_ref()
     }
 
+    /// The root, then the added folders.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        self.root.iter().chain(self.extra.iter()).cloned().collect()
+    }
+
+    /// Set the folders added beside the root (watched and listed too).
+    pub fn set_extra(&mut self, extra: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if let Some(w) = self._watcher.as_mut() {
+            for old in self.extra.iter().filter(|f| !extra.contains(f)) {
+                let _ = w.unwatch(old);
+            }
+            for new in extra.iter().filter(|f| !self.extra.contains(f)) {
+                let _ = w.watch(new, RecursiveMode::Recursive);
+            }
+        }
+        for new in extra.iter().filter(|f| !self.extra.contains(f)) {
+            self.expanded.insert(new.clone());
+        }
+        self.extra = extra;
+        self.rebuild();
+        cx.notify();
+    }
+
+    /// Each row's name, and whether it's a folder section (for self-tests).
+    pub fn row_names(&self) -> Vec<(String, bool)> {
+        self.rows.iter().map(|r| (r.name.to_string(), r.header)).collect()
+    }
+
+    /// Whether `path` is one of the workspace's folders.
+    fn is_folder(&self, path: &Path) -> bool {
+        self.root.as_deref() == Some(path) || self.extra.iter().any(|f| f == path)
+    }
+
     pub fn set_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
         self.root = root.clone();
+        self.extra.clear();
         self.expanded.clear();
+        if let Some(r) = &root {
+            self.expanded.insert(r.clone());
+        }
         self.selected = None;
         self._watcher = None;
         self._watch_task = None;
@@ -159,7 +203,18 @@ impl Explorer {
         let Some(root) = self.root.clone() else {
             return;
         };
-        self.push_children(&root, 0);
+        if self.extra.is_empty() {
+            self.push_children(&root, 0);
+            return;
+        }
+        for folder in self.folders() {
+            let name = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| folder.to_string_lossy().to_string());
+            let expanded = self.expanded.contains(&folder);
+            self.rows.push(Row { path: folder.clone(), name: name.into(), depth: 0, is_dir: true, header: true });
+            if expanded {
+                self.push_children(&folder, 1);
+            }
+        }
     }
 
     fn push_children(&mut self, dir: &Path, depth: usize) {
@@ -170,6 +225,7 @@ impl Explorer {
                 name: name.into(),
                 depth,
                 is_dir,
+                header: false,
             });
             if expanded {
                 self.push_children(&path, depth + 1);
@@ -183,9 +239,10 @@ impl Explorer {
         }
         self.active_file = path.clone();
         // Reveal the active file: expand its ancestors and scroll to it.
-        if let (Some(path), Some(root)) = (path, self.root.clone()) {
+        let folder = path.as_ref().and_then(|p| self.folders().into_iter().filter(|f| p.starts_with(f)).max_by_key(|f| f.as_os_str().len()));
+        if let (Some(path), Some(root)) = (path, folder) {
             if path.starts_with(&root) {
-                let mut changed = false;
+                let mut changed = !self.extra.is_empty() && self.expanded.insert(root.clone());
                 let mut p = path.parent();
                 while let Some(dir) = p {
                     if dir == root {
@@ -351,9 +408,11 @@ impl Explorer {
     }
 
     fn relative(&self, path: &Path) -> String {
-        self.root
-            .as_ref()
-            .and_then(|r| path.strip_prefix(r).ok())
+        self.folders()
+            .into_iter()
+            .filter(|f| path.starts_with(f))
+            .max_by_key(|f| f.as_os_str().len())
+            .and_then(|r| path.strip_prefix(&r).ok().map(Path::to_path_buf))
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_else(|| path.to_string_lossy().to_string())
     }
@@ -459,6 +518,14 @@ impl Render for Explorer {
                                     v.update(cx, |this, cx| this.prompt_new(true, t.clone(), window, cx))
                                 },
                             ));
+                            let header = target.as_ref().is_some_and(|p| view.read(cx).is_folder(p));
+                            let added = target.as_ref().is_some_and(|p| view.read(cx).extra.contains(p));
+                            if added && let Some(p) = target.clone() {
+                                let v = view.clone();
+                                menu = menu.separator().item(PopupMenuItem::new("Remove Folder from Workspace").on_click(
+                                    move |_, _, cx| v.update(cx, |_, cx| cx.emit(ExplorerEvent::RemoveFolder(p.clone()))),
+                                ));
+                            }
                             if let Some(path) = target {
                                 let is_html = path
                                     .extension()
@@ -472,21 +539,23 @@ impl Render for Explorer {
                                         move |_, _, cx| v.update(cx, |_, cx| cx.emit(ExplorerEvent::OpenLive(p.clone()))),
                                     ));
                                 }
-                                menu = menu.separator();
-                                let p = path.clone();
-                                let v = view.clone();
-                                menu = menu.item(PopupMenuItem::new("Rename…").on_click(
-                                    move |_, window, cx| {
-                                        v.update(cx, |this, cx| this.prompt_rename(p.clone(), window, cx))
-                                    },
-                                ));
-                                let p = path.clone();
-                                let v = view.clone();
-                                menu = menu.item(PopupMenuItem::new("Move to Trash").on_click(
-                                    move |_, window, cx| {
-                                        v.update(cx, |this, cx| this.confirm_delete(p.clone(), window, cx))
-                                    },
-                                ));
+                                if !header {
+                                    menu = menu.separator();
+                                    let p = path.clone();
+                                    let v = view.clone();
+                                    menu = menu.item(PopupMenuItem::new("Rename…").on_click(
+                                        move |_, window, cx| {
+                                            v.update(cx, |this, cx| this.prompt_rename(p.clone(), window, cx))
+                                        },
+                                    ));
+                                    let p = path.clone();
+                                    let v = view.clone();
+                                    menu = menu.item(PopupMenuItem::new("Move to Trash").on_click(
+                                        move |_, window, cx| {
+                                            v.update(cx, |this, cx| this.confirm_delete(p.clone(), window, cx))
+                                        },
+                                    ));
+                                }
                                 menu = menu.separator();
                                 let p = path.clone();
                                 menu = menu.item(PopupMenuItem::new("Copy Path").on_click(
@@ -599,6 +668,7 @@ impl Render for Explorer {
                                                             .min_w_0()
                                                             .truncate()
                                                             .when(row.is_dir && !use_icons, |d| d.font_weight(FontWeight::MEDIUM))
+                                                            .when(row.header, |d| d.font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground))
                                                             .child(row.name.clone()),
                                                     ),
                                             )

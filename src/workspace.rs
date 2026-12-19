@@ -57,6 +57,8 @@ mod notebook_glue;
 mod dbgmore_glue;
 #[path = "workspace_github.rs"]
 mod github_glue;
+#[path = "workspace_folders.rs"]
+mod folders_glue;
 #[path = "workspace_code.rs"]
 mod code_glue;
 #[path = "workspace_plugins.rs"]
@@ -647,6 +649,7 @@ impl Workspace {
                     this.new_terminal(Some(dir.clone()), window, cx);
                 }
                 ExplorerEvent::OpenLive(path) => this.start_live(Some(path.clone()), window, cx),
+                ExplorerEvent::RemoveFolder(path) => this.remove_folder(path.clone(), cx),
                 ExplorerEvent::FilesChanged(paths) => {
                     this.branch = this.root(cx).as_deref().and_then(read_branch);
                     this.reindex(cx);
@@ -884,6 +887,10 @@ impl Workspace {
                 this.github_selftest(window, cx);
                 return;
             }
+            if restore && std::env::args().any(|a| a == "--selftest-folders") {
+                this.folders_selftest(window, cx);
+                return;
+            }
             if restore && std::env::args().any(|a| a == "--selftest-java") {
                 this.java_selftest(window, cx);
                 return;
@@ -997,6 +1004,7 @@ impl Workspace {
         self.explorer
             .update(cx, |e, cx| e.set_root(root.clone(), cx));
         self.search.update(cx, |s, cx| s.set_root(root.clone(), cx));
+        self.folders_restore(cx);
         self.live = None;
         if let Some(r) = &root {
             self.session.borrow_mut().push_recent(r.clone());
@@ -1037,7 +1045,16 @@ impl Workspace {
 
     fn reindex(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.root(cx) else { return };
-        let task = cx.background_spawn(async move { walk_files(&root) });
+        let aliases = self.folder_aliases(cx);
+        let task = cx.background_spawn(async move {
+            let mut files = walk_files(&root);
+            // Added folders' files are listed as "folder/…".
+            for (name, folder) in aliases {
+                files.extend(walk_files(&folder).into_iter().map(|rel| format!("{name}/{rel}")));
+            }
+            files.truncate(150_000);
+            files
+        });
         self._index_task = Some(cx.spawn(async move |this, cx| {
             let files = task.await;
             let _ = this.update(cx, |this, _| {
@@ -1184,7 +1201,7 @@ impl Workspace {
         }
         let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
         let (Some(path), Some(_)) = (b.path.clone(), b.editor()) else { return };
-        if b.doc.is_some() || !path.starts_with(&root) {
+        if b.doc.is_some() || !self.in_workspace(&path, cx) {
             return;
         }
         let language = b.language.clone();
@@ -1214,6 +1231,7 @@ impl Workspace {
                         };
                         match result {
                             Ok(client) => {
+                                this.folders_tell_server(&client, cx);
                                 this.lsp.insert(name, LspEntry::Ready(client.clone()));
                                 for id in waiting {
                                     this.open_document(id, client.clone(), window, cx);
@@ -2696,6 +2714,7 @@ impl Workspace {
         c.extend(minimap_glue::commands());
         c.extend(notebook_glue::commands());
         c.extend(github_glue::commands());
+        c.extend(folders_glue::commands());
         c.extend(split_glue::commands());
         c.extend(debug_glue::commands());
         c.extend(plugins_glue::commands());
@@ -2721,6 +2740,7 @@ impl Workspace {
     fn open_palette(&mut self, initial: &str, window: &mut Window, cx: &mut Context<Self>) {
         let root = self.root(cx);
         let files = self.files_index.clone();
+        let aliases = self.folder_aliases(cx);
         let commands = self.commands(cx);
         let symbols = self
             .active
@@ -2738,6 +2758,7 @@ impl Workspace {
         let initial = if task_list.is_some() { String::new() } else { initial.to_string() };
         let palette = cx.new(|cx| {
             let mut p = Palette::new(&initial, root, files, commands, symbols, task_list, window, cx);
+            p.set_folders(aliases);
             if let Some(prompt) = prompt {
                 p.set_prompt(prompt, window, cx);
             }
@@ -4491,6 +4512,7 @@ impl Render for Workspace {
         let root = self.minimap_actions(root, cx);
         let root = self.notebook_actions(root, cx);
         let root = self.github_actions(root, cx);
+        let root = self.folders_actions(root, cx);
         let root = root
             .on_action(cx.listener(|this, _: &RunTestAtCursor, window, cx| this.run_tests(false, window, cx)))
             .on_action(cx.listener(|this, _: &RunTestsInFile, window, cx| this.run_tests(true, window, cx)));

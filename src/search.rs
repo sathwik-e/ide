@@ -27,6 +27,8 @@ struct FileHits {
 
 pub struct SearchPanel {
     root: Option<PathBuf>,
+    /// Folders added to the workspace beside the root.
+    extra: Vec<PathBuf>,
     query: Entity<InputState>,
     results: Vec<FileHits>,
     total: usize,
@@ -46,6 +48,7 @@ impl SearchPanel {
         });
         Self {
             root: None,
+            extra: Vec::new(),
             query,
             results: Vec::new(),
             total: 0,
@@ -55,11 +58,22 @@ impl SearchPanel {
         }
     }
 
+    pub fn set_extra(&mut self, extra: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.extra = extra;
+        self.run(cx);
+    }
+
     pub fn set_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
         self.root = root;
+        self.extra.clear();
         self.results.clear();
         self.total = 0;
         cx.notify();
+    }
+
+    /// The files with hits, as listed (for self-tests).
+    pub fn result_files(&self) -> Vec<String> {
+        self.results.iter().map(|r| r.rel.clone()).collect()
     }
 
     pub fn input(&self) -> Entity<InputState> {
@@ -69,6 +83,7 @@ impl SearchPanel {
     fn run(&mut self, cx: &mut Context<Self>) {
         let needle = self.query.read(cx).value().to_string();
         let Some(root) = self.root.clone() else { return };
+        let extra = self.extra.clone();
         if needle.len() < 2 {
             self.results.clear();
             self.total = 0;
@@ -86,7 +101,12 @@ impl SearchPanel {
             let lower = needle.to_lowercase();
             let mut out = Vec::new();
             let mut total = 0;
-            for entry in ignore::WalkBuilder::new(&root).hidden(false).build().flatten() {
+            // Added folders' files show as "folder/…".
+            let mut walk = ignore::WalkBuilder::new(&root);
+            for f in &extra {
+                walk.add(f);
+            }
+            for entry in walk.hidden(false).build().flatten() {
                 if total >= MAX_HITS {
                     break;
                 }
@@ -118,11 +138,13 @@ impl SearchPanel {
                     }
                 }
                 if !lines.is_empty() {
-                    let rel = path
-                        .strip_prefix(&root)
-                        .unwrap_or(path)
-                        .to_string_lossy()
-                        .to_string();
+                    let rel = match extra.iter().filter(|f| path.starts_with(f)).max_by_key(|f| f.as_os_str().len()) {
+                        Some(f) if !f.starts_with(&root) || f.as_os_str().len() > root.as_os_str().len() => {
+                            let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                            format!("{name}/{}", path.strip_prefix(f).unwrap_or(path).to_string_lossy())
+                        }
+                        _ => path.strip_prefix(&root).unwrap_or(path).to_string_lossy().to_string(),
+                    };
                     out.push(FileHits {
                         path: path.to_path_buf(),
                         rel,
