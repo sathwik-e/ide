@@ -84,7 +84,11 @@ section[id] { scroll-margin-top: 72px; }
 .btn-small { height: 32px; padding: 0 14px; font-size: 13px; border-radius: 8px; }
 
 /* Hero */
-.hero { padding: 112px 0 0; }
+.hero { position: relative; padding: 112px 0 0; overflow: hidden; }
+@supports (overflow: clip) { .hero { overflow: visible; overflow-x: clip; } }
+.hero > .wrap, .hero > .shot { position: relative; z-index: 1; }
+#bh { position: absolute; z-index: 0; pointer-events: none; opacity: 0; transition: opacity 1.8s ease; }
+#bh.on { opacity: 1; }
 .eyebrow {
   margin: 0 0 22px;
   font: 400 13px/1 var(--mono); color: var(--muted);
