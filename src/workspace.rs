@@ -791,6 +791,10 @@ impl Workspace {
         // while macOS asks for folder access.
         cx.defer_in(window, move |this, window, cx| {
             this.show_load_reports(window, cx);
+            // Custom shortcuts (the keymap is shared: once is enough).
+            if !cx.has_global::<crate::keybindings::UserKeys>() {
+                this.keybindings_load(false, window, cx);
+            }
             // First launch: introduce QStar (once, in the first window only).
             // (Never during self-tests and benchmarks, which drive the window.)
             let scripted = std::env::args().any(|a| a.starts_with("--selftest") || a.starts_with("--bench"));
@@ -846,6 +850,10 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-git") {
                 this.git_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-keys") {
+                this.keys_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-nav") {
@@ -1438,6 +1446,18 @@ impl Workspace {
                         }))
                 })),
             )
+            .child(
+                h_flex()
+                    .mt_4()
+                    .justify_between()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child("Add, change or remove shortcuts in keybindings.json.")
+                    .child(Button::new("shortcuts-customize").small().label("Customize…").on_click(|_, window, cx| {
+                        window.close_dialog(cx);
+                        window.dispatch_action(Box::new(snippets_glue::OpenKeybindings), cx);
+                    })),
+            )
         });
     }
 
@@ -1691,7 +1711,7 @@ impl Workspace {
         );
     }
 
-    fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix >= self.buffers.len() {
             return;
         }
@@ -1806,7 +1826,7 @@ impl Workspace {
 
     /// Save buffer `ix`. Returns false if it needed a path and the user was
     /// prompted (the save then completes asynchronously).
-    fn save_buffer(&mut self, ix: usize, format: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn save_buffer(&mut self, ix: usize, format: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(buffer) = self.buffers.get(ix) else { return false };
         let Some(editor) = buffer.editor().cloned() else { return true };
         let id = buffer.id;
@@ -1913,6 +1933,9 @@ impl Workspace {
                 self.remote_on_saved(path, cx);
                 self.collab_on_saved(path);
                 self.snippets_saved(path, cx);
+                if path == crate::keybindings::path() {
+                    self.keybindings_load(true, window, cx);
+                }
                 self.plugins_hook(id, "save", window, cx);
                 if path == Settings::path() {
                     let settings = Settings::load();
@@ -2482,7 +2505,7 @@ impl Workspace {
 
     // -------------------------------------------------------------- palette
 
-    fn commands(&self, cx: &App) -> Vec<CommandEntry> {
+    pub(super) fn commands(&self, cx: &App) -> Vec<CommandEntry> {
         let ai_enabled = Settings::get(cx).ai.enabled;
         let mut c = vec![
             ("Run File", Some("cmd-r"), Box::new(RunFile) as Box<dyn Action>),
@@ -2551,8 +2574,12 @@ impl Workspace {
         let mut entries: Vec<CommandEntry> = c
             .into_iter()
             .map(|(label, keys, action)| CommandEntry {
+                // A shortcut from keybindings.json replaces the built-in one.
+                keys: match crate::keybindings::UserKeys::for_label(cx, label) {
+                    Some(user) => user.map(SharedString::from),
+                    None => keys.map(SharedString::from),
+                },
                 label: label.into(),
-                keys,
                 action,
             })
             .collect();

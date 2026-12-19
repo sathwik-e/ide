@@ -264,6 +264,20 @@ pub fn shortcut(binding: &'static str) -> &'static str {
     seen.entry(binding).or_insert_with(|| Box::leak(binding.replace("cmd-", "ctrl-").into_boxed_str()))
 }
 
+/// A string kept for the life of the app, once per distinct text (for APIs
+/// that want `&'static str`, like key parsing of user-chosen shortcuts).
+pub fn intern(text: &str) -> &'static str {
+    use std::{collections::HashSet, sync::Mutex};
+    static SEEN: std::sync::OnceLock<Mutex<HashSet<&'static str>>> = std::sync::OnceLock::new();
+    let mut seen = SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = seen.get(text) {
+        return s;
+    }
+    let s: &'static str = Box::leak(text.to_string().into_boxed_str());
+    seen.insert(s);
+    s
+}
+
 /// [`shortcut`] for a binding made at run time (an extension's).
 pub fn shortcut_in(binding: &str) -> String {
     if MAC { binding.to_string() } else { binding.replace("cmd-", "ctrl-") }

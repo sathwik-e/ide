@@ -179,7 +179,7 @@ fn scope_matches(scope: &str, language: &str) -> bool {
         )
 }
 
-fn strip_trailing_commas(text: &str) -> String {
+pub fn strip_trailing_commas(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let chars: Vec<char> = text.chars().collect();
     let mut in_str = false;

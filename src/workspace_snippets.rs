@@ -16,6 +16,7 @@ actions!(
         IncreaseUiSize,
         DecreaseUiSize,
         ResetUiSize,
+        OpenKeybindings,
     ]
 );
 
@@ -28,14 +29,17 @@ pub fn commands() -> Vec<(&'static str, Option<&'static str>, Box<dyn Action>)> 
         ("View: Increase Interface Size", None, Box::new(IncreaseUiSize)),
         ("View: Decrease Interface Size", None, Box::new(DecreaseUiSize)),
         ("View: Reset Interface Size", None, Box::new(ResetUiSize)),
+        ("Preferences: Keyboard Shortcuts (keybindings.json)", None, Box::new(OpenKeybindings)),
     ]
 }
 
 struct SnippetNotice;
+struct KeysNotice;
 
 impl Workspace {
     pub(super) fn snippets_actions(&self, root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         root.on_action(cx.listener(|this, _: &ConfigureSnippets, window, cx| this.configure_snippets(false, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenKeybindings, window, cx| this.open_keybindings(window, cx)))
             .on_action(cx.listener(|this, _: &ConfigureGlobalSnippets, window, cx| this.configure_snippets(true, window, cx)))
             .on_action(cx.listener(|this, _: &ExpandEmmet, window, cx| this.expand_emmet(window, cx)))
             .on_action(cx.listener(|_, _: &ToggleInlineSuggestions, window, cx| {
@@ -86,6 +90,176 @@ impl Workspace {
             }
         }
         self.open_path(path, window, cx);
+    }
+
+    /// Open keybindings.json, creating it with examples the first time.
+    pub(super) fn open_keybindings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = crate::keybindings::path();
+        if !path.exists() {
+            let made = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&path, crate::keybindings::STARTER));
+            if let Err(err) = made {
+                window.push_notification(Notification::error(format!("Couldn't create {}: {err}", path.display())), cx);
+                return;
+            }
+        }
+        self.open_path(path, window, cx);
+    }
+
+    /// Apply keybindings.json; `announce` reports success too, not only problems.
+    pub(super) fn keybindings_load(&mut self, announce: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let commands: Vec<(String, Box<dyn Action>)> = self.commands(cx).into_iter().map(|c| (c.label.to_string(), c.action)).collect();
+        let errors = crate::keybindings::load(&commands, cx);
+        if !errors.is_empty() {
+            let shown: Vec<String> = errors.iter().take(4).cloned().collect();
+            let more = if errors.len() > 4 { format!("\n…and {} more", errors.len() - 4) } else { String::new() };
+            window.push_notification(
+                Notification::warning(format!("{}{more}", shown.join("\n"))).title("Keyboard shortcuts").id::<KeysNotice>(),
+                cx,
+            );
+        } else if announce {
+            window.push_notification(Notification::success("Keyboard shortcuts updated").id::<KeysNotice>(), cx);
+        }
+    }
+
+    /// `--selftest-keys`: custom shortcuts from keybindings.json. Writes
+    /// `$TMPDIR/qstar-keys-report.txt`.
+    pub(super) fn keys_selftest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::util::Canonical as _;
+        use std::time::{Duration, Instant};
+        let base = std::env::temp_dir().join(format!("qstar-keys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canon().unwrap();
+        std::fs::write(dir.join("a.py"), "x = 1\n").unwrap();
+        let kb = crate::keybindings::path();
+        let had = std::fs::read_to_string(&kb).ok();
+        let _ = std::fs::create_dir_all(kb.parent().unwrap());
+        std::fs::write(
+            &kb,
+            "// test\n[\n  { \"key\": \"cmd-shift-9\", \"command\": \"Toggle Comment\" },\n  { \"key\": \"cmd-/\", \"command\": \"-Toggle Comment\" },\n]\n",
+        )
+        .unwrap();
+        self.set_root(Some(dir.clone()), window, cx);
+        self.keybindings_load(false, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let mut report: Vec<(bool, String)> = Vec::new();
+            let wait = |ms: u64| smol::Timer::after(Duration::from_millis(ms));
+            async fn until(this: &WeakEntity<Workspace>, cx: &mut AsyncWindowContext, secs: u64, f: impl Fn(&Workspace, &App) -> bool) -> bool {
+                let started = Instant::now();
+                while started.elapsed() < Duration::from_secs(secs) {
+                    if this.update(cx, |w, cx| f(w, cx)).unwrap_or(false) {
+                        return true;
+                    }
+                    smol::Timer::after(Duration::from_millis(100)).await;
+                }
+                false
+            }
+            let key = |cx: &mut AsyncWindowContext, k: &str| {
+                let Ok(k) = Keystroke::parse(crate::util::intern(&crate::util::shortcut_in(k))) else { return };
+                let _ = cx.update(|window, cx| window.dispatch_keystroke(k, cx));
+            };
+            let text = |w: &Workspace, cx: &App| w.active_editor().map(|e| e.read(cx).value().to_string()).unwrap_or_default();
+            let palette_key = |w: &Workspace, cx: &App| {
+                w.commands(cx).into_iter().find(|c| c.label.as_ref() == "Toggle Comment").and_then(|c| c.keys).map(|k| k.to_string())
+            };
+            let a = dir.join("a.py");
+            let _ = this.update_in(cx, |w, window, cx| w.open_path(a.clone(), window, cx));
+            let opened = until(&this, cx, 10, |w, _| w.active_path().as_deref() == Some(a.as_path())).await;
+            let _ = this.update_in(cx, |w, window, cx| {
+                if let Some(e) = w.active_editor() {
+                    e.update(cx, |e, cx| e.focus(window, cx));
+                }
+            });
+            wait(300).await;
+            report.push((opened, "a.py opens".into()));
+
+            let shown = this.update(cx, |w, cx| palette_key(w, cx)).ok().flatten();
+            report.push((shown.as_deref() == Some("cmd-shift-9"), format!("the palette shows the new shortcut ({shown:?})")));
+            key(cx, "cmd-shift-9");
+            let commented = until(&this, cx, 3, |w, cx| text(w, cx) == "# x = 1\n").await;
+            let t = this.update(cx, |w, cx| text(w, cx)).unwrap_or_default();
+            report.push((commented, format!("the new shortcut runs the command ({t:?})")));
+            key(cx, "cmd-/");
+            wait(500).await;
+            let t = this.update(cx, |w, cx| text(w, cx)).unwrap_or_default();
+            report.push((t == "# x = 1\n", format!("the removed shortcut does nothing now ({t:?})")));
+
+            // Edit the file in QStar and save: it applies at once.
+            let _ = this.update_in(cx, |w, window, cx| w.open_path(crate::keybindings::path(), window, cx));
+            let _ = until(&this, cx, 10, |w, _| w.active_path().as_deref() == Some(crate::keybindings::path().as_path())).await;
+            let _ = this.update_in(cx, |w, window, cx| {
+                if let Some(e) = w.active_editor() {
+                    e.update(cx, |e, cx| {
+                        e.set_value("[ { \"key\": \"cmd-shift-8\", \"command\": \"toggle comment\", \"when\": \"editor\" } ]\n", window, cx)
+                    });
+                }
+                if let Some(ix) = w.active {
+                    w.save_buffer(ix, false, window, cx);
+                }
+            });
+            let reloaded = until(&this, cx, 5, |w, cx| palette_key(w, cx).as_deref() == Some("cmd-shift-8")).await;
+            let shown = this.update(cx, |w, cx| palette_key(w, cx)).ok().flatten();
+            report.push((reloaded, format!("saving keybindings.json applies it right away ({shown:?})")));
+            let _ = this.update_in(cx, |w, window, cx| {
+                if let Some(ix) = w.buffers.iter().position(|b| b.path.as_deref() == Some(a.as_path())) {
+                    w.activate(ix, window, cx);
+                }
+                if let Some(e) = w.active_editor() {
+                    e.update(cx, |e, cx| e.focus(window, cx));
+                }
+            });
+            wait(300).await;
+            key(cx, "cmd-shift-8");
+            let uncommented = until(&this, cx, 3, |w, cx| text(w, cx) == "x = 1\n").await;
+            let t = this.update(cx, |w, cx| text(w, cx)).unwrap_or_default();
+            report.push((uncommented, format!("the new key works, case-insensitive name and all ({t:?})")));
+            key(cx, "cmd-/");
+            let back = until(&this, cx, 3, |w, cx| text(w, cx) == "# x = 1\n").await;
+            report.push((back, "the built-in ⌘/ is back once the file stops removing it".into()));
+            key(cx, "cmd-shift-9");
+            wait(500).await;
+            let t = this.update(cx, |w, cx| text(w, cx)).unwrap_or_default();
+            report.push((t == "# x = 1\n", format!("the shortcut taken out of the file is gone ({t:?})")));
+
+            // A broken file keeps the last good shortcuts and says why.
+            let _ = std::fs::write(crate::keybindings::path(), "[ { \"key\": \"cmd-shift-7\", \"command\": \"No Such Thing\" } ]");
+            let _ = this.update_in(cx, |w, window, cx| w.keybindings_load(false, window, cx));
+            let errors = this.update(cx, |w, cx| {
+                let commands: Vec<(String, Box<dyn Action>)> = w.commands(cx).into_iter().map(|c| (c.label.to_string(), c.action)).collect();
+                let entries = crate::keybindings::parse("[ { \"key\": \"cmd-shift-7\", \"command\": \"No Such Thing\" } ]").unwrap();
+                crate::keybindings::apply(&entries, &commands, cx)
+            });
+            let errors = errors.unwrap_or_default();
+            report.push((errors.len() == 1 && errors[0].contains("No Such Thing"), format!("an unknown command is reported ({errors:?})")));
+
+            let failed = report.iter().filter(|(ok, _)| !ok).count();
+            let mut out = String::new();
+            for (ok, line) in &report {
+                let line = format!("{} {line}", if *ok { "PASS" } else { "FAIL" });
+                log::info!("selftest: {line}");
+                out.push_str(&line);
+                out.push('\n');
+            }
+            out.push_str(&format!("{} passed, {failed} failed\n", report.len() - failed));
+            let _ = std::fs::write(std::env::temp_dir().join("qstar-keys-report.txt"), out);
+            match &had {
+                Some(t) => {
+                    let _ = std::fs::write(&kb, t);
+                }
+                None => {
+                    let _ = std::fs::remove_file(&kb);
+                }
+            }
+            let _ = this.update_in(cx, |w, _, cx| {
+                for b in w.buffers.iter_mut() {
+                    b.dirty = false;
+                }
+                cx.notify();
+            });
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = cx.update(|window, cx| window.dispatch_action(Box::new(super::Quit), cx));
+        })
+        .detach();
     }
 
     /// Saving a snippet file makes its snippets available right away.

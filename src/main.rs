@@ -12,6 +12,7 @@ mod dap;
 mod debug;
 mod editing;
 mod emmet;
+mod keybindings;
 mod explorer;
 mod ext;
 mod formatter;

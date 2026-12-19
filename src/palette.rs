@@ -19,7 +19,8 @@ use crate::{symbols::Symbol, tasks::ProjectTask};
 
 pub struct CommandEntry {
     pub label: SharedString,
-    pub keys: Option<&'static str>,
+    /// Mac-style (`cmd-shift-p`, `cmd-k cmd-f` for a chord).
+    pub keys: Option<SharedString>,
     pub action: Box<dyn Action>,
 }
 
@@ -412,9 +413,16 @@ impl Render for Palette {
                                         let entry = &this.commands[*cix];
                                         row.justify_between()
                                             .child(entry.label.clone())
-                                            .children(entry.keys.map(|k| {
-                                                Kbd::new(Keystroke::parse(crate::util::shortcut(k)).unwrap())
-                                            }))
+                                            .child(
+                                                h_flex().gap_1().children(
+                                                    entry
+                                                        .keys
+                                                        .iter()
+                                                        .flat_map(|k| k.split_whitespace().map(|s| crate::util::shortcut_in(s)).collect::<Vec<_>>())
+                                                        .filter_map(|k| Keystroke::parse(crate::util::intern(&k)).ok())
+                                                        .map(Kbd::new),
+                                                ),
+                                            )
                                     }
                                     Item::Line { line, col } => row.child(format!(
                                         "Go to line {line}, column {col}"
