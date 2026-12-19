@@ -49,6 +49,8 @@ mod nav_glue;
 mod vim_glue;
 #[path = "workspace_minimap.rs"]
 mod minimap_glue;
+#[path = "workspace_terms.rs"]
+mod terms_glue;
 #[path = "workspace_code.rs"]
 mod code_glue;
 #[path = "workspace_plugins.rs"]
@@ -102,6 +104,7 @@ actions!(
         FindInFiles,
         ToggleTerminal,
         NewTerminal,
+        SplitTerminal,
         ToggleBrowser,
         ToggleHttp,
         ToggleAi,
@@ -181,6 +184,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::util::shortcut("cmd-j"), ToggleTerminal, None),
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("ctrl-shift-`", NewTerminal, None),
+        KeyBinding::new(crate::util::shortcut("cmd-\\"), SplitTerminal, Some("Terminal")),
         KeyBinding::new(crate::util::shortcut("cmd-shift-b"), ToggleBrowser, None),
         KeyBinding::new(crate::util::shortcut("cmd-alt-h"), ToggleHttp, None),
         KeyBinding::new(crate::util::shortcut("cmd-i"), ToggleAi, None),
@@ -471,6 +475,8 @@ pub struct Workspace {
     next_id: u64,
     terminals: Vec<Entity<TerminalView>>,
     active_terminal: usize,
+    /// Two terminals shown side by side (left, right), while both are open.
+    term_split: Option<(EntityId, EntityId)>,
     terminal_visible: bool,
     runner_terminal: Option<EntityId>,
     tool: Option<Tool>,
@@ -750,6 +756,7 @@ impl Workspace {
             next_id: 1,
             terminals: Vec::new(),
             active_terminal: 0,
+            term_split: None,
             terminal_visible: false,
             runner_terminal: None,
             tool: None,
@@ -860,6 +867,10 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-git") {
                 this.git_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-terms") {
+                this.terms_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-minimap") {
@@ -2191,11 +2202,76 @@ impl Workspace {
         term
     }
 
+    /// Open a second terminal beside the one in front.
+    pub(super) fn split_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(left) = self.terminals.get(self.active_terminal).map(|t| t.entity_id()) else {
+            self.new_terminal(None, window, cx);
+            return;
+        };
+        self.bottom_tab = BottomTab::Terminal;
+        let right = self.new_terminal(None, window, cx).entity_id();
+        self.term_split = Some((left, right));
+        cx.notify();
+    }
+
+    /// The terminals the panel shows: the one in front, beside its partner
+    /// when split.
+    fn shown_terminals(&self) -> Vec<Entity<TerminalView>> {
+        let Some(front) = self.terminals.get(self.active_terminal) else { return Vec::new() };
+        if let Some((l, r)) = self.term_split
+            && (front.entity_id() == l || front.entity_id() == r)
+        {
+            let left = self.terminals.iter().find(|t| t.entity_id() == l).cloned();
+            let right = self.terminals.iter().find(|t| t.entity_id() == r).cloned();
+            if let (Some(left), Some(right)) = (left, right) {
+                return vec![left, right];
+            }
+        }
+        vec![front.clone()]
+    }
+
+    fn render_terminals(&self, cx: &mut Context<Self>) -> AnyElement {
+        let shown = self.shown_terminals();
+        if shown.len() < 2 {
+            return div().size_full().children(shown).into_any_element();
+        }
+        let theme = cx.theme().clone();
+        let front = self.terminals.get(self.active_terminal).map(|t| t.entity_id());
+        let side = |t: Entity<TerminalView>, cx: &mut Context<Self>| {
+            let id = t.entity_id();
+            div()
+                .size_full()
+                .border_t_2()
+                .border_color(if Some(id) == front { theme.primary.opacity(0.5) } else { gpui_kit::transparent_black() })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        if let Some(ix) = this.terminals.iter().position(|t| t.entity_id() == id)
+                            && this.active_terminal != ix
+                        {
+                            this.active_terminal = ix;
+                            cx.notify();
+                        }
+                    }),
+                )
+                .child(t)
+        };
+        let mut shown = shown.into_iter();
+        let (left, right) = (shown.next().unwrap(), shown.next().unwrap());
+        h_resizable("term-split")
+            .child(resizable_panel().size_range(px(160.)..Pixels::MAX).child(side(left, cx)))
+            .child(resizable_panel().size_range(px(160.)..Pixels::MAX).child(side(right, cx)))
+            .into_any_element()
+    }
+
     fn close_terminal(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix >= self.terminals.len() {
             return;
         }
         let removed = self.terminals.remove(ix);
+        if self.term_split.is_some_and(|(l, r)| l == removed.entity_id() || r == removed.entity_id()) {
+            self.term_split = None;
+        }
         if Some(removed.entity_id()) == self.runner_terminal {
             self.runner_terminal = None;
         }
@@ -2540,6 +2616,7 @@ impl Workspace {
             ("HTTP Client", Some("cmd-alt-h"), Box::new(ToggleHttp)),
             ("Terminal: Toggle", Some("cmd-j"), Box::new(ToggleTerminal)),
             ("Terminal: New", Some("ctrl-shift-`"), Box::new(NewTerminal)),
+            ("Terminal: Split Terminal", Some("cmd-\\"), Box::new(SplitTerminal)),
             ("Find in Files", Some("cmd-shift-f"), Box::new(FindInFiles)),
             ("Go to Line", Some("ctrl-g"), Box::new(GoToLine)),
             ("Open File or Folder…", Some("cmd-o"), Box::new(OpenFolder)),
@@ -3569,6 +3646,9 @@ impl Workspace {
                                 d.text_color(theme.muted_foreground)
                                     .hover(|d| d.text_color(theme.foreground))
                             })
+                            .when(self.term_split.is_some_and(|(l, r)| l == t.entity_id() || r == t.entity_id()), |d| {
+                                d.child(gpui_kit::component::Icon::new(Lucide::Columns2).size(px(10.)).text_color(theme.muted_foreground))
+                            })
                             .child(div().max_w(px(160.)).truncate().child(title))
                             .child(
                                 div()
@@ -3599,6 +3679,14 @@ impl Workspace {
                                 this.new_terminal(None, window, cx);
                             })),
                     ))
+                    .when(tab == BottomTab::Terminal, |d| d.child(
+                        Button::new("term-split")
+                            .ghost()
+                            .xsmall()
+                            .icon(Lucide::Columns2)
+                            .tooltip(crate::util::keys("Split Terminal  ⌘\\"))
+                            .on_click(cx.listener(|this, _, window, cx| this.split_terminal(window, cx))),
+                    ))
                     .child(div().flex_1())
                     .child(
                         Button::new("term-hide")
@@ -3616,7 +3704,7 @@ impl Workspace {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .when(tab == BottomTab::Terminal, |d| d.children(self.terminals.get(self.active_terminal).cloned()))
+                    .when(tab == BottomTab::Terminal, |d| d.child(self.render_terminals(cx)))
                     .when(tab == BottomTab::Problems, |d| d.child(self.render_problems(cx)))
                     .when(tab == BottomTab::Todos, |d| d.child(self.render_todos(cx)))
                     .when(tab == BottomTab::Debug, |d| d.child(self.render_debug(cx))),
@@ -4475,6 +4563,7 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.toggle_terminal(window, cx)))
+            .on_action(cx.listener(|this, _: &SplitTerminal, window, cx| this.split_terminal(window, cx)))
             .on_action(cx.listener(|this, _: &NewTerminal, window, cx| {
                 this.new_terminal(None, window, cx);
             }))
