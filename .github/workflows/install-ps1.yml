@@ -1,0 +1,43 @@
+# Runs script/install.ps1 the way people do (irm … | iex) on Windows, from
+# the pushed branch, and checks QStar ends up installed and starts.
+name: Windows install script
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - script/install.ps1
+      - .github/workflows/install-ps1.yml
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-latest
+    steps:
+      - name: Install with irm | iex
+        shell: pwsh
+        run: irm "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/script/install.ps1" | iex
+
+      - name: Install with Windows PowerShell 5.1
+        shell: powershell
+        run: irm "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/script/install.ps1" | iex
+
+      - name: Check QStar
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\QStar\QStar.exe'
+          $tag = (Invoke-RestMethod 'https://api.github.com/repos/${{ github.repository }}/releases/latest').tag_name.TrimStart('v')
+          $v = (& $exe --version | Out-String).Trim()
+          if ($v -ne $tag) { throw "QStar.exe --version said '$v', expected $tag" }
+          if (Get-Item $exe -Stream Zone.Identifier -ErrorAction SilentlyContinue) { throw 'QStar.exe is marked as downloaded from the internet' }
+          $cmd = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\qstar.cmd'
+          $cv = (& cmd /c $cmd -v | Out-String).Trim()
+          if ($cv -ne $tag) { throw "qstar -v said '$cv'" }
+          $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 20
+          if ($app.HasExited) { throw "QStar exited with $($app.ExitCode)" }
+          Stop-Process -Id $app.Id
+          "QStar $v installs from PowerShell and starts."
