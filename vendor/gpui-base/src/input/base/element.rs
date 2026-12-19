@@ -2141,7 +2141,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 .editor_style
                 .fold_icon_renderer
                 .as_ref()
-                .map(|render| render(ix, info.is_folded))
+                .map(|render| render(info.buffer_line, info.is_folded))
                 .unwrap_or_else(|| {
                     let (path, svg) = if info.is_folded {
                         ("input-fold-chevron-right", FOLD_CHEVRON_RIGHT_SVG)

@@ -644,6 +644,7 @@ impl RenderOnce for Button {
         let disabled = self.disabled;
         let selected = self.shows_selected_style();
         let loading = self.loading;
+        let has_click = self.on_click.is_some();
         let tooltip_placement = self.tooltip_placement;
         let tooltip_show_delay = self.tooltip_show_delay;
         let hover_group = self.hover_group;
@@ -929,6 +930,11 @@ impl RenderOnce for Button {
         .when(loading, |this| {
             this.on_click(|_, _, cx| cx.stop_propagation())
         })
+        // A button with no handler of its own still opens whatever wraps it (a
+        // menu, a popover). Listening for clicks, and doing nothing, is what
+        // tells screen readers it can be pressed; without it VoiceOver's press
+        // never reaches the wrapper. It doesn't stop the click going on.
+        .when(!disabled && !loading && !has_click, |this| this.on_click(|_, _, _| {}))
         .when_some(self.on_hover.filter(|_| hoverable), |this, on_hover| {
             this.on_hover(move |hovered, window, cx| {
                 on_hover(hovered, window, cx);

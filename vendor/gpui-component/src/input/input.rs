@@ -630,8 +630,8 @@ impl RenderOnce for Input {
                 editor_invisible: cx.theme().highlight_theme.style.editor_invisible,
                 editor_active_line: cx.theme().highlight_theme.style.editor_active_line,
                 editor_gutter_background: cx.theme().highlight_theme.style.editor_gutter_background,
-                fold_icon_renderer: Some(Rc::new(|ix, is_folded| {
-                    Button::new(("fold-icon", ix))
+                fold_icon_renderer: Some(Rc::new(|line, is_folded| {
+                    Button::new(("fold-icon", line))
                         .ghost()
                         .icon(if is_folded {
                             IconName::ChevronRight
@@ -643,9 +643,9 @@ impl RenderOnce for Input {
                         .size(px(14.))
                         .selected(is_folded)
                         .accessibility_label(if is_folded {
-                            format!("Unfold line {}", ix + 1)
+                            format!("Unfold line {}", line + 1)
                         } else {
-                            format!("Fold line {}", ix + 1)
+                            format!("Fold line {}", line + 1)
                         })
                         .aria_expanded(!is_folded)
                         .into_any_element()

@@ -75,6 +75,7 @@ pub trait InputHighlighter {
 
 pub type InputHighlighterFactory = Rc<dyn Fn(&str) -> Option<Box<dyn InputHighlighter>>>;
 pub type SharedHighlightStyleResolver = Arc<dyn HighlightStyleResolver>;
+/// Draws the fold button for a line: its zero-based buffer line, and whether it is folded.
 pub type FoldIconRenderer = Rc<dyn Fn(usize, bool) -> AnyElement>;
 pub type FoldPlaceholderRenderer = Rc<dyn Fn(usize) -> AnyElement>;
 

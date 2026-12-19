@@ -1379,6 +1379,7 @@ impl PopupMenu {
 
         match item {
             PopupMenuItem::Separator => this
+                .role(gpui::Role::Splitter)
                 .h_auto()
                 .p_0()
                 .my_0p5()

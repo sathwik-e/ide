@@ -11,6 +11,7 @@ use smallvec::SmallVec;
 pub(crate) struct MenuItemElement {
     id: ElementId,
     aria_label: Option<SharedString>,
+    role: Role,
     style: StyleRefinement,
     disabled: bool,
     selected: bool,
@@ -27,6 +28,7 @@ impl MenuItemElement {
         Self {
             id,
             aria_label: None,
+            role: Role::MenuItem,
             style: StyleRefinement::default(),
             disabled: false,
             selected: false,
@@ -48,6 +50,13 @@ impl MenuItemElement {
     /// drawn by the menu.
     pub(crate) fn checked(mut self, checked: Option<bool>) -> Self {
         self.checked = checked;
+        self
+    }
+
+    /// What screen readers call the row: a menu item unless set, a
+    /// separator for the line between groups.
+    pub(crate) fn role(mut self, role: Role) -> Self {
+        self.role = role;
         self
     }
 
@@ -105,7 +114,7 @@ impl RenderOnce for MenuItemElement {
             .flex_row_dir(cx)
             .id(self.id)
             .test_support()
-            .role(Role::MenuItem)
+            .role(self.role)
             .when_some(self.aria_label, |this, label| this.aria_label(label))
             .aria_selected(self.selected)
             .when_some(self.checked, |this, checked| {
