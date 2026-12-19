@@ -39,6 +39,7 @@ mod tasks;
 mod ui;
 mod unreal;
 mod terminal;
+mod testing;
 mod themes;
 mod tour;
 mod util;

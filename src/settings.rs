@@ -8,6 +8,9 @@ use gpui_kit::{App, Global};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
+/// The editor and terminal font size until it's changed (Reset Zoom goes back to it).
+pub const DEFAULT_FONT_SIZE: f32 = 14.0;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -39,6 +42,9 @@ pub struct Settings {
     pub sleep_after_minutes: f32,
     pub insert_final_newline: bool,
     pub rainbow_indent: bool,
+    /// The file's folder path and the symbols around the cursor, above the
+    /// editor.
+    pub breadcrumbs: bool,
     /// Code colors: "full" (every kind of token) or "minimal" (only comments,
     /// strings and constants; the rest in the text color).
     pub syntax_colors: String,
@@ -60,6 +66,9 @@ pub struct Settings {
     pub sync: bool,
     /// Look for a newer QStar release shortly after launch and every few hours.
     pub check_for_updates: bool,
+    /// Install a release found by that check right away, in the
+    /// background. It takes effect at the next restart.
+    pub auto_update: bool,
     /// Optional AI assistant. Off unless you enable it.
     pub ai: AiSettings,
     /// User extensions (by name) that are installed but switched off.
@@ -156,8 +165,8 @@ impl Default for Settings {
             custom_theme: crate::themes::Palette::default(),
             accent: String::new(),
             editor_font: "JetBrains Mono".into(),
-            font_size: 13.0,
-            terminal_font_size: 13.0,
+            font_size: DEFAULT_FONT_SIZE,
+            terminal_font_size: DEFAULT_FONT_SIZE,
             line_numbers: true,
             file_icons: "tags".into(),
             tab_size: 4,
@@ -169,6 +178,7 @@ impl Default for Settings {
             sleep_after_minutes: 5.0,
             insert_final_newline: true,
             rainbow_indent: true,
+            breadcrumbs: true,
             syntax_colors: "full".into(),
             tour_seen: false,
             live_server_port: 5500,
@@ -179,6 +189,7 @@ impl Default for Settings {
             extensions: Extensions::default(),
             sync: false,
             check_for_updates: true,
+            auto_update: true,
             ai: AiSettings::default(),
             disabled_user_extensions: Vec::new(),
             remote_exclude: ["node_modules", "target", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".cache"]

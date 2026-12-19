@@ -186,6 +186,10 @@ impl InputModeKind for EditorMode {
         state.has_inline_completion()
     }
 
+    fn has_hover(state: &InputBaseState<Self>) -> bool {
+        state.extras.hover_popover.is_some()
+    }
+
     fn on_click(
         state: &mut InputBaseState<Self>,
         event: &gpui::MouseDownEvent,

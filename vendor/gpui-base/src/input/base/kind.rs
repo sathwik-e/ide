@@ -275,6 +275,11 @@ pub trait InputModeKind: sealed::Sealed + Sized + 'static {
         false
     }
 
+    /// Whether a hover popover is showing (Escape dismisses it first).
+    fn has_hover(_state: &InputBaseState<Self>) -> bool {
+        false
+    }
+
     /// Reacts to a click, for Cmd-click go-to-definition.
     fn on_click(
         _state: &mut InputBaseState<Self>,

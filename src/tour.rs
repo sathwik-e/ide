@@ -43,13 +43,67 @@ pub fn bind_keys(cx: &mut App) {
 
 /// (title, what the step is about)
 const STEPS: &[(&str, &str)] = &[
-    ("Welcome to QStar", if crate::util::MAC { "A fast, native code editor for the Mac. This takes about a minute." } else { "A fast, native code editor. This takes about a minute." }),
+    ("Welcome to QStar", if crate::util::MAC { "A fast, native code editor for the Mac. This takes about two minutes." } else { "A fast, native code editor. This takes about two minutes." }),
     ("Pick a look", "Choose a theme. It applies right away, and you can change it whenever you like."),
     ("Make the code yours", "How code looks in the editor."),
-    ("What's inside", "Everything is built in. No setup, no extensions needed to start."),
+    ("Write code faster", "Smart features come from the language servers already on your machine. Nothing to set up."),
+    ("Run, debug and preview", "From a one-line script to a whole website, without leaving the editor."),
+    ("Git, teamwork and remote", "Version control and working with others are built in."),
+    ("Find your way around", "Get anywhere in a project with a few keys."),
     ("AI assistant", "Optional: ask Claude, ChatGPT or Gemini about your code, using your own API key."),
     ("Customize everything", "Where to find the rest of the settings."),
     ("You're all set", "Two shortcuts are all you need to remember."),
+];
+
+/// The steps that list features, and what each lists.
+const FEATURE_STEPS: &[(usize, &[Feature])] = &[(3, WRITE), (4, RUN), (5, TEAM), (6, FIND)];
+
+/// (icon, name, what it does, shortcut). ⌘, ⌥ and ⇧ read as Ctrl, Alt and
+/// Shift off the Mac.
+type Feature = (Lucide, &'static str, &'static str, &'static str);
+
+const WRITE: &[Feature] = &[
+    (Lucide::Braces, "Completions and live errors", "For Rust, Python, JS/TS, Go, C/C++, Swift and more", ""),
+    (Lucide::Crosshair, "Go to definition", "Jump to where a name is made, or ⌘-click it", "F12"),
+    (Lucide::ListTree, "Find all references", "Every place a name is used, across the project", "⇧F12"),
+    (Lucide::PencilLine, "Rename symbol", "Rename it everywhere at once; one undo puts it back", "F2"),
+    (Lucide::WandSparkles, "Quick fix", "Fixes for the error under the cursor, like a missing import", "⌘."),
+    (Lucide::TextCursorInput, "Parameter hints", "A call's parameters as you type, the current one in bold", "⇧⌘Space"),
+    (Lucide::Layers2, "Multiple cursors", "Select the next match, or add a cursor above or below", "⌘D"),
+    (Lucide::Paintbrush, "Format document", "Prettier, or your language's own formatter", "⇧⌥F"),
+];
+
+const RUN: &[Feature] = &[
+    (Lucide::Play, "Run the current file", "Python, JavaScript, Rust, Go, C, C++ and many more", "⌘R"),
+    (Lucide::Zap, "Run a task", "npm scripts, cargo, make, just and go tasks, found for you", "⌥⌘R"),
+    (Lucide::Bug, "Debugger", "Breakpoints and stepping for Python, JS/TS, Rust and C++", "F5"),
+    (Lucide::SquareTerminal, "Terminal", "Real terminals in tabs, right under your code", "⌘J"),
+    (Lucide::RadioTower, "Live Server", "Serves your site and reloads it every time you save", "⌥L"),
+    (Lucide::Globe, "Built-in browser", "Preview pages at phone and tablet sizes; Markdown with ⇧⌘V", "⇧⌘B"),
+    (Lucide::Send, "HTTP client", "Send API requests and read the responses", "⌥⌘H"),
+    (Lucide::FlaskConical, "Run tests", "The test at the cursor, or the file's: pytest, cargo, Go, Vitest, Jest", "⌥⌘T"),
+];
+
+const TEAM: &[Feature] = &[
+    (Lucide::GitCommitHorizontal, "Source control", "Stage, commit, push and pull", "⌃⇧G"),
+    (Lucide::GitBranch, "Branches, history, stash", "Switch, create and merge branches; read any commit", ""),
+    (Lucide::GitMerge, "Merge conflicts", "Keep your change, the incoming one or both with ⌘.", ""),
+    (Lucide::GitCompare, "Changes beside each line", "See what changed since the last commit; peek and revert", "⌥F5"),
+    (Lucide::Eye, "Git blame", "Who last changed the current line, and when", ""),
+    (Lucide::Users, "Live Share", "Edit one project together over an encrypted link", ""),
+    (Lucide::Server, "Remote SSH", "Open a folder on a server and work at local speed", ""),
+    (Lucide::Container, "Dev Containers", "Work inside a project's container, with its tools", ""),
+];
+
+const FIND: &[Feature] = &[
+    (Lucide::Search, "Go to file", "Any file, by typing part of its name", "⌘P"),
+    (Lucide::Command, "Command palette", "Every command, searchable", "⇧⌘P"),
+    (Lucide::TextSearch, "Find in files", "Search and replace across the whole project", "⇧⌘F"),
+    (Lucide::ScanSearch, "Go to symbol", "Functions and headings; the breadcrumbs show where you are", "⇧⌘O"),
+    (Lucide::CircleAlert, "Problems", "Every error and warning in one list", "⇧⌘M"),
+    (Lucide::Bookmark, "Bookmarks", "Mark lines and jump between them", "⌥⌘K"),
+    (Lucide::Columns2, "Split editor", "Two files side by side; more windows with ⇧⌘N", "⌘\\"),
+    (Lucide::Gamepad2, "Unreal Engine C++", "Open a .uproject for completions, build and launch", ""),
 ];
 
 /// (settings id, name, where its API keys are made, that site's name)
@@ -57,20 +111,6 @@ const PROVIDERS: &[(&str, &str, &str, &str)] = &[
     ("anthropic", "Claude", "https://platform.claude.com/settings/keys", "Claude Console"),
     ("openai", "ChatGPT", "https://platform.openai.com/api-keys", "OpenAI platform"),
     ("gemini", "Gemini", "https://aistudio.google.com/apikey", "Google AI Studio"),
-];
-
-/// (icon, name, what it does, shortcut)
-const FEATURES: &[(Lucide, &str, &str, &str)] = &[
-    (Lucide::Search, "Go to file", "Jump to any file by typing part of its name", "⌘P"),
-    (Lucide::Command, "Command palette", "Every command, searchable", "⇧⌘P"),
-    (Lucide::SquareTerminal, "Terminal", "A real terminal next to your code", "⌘J"),
-    (Lucide::Play, "Run & debug", "Run the current file; breakpoints and stepping", "⌘R · F5"),
-    (Lucide::Globe, "Live Server", "Preview web pages that reload as you save", "⌥L"),
-    (Lucide::GitBranch, "Source control", "Stage, commit and browse changes with git", "⌃⇧G"),
-    (Lucide::Bot, "AI assistant", "Claude, ChatGPT or Gemini, with your own key", "⌘I"),
-    (Lucide::Users, "Live Share", "Edit the same project together over an encrypted link", "⇧⌘P"),
-    (Lucide::Server, "Remote & containers", "Open folders over SSH or in a dev container", "⇧⌘P"),
-    (Lucide::Send, "HTTP client", "Send API requests without leaving the editor", "⌥⌘H"),
 ];
 
 /// Near-critically damped (ζ ≈ 0.95): quick to settle, no wobble.
@@ -257,8 +297,11 @@ impl Tour {
                 .rounded(px(8.))
                 .border_1()
                 .border_color(theme.border)
+                .overflow_hidden()
+                .whitespace_nowrap()
                 .font_family(theme.mono_font_family.clone())
-                .text_xs()
+                // The chosen size, so the stepper below shows its effect.
+                .text_size(px(s.font_size))
                 .child(span("// say hello", cm))
                 .child(h_flex().child(span("fn ", kw)).child(span("greet", name)).child(span("() {", fg)))
                 .child(h_flex().pl_4().child(span("println!(", fg)).child(span("\"hi\"", st)).child(span(");", fg)))
@@ -295,15 +338,15 @@ impl Tour {
             .into_any_element()
     }
 
-    fn features(&self, cx: &App) -> AnyElement {
+    fn features(&self, list: &'static [Feature], cx: &App) -> AnyElement {
         let theme = cx.theme();
         let transition = self.transition;
         div()
             .grid()
             .grid_cols(2)
             .gap_x_6()
-            .gap_y_3()
-            .children(FEATURES.iter().enumerate().map(|(i, &(icon, name, text, keys))| {
+            .gap_y_4()
+            .children(list.iter().enumerate().map(|(i, &(icon, name, text, keys))| {
                 // A short stagger: each card 18 ms after the one before.
                 let delay = 18.0 * i as f32;
                 let total = delay + 220.0;
@@ -332,10 +375,10 @@ impl Tour {
                                     .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(name))
                                     .child(div().text_xs().text_color(theme.muted_foreground).child(crate::util::keys(keys))),
                             )
-                            .child(div().text_xs().text_color(theme.muted_foreground).child(text)),
+                            .child(div().text_xs().text_color(theme.muted_foreground).child(crate::util::keys(text))),
                     )
                     .with_animation(
-                        ("tour-feature", transition * FEATURES.len() + i),
+                        ("tour-feature", transition * 64 + i),
                         Animation::new(Duration::from_millis(total as u64))
                             .with_easing(move |t| ease_out((t * total - delay) / 220.0)),
                         |card, v| card.opacity(v).relative().top(px((1.0 - v) * 6.0)),
@@ -577,9 +620,12 @@ impl Tour {
             .child(svg().path("brand/qstar.svg").size(px(44.)).text_color(theme.foreground))
             .child(v_flex().child(key(crate::util::keys("⌘P"), "Open any file")).child(key(crate::util::keys("⇧⌘P"), "Find any command")))
             .child(
-                div()
+                v_flex()
+                    .items_center()
+                    .gap_1()
                     .text_xs()
                     .text_color(theme.muted_foreground)
+                    .child("QStar keeps itself up to date: new versions install in the background.")
                     .child("You can take this tour again from Help → Welcome Tour."),
             )
             .into_any_element()
@@ -595,10 +641,12 @@ impl Render for Tour {
             0 => self.welcome(cx),
             1 => self.look(cx),
             2 => self.code(cx),
-            3 => self.features(cx),
-            4 => self.ai(cx),
-            5 => self.customize(cx),
-            _ => self.done(cx),
+            7 => self.ai(cx),
+            8 => self.customize(cx),
+            n => match FEATURE_STEPS.iter().find(|(step, _)| *step == n) {
+                Some((_, list)) => self.features(list, cx),
+                None => self.done(cx),
+            },
         };
         // One height for every step, so the dialog never jumps; tall steps
         // scroll. Smaller windows get a shorter body.

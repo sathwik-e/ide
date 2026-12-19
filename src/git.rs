@@ -18,6 +18,25 @@ use gpui_kit::component::{
 use gpui_kit::base::Disableable as _;
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
+actions!(
+    git,
+    [
+        SwitchBranch,
+        CreateBranch,
+        MergeBranch,
+        ShowHistory,
+        ShowFileHistory,
+        StashChanges,
+        ApplyStash,
+        PopStash,
+        DropStash,
+        FetchAll,
+        NextConflict,
+        AbortPending,
+        ContinuePending
+    ]
+);
+
 
 
 #[derive(Clone, Debug, PartialEq)]
@@ -346,9 +365,301 @@ pub fn diff(root: &Path, path: &str, staged: bool, untracked: bool) -> Result<St
     run_git(read_only(root), &args)
 }
 
+// ------------------------------------------------ branches, history, stash
+
+/// A branch, local or remote-tracking.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Branch {
+    /// `main`, or `origin/feature` for a remote one.
+    pub name: String,
+    pub remote: bool,
+    pub current: bool,
+    /// When its last commit was made ("3 days ago").
+    pub when: String,
+    pub subject: String,
+}
+
+/// Parse `git for-each-ref --format=%(refname)%1f%(HEAD)%1f%(committerdate:relative)%1f%(contents:subject)`.
+/// Remote branches that a local branch already follows by name, and
+/// `origin/HEAD`, are left out: switching to them would do nothing new.
+pub fn parse_branches(text: &str) -> Vec<Branch> {
+    let mut out: Vec<Branch> = Vec::new();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split('\u{1f}').collect();
+        if f.len() < 4 {
+            continue;
+        }
+        let (name, remote) = if let Some(n) = f[0].strip_prefix("refs/heads/") {
+            (n, false)
+        } else if let Some(n) = f[0].strip_prefix("refs/remotes/") {
+            if n.ends_with("/HEAD") {
+                continue;
+            }
+            (n, true)
+        } else {
+            continue;
+        };
+        out.push(Branch { name: name.to_string(), remote, current: f[1] == "*", when: f[2].to_string(), subject: f[3].to_string() });
+    }
+    let locals: Vec<String> = out.iter().filter(|b| !b.remote).map(|b| b.name.clone()).collect();
+    out.retain(|b| !b.remote || !b.name.split_once('/').is_some_and(|(_, short)| locals.iter().any(|l| l == short)));
+    // The current branch first, then locals, then remotes (each newest first,
+    // as for-each-ref sorted them).
+    out.sort_by_key(|b| (!b.current, b.remote));
+    out
+}
+
+pub fn branches(root: &Path) -> Result<Vec<Branch>, String> {
+    let format = "--format=%(refname)%1f%(HEAD)%1f%(committerdate:relative)%1f%(contents:subject)";
+    run_git(read_only(root), &["for-each-ref", "--sort=-committerdate", format, "refs/heads", "refs/remotes"]).map(|t| parse_branches(&t))
+}
+
+/// Whether `name` can be a new branch's name.
+pub fn valid_branch_name(root: &Path, name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('-') && run_git(read_only(root), &["check-ref-format", "--branch", name]).is_ok()
+}
+
+/// One commit in the history.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Commit {
+    pub hash: String,
+    pub short: String,
+    pub author: String,
+    pub when: String,
+    pub subject: String,
+}
+
+/// Parse `git log --format=%H%x1f%h%x1f%an%x1f%ar%x1f%s`.
+pub fn parse_log(text: &str) -> Vec<Commit> {
+    text.lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.splitn(5, '\u{1f}').collect();
+            (f.len() == 5 && !f[0].is_empty()).then(|| Commit {
+                hash: f[0].into(),
+                short: f[1].into(),
+                author: f[2].into(),
+                when: f[3].into(),
+                subject: f[4].into(),
+            })
+        })
+        .collect()
+}
+
+/// The newest `limit` commits on the current branch, or that changed `path`
+/// (following renames).
+pub fn log(root: &Path, path: Option<&str>, limit: usize) -> Result<Vec<Commit>, String> {
+    let n = format!("-n{limit}");
+    let mut args = vec!["log", n.as_str(), "--no-color", "--format=%H%x1f%h%x1f%an%x1f%ar%x1f%s"];
+    if let Some(p) = path {
+        args.extend(["--follow", "--", p]);
+    }
+    run_git(read_only(root), &args).map(|t| parse_log(&t))
+}
+
+/// What a commit changed (against its first parent), optionally only in
+/// `path`, as a unified diff.
+pub fn show(root: &Path, hash: &str, path: Option<&str>) -> Result<String, String> {
+    let mut args = vec!["show", "-m", "--first-parent", "--no-color", "--no-ext-diff", "--no-textconv", "--format=", hash];
+    if let Some(p) = path {
+        args.extend(["--", p]);
+    }
+    run_git(read_only(root), &args)
+}
+
+/// A stash entry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stash {
+    /// `stash@{0}`.
+    pub id: String,
+    pub when: String,
+    pub message: String,
+}
+
+/// Parse `git stash list --format=%gd%x1f%cr%x1f%gs`.
+pub fn parse_stashes(text: &str) -> Vec<Stash> {
+    text.lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.splitn(3, '\u{1f}').collect();
+            (f.len() == 3 && f[0].starts_with("stash@{")).then(|| Stash { id: f[0].into(), when: f[1].into(), message: f[2].into() })
+        })
+        .collect()
+}
+
+pub fn stashes(root: &Path) -> Result<Vec<Stash>, String> {
+    run_git(read_only(root), &["stash", "list", "--format=%gd%x1f%cr%x1f%gs"]).map(|t| parse_stashes(&t))
+}
+
+/// Run a git command the user asked for. Ok carries stdout; Err the
+/// message to show (git's stderr, or stdout when stderr is empty, as for a
+/// merge that stops on conflicts).
+pub fn run(root: &Path, args: &[&str]) -> Result<String, String> {
+    let out = command(root).args(args).output().map_err(|e| format!("git not found: {e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    if out.status.success() {
+        return Ok(stdout);
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let text = [stdout.trim(), stderr.as_str()].iter().filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join("\n");
+    Err(if text.is_empty() { format!("git {} failed", args.first().unwrap_or(&"")) } else { text })
+}
+
+/// The repository's git folder (`.git`, or where a worktree's `.git` file
+/// points).
+fn git_dir(root: &Path) -> Option<PathBuf> {
+    let dot = root.join(".git");
+    if dot.is_dir() {
+        return Some(dot);
+    }
+    let text = std::fs::read_to_string(&dot).ok()?;
+    let dir = PathBuf::from(text.trim().strip_prefix("gitdir: ")?);
+    Some(if dir.is_absolute() { dir } else { root.join(dir) })
+}
+
+/// An operation that stopped part way and is waiting for the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pending {
+    Merge,
+    Rebase,
+    CherryPick,
+    Revert,
+}
+
+impl Pending {
+    pub fn noun(self) -> &'static str {
+        match self {
+            Pending::Merge => "merge",
+            Pending::Rebase => "rebase",
+            Pending::CherryPick => "cherry-pick",
+            Pending::Revert => "revert",
+        }
+    }
+}
+
+pub fn pending(root: &Path) -> Option<Pending> {
+    let dir = git_dir(root)?;
+    if dir.join("rebase-merge").exists() || dir.join("rebase-apply").exists() {
+        Some(Pending::Rebase)
+    } else if dir.join("MERGE_HEAD").exists() {
+        Some(Pending::Merge)
+    } else if dir.join("CHERRY_PICK_HEAD").exists() {
+        Some(Pending::CherryPick)
+    } else if dir.join("REVERT_HEAD").exists() {
+        Some(Pending::Revert)
+    } else {
+        None
+    }
+}
+
+impl Change {
+    /// Unmerged: both sides changed it (status `UU`, `AA`, `DU`…).
+    pub fn is_conflict(&self) -> bool {
+        matches!((self.staged, self.worktree), ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D'))
+    }
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+// ------------------------------------------------------------ merge conflicts
+
+/// One `<<<<<<< … ======= … >>>>>>>` block in a file. Byte ranges.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Conflict {
+    /// From the `<<<<<<<` line to the end of the `>>>>>>>` line.
+    pub whole: std::ops::Range<usize>,
+    /// The current side (HEAD), without the marker lines.
+    pub ours: std::ops::Range<usize>,
+    /// The incoming side.
+    pub theirs: std::ops::Range<usize>,
+    /// What the markers say, e.g. `HEAD` and `feature`.
+    pub ours_label: String,
+    pub theirs_label: String,
+}
+
+/// Which side of a conflict to keep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Current,
+    Incoming,
+    Both,
+}
+
+/// Every conflict block in `text`. A marker must start its line and be
+/// exactly seven characters, then a space or the line's end (diff3's
+/// `|||||||` base section is dropped from both sides).
+pub fn conflicts(text: &str) -> Vec<Conflict> {
+    fn marker<'a>(line: &'a str, c: char) -> Option<&'a str> {
+        let rest = line.strip_prefix(&c.to_string().repeat(7))?;
+        let rest = rest.trim_end_matches(['\r', '\n']);
+        if rest.is_empty() {
+            Some("")
+        } else {
+            rest.strip_prefix(' ').map(str::trim)
+        }
+    }
+    struct Open {
+        start: usize,
+        ours_start: usize,
+        label: String,
+        ours_end: Option<usize>,
+        theirs_start: Option<usize>,
+    }
+    let mut out = Vec::new();
+    let mut open: Option<Open> = None;
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let next = at + line.len();
+        if let Some(label) = marker(line, '<') {
+            open = Some(Open { start: at, ours_start: next, label: label.to_string(), ours_end: None, theirs_start: None });
+        } else if let Some(o) = open.as_mut() {
+            if o.theirs_start.is_none() {
+                if o.ours_end.is_none() && marker(line, '|').is_some() {
+                    o.ours_end = Some(at);
+                } else if line.trim_end_matches(['\r', '\n']) == "=======" {
+                    o.ours_end.get_or_insert(at);
+                    o.theirs_start = Some(next);
+                }
+            } else if let Some(theirs_label) = marker(line, '>') {
+                let o = open.take().expect("open conflict");
+                out.push(Conflict {
+                    whole: o.start..next,
+                    ours: o.ours_start..o.ours_end.unwrap_or(o.ours_start),
+                    theirs: o.theirs_start.unwrap_or(next)..at,
+                    ours_label: o.label,
+                    theirs_label: theirs_label.to_string(),
+                });
+            }
+        }
+        at = next;
+    }
+    out
+}
+
+/// What `conflict.whole` becomes when keeping `side`.
+pub fn resolution(text: &str, conflict: &Conflict, side: Side) -> String {
+    let ours = &text[conflict.ours.clone()];
+    let theirs = &text[conflict.theirs.clone()];
+    match side {
+        Side::Current => ours.to_string(),
+        Side::Incoming => theirs.to_string(),
+        Side::Both => {
+            let mut both = ours.to_string();
+            if !both.is_empty() && !both.ends_with('\n') {
+                both.push('\n');
+            }
+            both.push_str(theirs);
+            both
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum GitEvent {
     OpenDiff { path: String, staged: bool, untracked: bool },
+    /// A file with merge conflicts was clicked: open it at the first one.
+    OpenConflict(String),
     Changed(usize),
 }
 
@@ -360,6 +671,8 @@ pub struct GitPanel {
     /// The repository's own filter settings QStar is holding back (and the
     /// fingerprint that allows them), shown so the user can allow them.
     held_back: Option<(String, Vec<String>)>,
+    /// A merge, rebase… that stopped and waits for the user.
+    pub pending: Option<Pending>,
     message: Entity<InputState>,
     busy: Option<&'static str>,
     _task: Option<Task<()>>,
@@ -380,6 +693,7 @@ impl GitPanel {
             root: None,
             status: Status::default(),
             held_back: None,
+            pending: None,
             message,
             busy: None,
             _task: None,
@@ -393,18 +707,25 @@ impl GitPanel {
         self.refresh(cx);
     }
 
+    /// The repository shown (it may not be one yet).
+    pub fn root(&self) -> Option<PathBuf> {
+        self.root.clone()
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.root.clone().filter(|r| is_repo(r)) else {
             self.status = Status::default();
             self.held_back = None;
+            self.pending = None;
             cx.notify();
             return;
         };
-        let task = cx.background_spawn(async move { (status(&root), held_back_filters(&root)) });
+        let task = cx.background_spawn(async move { (status(&root), held_back_filters(&root), pending(&root)) });
         self._task = Some(cx.spawn(async move |this, cx| {
-            let (status, held_back) = task.await;
+            let (status, held_back, pending) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.held_back = held_back;
+                this.pending = pending;
                 if let Ok(status) = status {
                     this.status = status;
                     cx.emit(GitEvent::Changed(this.status.changes.len()));
@@ -494,6 +815,17 @@ impl GitPanel {
 
     fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let message = self.message.read(cx).value().trim().to_string();
+        let conflicts = self.status.changes.iter().filter(|c| c.is_conflict()).count();
+        if conflicts > 0 {
+            let files = if conflicts == 1 { "1 file still has".to_string() } else { format!("{conflicts} files still have") };
+            window.push_notification(format!("{files} merge conflicts. Resolve them and stage each file first."), cx);
+            return;
+        }
+        if message.is_empty() && self.pending == Some(Pending::Merge) {
+            // Git prepared the message ("Merge branch …").
+            self.run("commit", vec!["commit".into(), "--no-edit".into()], window, cx);
+            return;
+        }
         if message.is_empty() {
             window.push_notification("Write a commit message first", cx);
             return;
@@ -514,8 +846,18 @@ impl GitPanel {
 
     fn render_change(&self, change: &Change, staged: bool, ix: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let letter = if staged { change.staged } else if change.staged == '?' { 'U' } else { change.worktree };
+        let conflict = change.is_conflict();
+        let letter = if conflict {
+            '!'
+        } else if staged {
+            change.staged
+        } else if change.staged == '?' {
+            'U'
+        } else {
+            change.worktree
+        };
         let color = match letter {
+            '!' => theme.danger,
             'M' => theme.warning,
             'A' | 'U' | '?' => theme.success,
             'D' => theme.danger,
@@ -550,7 +892,7 @@ impl GitPanel {
                 h_flex()
                     .invisible()
                     .group_hover(group, |s| s.visible())
-                    .when(!staged, |d| {
+                    .when(!staged && !conflict, |d| {
                         d.child(
                             Button::new(SharedString::from(format!("discard-{}", change.path)))
                                 .ghost()
@@ -568,7 +910,7 @@ impl GitPanel {
                             .ghost()
                             .xsmall()
                             .icon(if staged { IconName::Minus } else { IconName::Plus })
-                            .tooltip(if staged { "Unstage" } else { "Stage" })
+                            .tooltip(if conflict { "Mark Resolved (Stage)" } else if staged { "Unstage" } else { "Stage" })
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 if staged {
@@ -589,11 +931,15 @@ impl GitPanel {
                     .child(letter.to_string()),
             )
             .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(GitEvent::OpenDiff {
-                    path: c3.path.clone(),
-                    staged,
-                    untracked: c3.staged == '?',
-                })
+                if conflict {
+                    cx.emit(GitEvent::OpenConflict(c3.path.clone()));
+                } else {
+                    cx.emit(GitEvent::OpenDiff {
+                        path: c3.path.clone(),
+                        staged,
+                        untracked: c3.staged == '?',
+                    })
+                }
             }))
     }
 }
@@ -618,8 +964,11 @@ impl Render for GitPanel {
                 )
                 .into_any_element();
         }
-        let staged: Vec<Change> = self.status.changes.iter().filter(|c| c.is_staged()).cloned().collect();
-        let unstaged: Vec<Change> = self.status.changes.iter().filter(|c| c.is_unstaged()).cloned().collect();
+        let conflicts: Vec<Change> = self.status.changes.iter().filter(|c| c.is_conflict()).cloned().collect();
+        let staged: Vec<Change> = self.status.changes.iter().filter(|c| !c.is_conflict() && c.is_staged()).cloned().collect();
+        let unstaged: Vec<Change> = self.status.changes.iter().filter(|c| !c.is_conflict() && c.is_unstaged()).cloned().collect();
+        let pending = self.pending;
+        let branch = self.status.branch.clone().unwrap_or_else(|| "Branch".into());
         let busy = self.busy;
         let ahead = self.status.ahead;
         let behind = self.status.behind;
@@ -675,6 +1024,112 @@ impl Render for GitPanel {
                 )
             })
             .child(
+                h_flex()
+                    .px_2()
+                    .pb_1p5()
+                    .gap_0p5()
+                    .child(
+                        Button::new("git-branch")
+                            .ghost()
+                            .xsmall()
+                            .icon(Lucide::GitBranch)
+                            .label(branch)
+                            .tooltip("Switch Branch")
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(SwitchBranch), cx)),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("git-history")
+                            .ghost()
+                            .xsmall()
+                            .icon(Lucide::GitCommitHorizontal)
+                            .tooltip("History")
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowHistory), cx)),
+                    )
+                    .child(
+                        Button::new("git-stash")
+                            .ghost()
+                            .xsmall()
+                            .icon(Lucide::Archive)
+                            .tooltip("Stash Changes")
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(StashChanges), cx)),
+                    )
+                    .child(
+                        Button::new("git-merge")
+                            .ghost()
+                            .xsmall()
+                            .icon(Lucide::GitMerge)
+                            .tooltip("Merge a Branch into This One")
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(MergeBranch), cx)),
+                    )
+                    .child(
+                        Button::new("git-fetch")
+                            .ghost()
+                            .xsmall()
+                            .icon(Lucide::RefreshCw)
+                            .loading(busy == Some("fetch"))
+                            .tooltip("Fetch")
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(FetchAll), cx)),
+                    ),
+            )
+            .when_some(pending, |d, pending| {
+                let noun = pending.noun();
+                let left = conflicts.len();
+                let text = if left > 0 {
+                    crate::util::keys_in(&format!(
+                        "{} stopped on conflicts in {left} file{}. Open each one, put the cursor in a conflict and press ⌘. to keep a side, then stage it.",
+                        capitalize(noun),
+                        if left == 1 { "" } else { "s" }
+                    ))
+                } else if pending == Pending::Merge {
+                    "All conflicts are resolved. Commit to finish the merge (an empty message uses git's).".to_string()
+                } else {
+                    format!("All conflicts are resolved. Continue the {noun}.")
+                };
+                d.child(
+                    v_flex()
+                        .mx_2()
+                        .mb_2()
+                        .p_2()
+                        .gap_1p5()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(theme.warning.opacity(0.45))
+                        .bg(theme.warning.opacity(0.07))
+                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("{} in progress", capitalize(noun))))
+                        .child(div().text_xs().text_color(theme.foreground.opacity(0.8)).child(text))
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .when(left > 0, |d| {
+                                    d.child(
+                                        Button::new("git-next-conflict")
+                                            .xsmall()
+                                            .outline()
+                                            .label("Next Conflict")
+                                            .on_click(|_, window, cx| window.dispatch_action(Box::new(NextConflict), cx)),
+                                    )
+                                })
+                                .when(pending != Pending::Merge && left == 0, |d| {
+                                    d.child(
+                                        Button::new("git-continue")
+                                            .xsmall()
+                                            .primary()
+                                            .label("Continue")
+                                            .on_click(|_, window, cx| window.dispatch_action(Box::new(ContinuePending), cx)),
+                                    )
+                                })
+                                .child(
+                                    Button::new("git-abort")
+                                        .xsmall()
+                                        .ghost()
+                                        .label(format!("Abort {}", capitalize(noun)))
+                                        .on_click(|_, window, cx| window.dispatch_action(Box::new(AbortPending), cx)),
+                                ),
+                        ),
+                )
+            })
+            .child(
                 v_flex()
                     .px_2()
                     .pb_2()
@@ -691,7 +1146,7 @@ impl Render for GitPanel {
                                     .icon(IconName::Check)
                                     .label(if staged.is_empty() && !unstaged.is_empty() { "Commit All" } else { "Commit" })
                                     .loading(busy == Some("commit"))
-                                    .disabled(self.status.changes.is_empty())
+                                    .disabled(self.status.changes.is_empty() && pending != Some(Pending::Merge))
                                     .on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))),
                             )
                             .child(
@@ -729,6 +1184,10 @@ impl Render for GitPanel {
                     .pb_3()
                     .when(self.status.changes.is_empty(), |d| {
                         d.child(div().px_3().py_2().text_sm().text_color(theme.muted_foreground).child("No changes"))
+                    })
+                    .when(!conflicts.is_empty(), |d| {
+                        d.child(section(format!("Merge Conflicts · {}", conflicts.len())))
+                            .children(conflicts.iter().enumerate().map(|(i, c)| self.render_change(c, false, 1000 + i, cx).into_any_element()).collect::<Vec<_>>())
                     })
                     .when(!staged.is_empty(), |d| {
                         d.child(section(format!("Staged · {}", staged.len())))
@@ -986,5 +1445,111 @@ global\0filter.mine.clean\nz\0local\0filter.flag\0";
         assert!(!marker.exists(), "the submodule's own filter ran");
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
 
+    #[core::prelude::v1::test]
+    fn finds_and_resolves_conflicts() {
+        use super::{Side, conflicts, resolution};
+        let text = "a\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> feature\nb\n<<<<<<< ours\nx\n||||||| base\nold\n=======\ny\n>>>>>>> theirs\n";
+        let c = conflicts(text);
+        assert_eq!(c.len(), 2);
+        assert_eq!(&text[c[0].whole.clone()], "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> feature\n");
+        assert_eq!((c[0].ours_label.as_str(), c[0].theirs_label.as_str()), ("HEAD", "feature"));
+        assert_eq!(resolution(text, &c[0], Side::Current), "mine\n");
+        assert_eq!(resolution(text, &c[0], Side::Incoming), "theirs\n");
+        assert_eq!(resolution(text, &c[0], Side::Both), "mine\ntheirs\n");
+        // diff3: the base section belongs to neither side.
+        assert_eq!(resolution(text, &c[1], Side::Current), "x\n");
+        assert_eq!(resolution(text, &c[1], Side::Incoming), "y\n");
+        // Not markers: too long, indented, or never closed.
+        assert!(conflicts("<<<<<<<< x\n=======\n>>>>>>>> y\n").is_empty());
+        assert!(conflicts(" <<<<<<< x\n=======\n >>>>>>> y\n").is_empty());
+        assert!(conflicts("<<<<<<< x\nmine\n=======\n").is_empty());
+        // An empty side and CRLF line ends.
+        let crlf = "<<<<<<< HEAD\r\n=======\r\nnew\r\n>>>>>>> b\r\n";
+        let c = conflicts(crlf);
+        assert_eq!(resolution(crlf, &c[0], Side::Current), "");
+        assert_eq!(resolution(crlf, &c[0], Side::Both), "new\r\n");
+    }
+
+    #[core::prelude::v1::test]
+    fn parses_branches_log_and_stashes() {
+        use super::{parse_branches, parse_log, parse_stashes};
+        let refs = "refs/heads/feature\u{1f} \u{1f}2 days ago\u{1f}Add x\n\
+refs/heads/main\u{1f}*\u{1f}1 hour ago\u{1f}Fix y\n\
+refs/remotes/origin/HEAD\u{1f} \u{1f}1 hour ago\u{1f}Fix y\n\
+refs/remotes/origin/main\u{1f} \u{1f}1 hour ago\u{1f}Fix y\n\
+refs/remotes/origin/wip\u{1f} \u{1f}5 days ago\u{1f}WIP\n";
+        let b = parse_branches(refs);
+        let names: Vec<(&str, bool, bool)> = b.iter().map(|b| (b.name.as_str(), b.remote, b.current)).collect();
+        assert_eq!(names, vec![("main", false, true), ("feature", false, false), ("origin/wip", true, false)]);
+        let log = parse_log("abc123\u{1f}abc\u{1f}Sam\u{1f}2 hours ago\u{1f}Subject: with \u{1f} odd\n\n");
+        assert_eq!(log.len(), 1);
+        assert_eq!((log[0].short.as_str(), log[0].subject.as_str()), ("abc", "Subject: with \u{1f} odd"));
+        let st = parse_stashes("stash@{0}\u{1f}3 minutes ago\u{1f}On main: try\nnoise\n");
+        assert_eq!(st.len(), 1);
+        assert_eq!((st[0].id.as_str(), st[0].message.as_str()), ("stash@{0}", "On main: try"));
+    }
+
+    /// A real repository: branches, history, a stash, and a merge that stops
+    /// on a conflict.
+    #[core::prelude::v1::test]
+    fn real_repo_branches_history_stash_and_conflict() {
+        use super::{Pending, branches, conflicts, log, pending, run, show, stashes, status, valid_branch_name};
+        let dir = std::env::temp_dir().join(format!("qstar-gitops-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| run(&dir, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "T"]);
+        git(&["config", "commit.gpgsign", "false"]);
+        // Git for Windows checks files out with CRLF by default.
+        git(&["config", "core.autocrlf", "false"]);
+        std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "first"]);
+        assert!(valid_branch_name(&dir, "feature/x"));
+        assert!(!valid_branch_name(&dir, "bad..name"));
+        assert!(!valid_branch_name(&dir, "-x"));
+        git(&["switch", "-qc", "feature"]);
+        std::fs::write(dir.join("a.txt"), "one\nTWO feature\n").unwrap();
+        git(&["commit", "-qam", "feature edit"]);
+        git(&["switch", "-q", "main"]);
+        std::fs::write(dir.join("a.txt"), "one\nTWO main\n").unwrap();
+        git(&["commit", "-qam", "main edit"]);
+
+        let b = branches(&dir).unwrap();
+        assert_eq!(b.iter().map(|b| (b.name.as_str(), b.current)).collect::<Vec<_>>(), vec![("main", true), ("feature", false)]);
+        let history = log(&dir, None, 50).unwrap();
+        assert_eq!(history.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), vec!["main edit", "first"]);
+        assert_eq!(log(&dir, Some("a.txt"), 50).unwrap().len(), 2);
+        let patch = show(&dir, &history[0].hash, None).unwrap();
+        assert!(patch.contains("+TWO main") && patch.contains("-two"), "{patch}");
+        // The first commit has no parent: still a diff.
+        assert!(show(&dir, &history[1].hash, None).unwrap().contains("+one"));
+
+        std::fs::write(dir.join("a.txt"), "one\nTWO main\nthree\n").unwrap();
+        git(&["stash", "push", "-u", "-m", "try"]);
+        let st = stashes(&dir).unwrap();
+        assert_eq!(st.len(), 1);
+        assert!(st[0].message.ends_with("try"));
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\nTWO main\n");
+        git(&["stash", "pop", "-q", "stash@{0}"]);
+        assert!(std::fs::read_to_string(dir.join("a.txt")).unwrap().ends_with("three\n"));
+        git(&["checkout", "-q", "--", "a.txt"]);
+
+        assert_eq!(pending(&dir), None);
+        let err = run(&dir, &["merge", "--no-edit", "feature"]).unwrap_err();
+        assert!(err.contains("CONFLICT"), "{err}");
+        assert_eq!(pending(&dir), Some(Pending::Merge));
+        let st = status(&dir).unwrap();
+        assert!(st.changes.iter().any(|c| c.path == "a.txt" && c.is_conflict()), "{:?}", st.changes);
+        let text = std::fs::read_to_string(dir.join("a.txt")).unwrap();
+        let c = conflicts(&text);
+        assert_eq!(c.len(), 1);
+        assert_eq!((c[0].ours_label.as_str(), c[0].theirs_label.as_str()), ("HEAD", "feature"));
+        git(&["merge", "--abort"]);
+        assert_eq!(pending(&dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -35,14 +35,29 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let prompt = Prompt {
+            placeholder: placeholder.to_string(),
+            empty_hint: empty_hint.to_string(),
+            free_text,
+            ..Default::default()
+        };
+        self.ask_with(prompt, items, on_answer, window, cx);
+    }
+
+    /// [`Self::ask`] with every option of the prompt (an icon, text already
+    /// typed).
+    pub(super) fn ask_with(
+        &mut self,
+        prompt: Prompt,
+        items: Vec<(String, String)>,
+        on_answer: impl FnOnce(&mut Workspace, Answer, &mut Window, &mut Context<Workspace>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_palette(window, cx);
         self.prompt_items = Some(PendingPrompt {
             items: items.into_iter().map(|(label, command)| ProjectTask { label, command }).collect(),
-            prompt: Prompt {
-                placeholder: placeholder.to_string(),
-                empty_hint: empty_hint.to_string(),
-                free_text,
-            },
+            prompt,
         });
         self.prompt_answer = Some(Box::new(on_answer));
         self.open_palette("!task", window, cx);

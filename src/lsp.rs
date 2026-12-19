@@ -1,7 +1,8 @@
 //! Language Server Protocol client. QStar finds language servers already
 //! installed on your machine (rust-analyzer, pyright, typescript-language-
 //! server, gopls, clangd, sourcekit-lsp, …) and wires them into the editor:
-//! completions, hover docs, go to definition and live diagnostics.
+//! completions, hover docs, go to definition, find references, rename,
+//! quick fixes, parameter hints and live diagnostics.
 
 use std::{
     collections::HashMap,
@@ -19,11 +20,12 @@ use std::{
 
 use anyhow::{Result, anyhow};
 use gpui_kit::component::input::{
-    CompletionProvider, DefinitionProvider, HoverProvider, Rope, RopeExt,
+    CodeActionProvider, CompletionProvider, DefinitionProvider, EditorState, HoverProvider, Rope, RopeExt,
 };
-use gpui_kit::{App, AppContext as _, Task, Window};
+use gpui_kit::{App, AppContext as _, Entity, SharedString, Task, Window};
 use lsp_types::{
-    CompletionContext, CompletionResponse, GotoDefinitionResponse, Hover, LocationLink,
+    CodeAction, CodeActionOrCommand, CompletionContext, CompletionResponse, GotoDefinitionResponse, Hover,
+    LocationLink, TextEdit, WorkspaceEdit,
 };
 use serde_json::{Value, json};
 
@@ -234,6 +236,9 @@ fn uri_to_path_for(uri: &str, windows: bool) -> Option<String> {
 /// Messages the server sends that the UI cares about.
 pub enum ServerEvent {
     Diagnostics { uri: String, diagnostics: Vec<lsp_types::Diagnostic> },
+    /// The server asked QStar to change files (`workspace/applyEdit`),
+    /// usually while running a quick fix's command.
+    ApplyEdit(WorkspaceEdit),
 }
 
 type Pending = Arc<Mutex<HashMap<u64, smol::channel::Sender<Result<Value, String>>>>>;
@@ -368,6 +373,14 @@ impl LspClient {
                                     let n = msg.pointer("/params/items").and_then(|i| i.as_array()).map_or(1, |a| a.len());
                                     Value::Array(vec![Value::Null; n])
                                 }
+                                "workspace/applyEdit" => {
+                                    let edit = msg
+                                        .pointer("/params/edit")
+                                        .cloned()
+                                        .and_then(|e| serde_json::from_value::<WorkspaceEdit>(e).ok());
+                                    let sent = edit.is_some_and(|e| events.try_send(ServerEvent::ApplyEdit(e)).is_ok());
+                                    json!({ "applied": sent })
+                                }
                                 _ => Value::Null,
                             };
                             if let Some(client) = weak.upgrade() {
@@ -403,7 +416,12 @@ impl LspClient {
                 "clientInfo": { "name": "QStar", "version": env!("CARGO_PKG_VERSION") },
                 "capabilities": {
                     "general": { "positionEncodings": ["utf-16"] },
-                    "workspace": { "configuration": true, "workspaceFolders": true },
+                    "workspace": {
+                        "configuration": true,
+                        "workspaceFolders": true,
+                        "applyEdit": true,
+                        "workspaceEdit": { "documentChanges": true }
+                    },
                     "textDocument": {
                         "synchronization": { "didSave": true, "dynamicRegistration": false },
                         "completion": {
@@ -416,6 +434,27 @@ impl LspClient {
                         },
                         "hover": { "contentFormat": ["markdown", "plaintext"] },
                         "definition": { "linkSupport": true },
+                        "references": {},
+                        "signatureHelp": {
+                            "signatureInformation": {
+                                "documentationFormat": ["markdown", "plaintext"],
+                                "parameterInformation": { "labelOffsetSupport": true },
+                                "activeParameterSupport": true
+                            }
+                        },
+                        "rename": { "prepareSupport": true },
+                        "codeAction": {
+                            "codeActionLiteralSupport": {
+                                "codeActionKind": {
+                                    "valueSet": ["", "quickfix", "refactor", "refactor.extract", "refactor.inline",
+                                                 "refactor.rewrite", "source", "source.organizeImports", "source.fixAll"]
+                                }
+                            },
+                            "isPreferredSupport": true,
+                            "disabledSupport": true,
+                            "dataSupport": true,
+                            "resolveSupport": { "properties": ["edit"] }
+                        },
                         "publishDiagnostics": { "relatedInformation": false }
                     }
                 }
@@ -475,6 +514,9 @@ pub struct Document {
     pub uri: String,
     version: AtomicI32,
     last_synced: Mutex<String>,
+    /// The server's latest diagnostics for this file, sent back with quick
+    /// fix requests so the server knows what to fix.
+    pub(crate) diagnostics: Mutex<Vec<lsp_types::Diagnostic>>,
 }
 
 impl Document {
@@ -489,6 +531,7 @@ impl Document {
             uri,
             version: AtomicI32::new(1),
             last_synced: Mutex::new(text.to_string()),
+            diagnostics: Mutex::new(Vec::new()),
         })
     }
 
@@ -519,6 +562,19 @@ impl Document {
         let _ = self
             .client
             .notify("textDocument/didClose", json!({"textDocument": {"uri": self.uri}}));
+    }
+
+    pub fn set_diagnostics(&self, diagnostics: &[lsp_types::Diagnostic]) {
+        if let Ok(mut d) = self.diagnostics.lock() {
+            *d = diagnostics.to_vec();
+        }
+    }
+
+    /// Sync `text`, then the request parameters for the byte `offset` in it.
+    pub fn at(&self, text: &str, offset: usize) -> Value {
+        self.sync(text);
+        let pos = to_position(text, offset);
+        json!({"textDocument": {"uri": self.uri}, "position": {"line": pos.line, "character": pos.character}})
     }
 
     fn position_params(&self, rope: &Rope, offset: usize) -> Value {
@@ -613,6 +669,318 @@ impl DefinitionProvider for Provider {
                     .collect(),
                 GotoDefinitionResponse::Link(links) => links,
             })
+        })
+    }
+}
+
+/// The LSP position of byte `offset` in `text`. Columns count UTF-16 code
+/// units, the encoding QStar announces to every server.
+pub fn to_position(text: &str, offset: usize) -> lsp_types::Position {
+    let mut offset = offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    let before = &text[..offset];
+    let line = before.matches('\n').count();
+    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+    let character: usize = text[line_start..offset].chars().map(char::len_utf16).sum();
+    lsp_types::Position::new(line as u32, character as u32)
+}
+
+/// The byte offset of an LSP position in `text`. A column past the end of
+/// its line (or a line past the end of the text) is clamped.
+pub fn to_offset(text: &str, pos: lsp_types::Position) -> usize {
+    let mut start = 0;
+    for _ in 0..pos.line {
+        match text[start..].find('\n') {
+            Some(i) => start += i + 1,
+            None => return text.len(),
+        }
+    }
+    let end = text[start..].find('\n').map_or(text.len(), |i| start + i);
+    let line = &text[start..end];
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    let mut units = 0usize;
+    for (i, c) in line.char_indices() {
+        if units >= pos.character as usize {
+            return start + i;
+        }
+        units += c.len_utf16();
+    }
+    start + line.len()
+}
+
+/// `edits` as byte ranges into `text`, sorted, with no two starting at the
+/// same place: inserts the server stacked on one spot are joined in the
+/// order it sent them (the order the protocol says they go in).
+pub fn edit_ranges(text: &str, edits: &[TextEdit]) -> Vec<(std::ops::Range<usize>, String)> {
+    let mut ranges: Vec<(usize, std::ops::Range<usize>, &str)> = edits
+        .iter()
+        .enumerate()
+        .map(|(ix, e)| {
+            let a = to_offset(text, e.range.start);
+            let b = to_offset(text, e.range.end).max(a);
+            (ix, a..b, e.new_text.as_str())
+        })
+        .collect();
+    ranges.sort_by_key(|(ix, r, _)| (r.start, *ix));
+    let mut out: Vec<(std::ops::Range<usize>, String)> = Vec::with_capacity(ranges.len());
+    for (_, range, new) in ranges {
+        match out.last_mut() {
+            Some((last, joined)) if last.start == range.start => {
+                last.end = last.end.max(range.end);
+                joined.push_str(new);
+            }
+            _ => out.push((range, new.to_string())),
+        }
+    }
+    out
+}
+
+/// `text` with `edits` applied.
+pub fn apply_edits(text: &str, edits: &[TextEdit]) -> String {
+    let mut out = text.to_string();
+    for (range, new) in edit_ranges(text, edits).into_iter().rev() {
+        out.replace_range(range, &new);
+    }
+    out
+}
+
+/// A file's real path (symlinks resolved), or the path as given when it
+/// doesn't exist.
+pub fn real_path(path: PathBuf) -> PathBuf {
+    use crate::util::Canonical as _;
+    path.canon().unwrap_or(path)
+}
+
+/// The text edits in a workspace edit, grouped by file in the order the
+/// server listed them. A file a server names twice (clangd reports both
+/// `/var/…` and `/private/var/…` on macOS) is one file, and an edit it
+/// repeats is applied once. File creates, renames and deletes are not asked
+/// for (QStar doesn't announce `resourceOperations`), so they're skipped.
+pub fn file_edits(edit: &WorkspaceEdit) -> Vec<(PathBuf, Vec<TextEdit>)> {
+    use lsp_types::{DocumentChangeOperation, DocumentChanges, OneOf};
+    let mut out: Vec<(PathBuf, Vec<TextEdit>)> = Vec::new();
+    let mut push = |uri: &lsp_types::Uri, edits: Vec<TextEdit>| {
+        let Some(path) = uri_to_path(uri.as_str()).map(real_path) else { return };
+        let list = match out.iter_mut().position(|(p, _)| *p == path) {
+            Some(ix) => &mut out[ix].1,
+            None => {
+                out.push((path, Vec::new()));
+                &mut out.last_mut().unwrap().1
+            }
+        };
+        for e in edits {
+            if !list.contains(&e) {
+                list.push(e);
+            }
+        }
+    };
+    let plain = |edits: &[OneOf<TextEdit, lsp_types::AnnotatedTextEdit>]| -> Vec<TextEdit> {
+        edits
+            .iter()
+            .map(|e| match e {
+                OneOf::Left(t) => t.clone(),
+                OneOf::Right(a) => a.text_edit.clone(),
+            })
+            .collect()
+    };
+    // `documentChanges` wins over `changes` when a server sends both.
+    match &edit.document_changes {
+        Some(DocumentChanges::Edits(docs)) => {
+            for d in docs {
+                push(&d.text_document.uri, plain(&d.edits));
+            }
+        }
+        Some(DocumentChanges::Operations(ops)) => {
+            for op in ops {
+                if let DocumentChangeOperation::Edit(d) = op {
+                    push(&d.text_document.uri, plain(&d.edits));
+                }
+            }
+        }
+        None => {
+            if let Some(changes) = &edit.changes {
+                // A map has no order; sort so the result is stable.
+                let mut changes: Vec<_> = changes.iter().collect();
+                changes.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+                for (uri, edits) in changes {
+                    push(uri, edits.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A `textDocument/codeAction` answer as code actions: bare commands become
+/// actions that run them, actions the server marks disabled are dropped,
+/// and the server's preferred fixes go first.
+pub fn code_actions_from(value: Value) -> Vec<CodeAction> {
+    let list: Vec<CodeActionOrCommand> = serde_json::from_value(value).unwrap_or_default();
+    let mut actions: Vec<CodeAction> = list
+        .into_iter()
+        .map(|item| match item {
+            CodeActionOrCommand::CodeAction(a) => a,
+            CodeActionOrCommand::Command(c) => CodeAction { title: c.title.clone(), command: Some(c), ..Default::default() },
+        })
+        .filter(|a| a.disabled.is_none())
+        .collect();
+    actions.sort_by_key(|a| a.is_preferred != Some(true));
+    actions
+}
+
+/// `text` with Markdown's special characters escaped.
+fn md_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if "\\`*_[]<>#|~".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn doc_text(doc: &lsp_types::Documentation) -> String {
+    match doc {
+        lsp_types::Documentation::String(s) => s.trim().to_string(),
+        lsp_types::Documentation::MarkupContent(m) => m.value.trim().to_string(),
+    }
+}
+
+/// Signature help as Markdown for the hover popup: the active signature
+/// with the parameter being typed in bold, then that parameter's and the
+/// function's docs. `None` when the server has nothing to show.
+pub fn signature_markdown(help: &lsp_types::SignatureHelp) -> Option<String> {
+    let count = help.signatures.len();
+    let index = (help.active_signature.unwrap_or(0) as usize).min(count.checked_sub(1)?);
+    let sig = &help.signatures[index];
+    let label = sig.label.as_str();
+    let param_ix = sig.active_parameter.or(help.active_parameter).unwrap_or(0) as usize;
+    let param = sig.parameters.as_ref().and_then(|p| p.get(param_ix));
+    // Where the parameter sits in the label, in bytes.
+    let span = param.and_then(|p| match &p.label {
+        lsp_types::ParameterLabel::Simple(name) if !name.is_empty() => {
+            let after = label.find('(').map_or(0, |i| i + 1);
+            label[after..].find(name.as_str()).map(|i| after + i..after + i + name.len()).or_else(|| label.find(name.as_str()).map(|i| i..i + name.len()))
+        }
+        lsp_types::ParameterLabel::LabelOffsets([a, b]) => {
+            let byte = |units: u32| {
+                let mut n = 0u32;
+                for (i, c) in label.char_indices() {
+                    if n >= units {
+                        return Some(i);
+                    }
+                    n += c.len_utf16() as u32;
+                }
+                (n >= units).then_some(label.len())
+            };
+            Some(byte(*a)?..byte(*b)?).filter(|r| r.start < r.end)
+        }
+        _ => None,
+    });
+    let mut out = String::new();
+    if count > 1 {
+        out.push_str(&format!("{} of {count}  ", index + 1));
+    }
+    match span {
+        Some(r) => out.push_str(&format!("{}**{}**{}", md_escape(&label[..r.start]), md_escape(&label[r.clone()]), md_escape(&label[r.end..]))),
+        None => out.push_str(&md_escape(label)),
+    }
+    if let Some(doc) = param.and_then(|p| p.documentation.as_ref()).map(doc_text).filter(|d| !d.is_empty()) {
+        out.push_str("\n\n");
+        out.push_str(&doc);
+    }
+    if let Some(doc) = sig.documentation.as_ref().map(doc_text).filter(|d| !d.is_empty()) {
+        let doc: String = if doc.chars().count() > 700 { doc.chars().take(700).chain(['…']).collect() } else { doc };
+        out.push_str("\n\n");
+        out.push_str(&doc);
+    }
+    Some(out)
+}
+
+/// Applies a workspace edit to open tabs and files on disk (the workspace
+/// supplies it).
+pub type ApplyEdit = Rc<dyn Fn(WorkspaceEdit, &mut Window, &mut App)>;
+
+/// Quick fixes and refactorings (⌘. / Ctrl+.) from the language server.
+pub struct QuickFixes {
+    pub doc: Rc<Document>,
+    pub apply: ApplyEdit,
+}
+
+impl CodeActionProvider for QuickFixes {
+    fn id(&self) -> SharedString {
+        "lsp".into()
+    }
+
+    fn code_actions(
+        &self,
+        state: Entity<EditorState>,
+        range: std::ops::Range<usize>,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<Vec<CodeAction>>> {
+        let text = state.read(cx).value().to_string();
+        self.doc.sync(&text);
+        let start = to_position(&text, range.start);
+        let end = to_position(&text, range.end);
+        // The diagnostics on the lines in question tell the server what to fix.
+        let diagnostics: Vec<lsp_types::Diagnostic> = self
+            .doc
+            .diagnostics
+            .lock()
+            .map(|d| {
+                d.iter()
+                    .filter(|d| d.range.start.line <= end.line && d.range.end.line >= start.line)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let params = json!({
+            "textDocument": {"uri": self.doc.uri},
+            "range": {"start": start, "end": end},
+            "context": {"diagnostics": diagnostics, "triggerKind": 1}
+        });
+        let client = self.doc.client.clone();
+        cx.background_spawn(async move {
+            let value = client.request("textDocument/codeAction", params).await?;
+            Ok(code_actions_from(value))
+        })
+    }
+
+    fn perform_code_action(
+        &self,
+        _: Entity<EditorState>,
+        action: CodeAction,
+        _: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<()>> {
+        let client = self.doc.client.clone();
+        let apply = self.apply.clone();
+        window.spawn(cx, async move |cx| {
+            let mut action = action;
+            // Servers may leave the edit out of the list and fill it in on request.
+            if action.edit.is_none() && action.command.is_none() && action.data.is_some() {
+                let value = client.clone().request("codeAction/resolve", serde_json::to_value(&action)?).await?;
+                action = serde_json::from_value(value)?;
+            }
+            if let Some(edit) = action.edit.take() {
+                cx.update(|window, cx| apply(edit, window, cx))?;
+            }
+            if let Some(command) = action.command {
+                // The server answers with `workspace/applyEdit` when the
+                // command changes files.
+                client
+                    .request(
+                        "workspace/executeCommand",
+                        json!({"command": command.command, "arguments": command.arguments.unwrap_or_default()}),
+                    )
+                    .await?;
+            }
+            Ok(())
         })
     }
 }
@@ -740,6 +1108,257 @@ mod tests {
         ))
         .expect("hover response");
         assert!(hover.to_string().contains("greet"), "{hover}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn positions_count_utf16_units() {
+        let text = "a\n😀b = 1\r\nlast";
+        // 😀 is two UTF-16 units and four bytes.
+        let b = text.find('b').unwrap();
+        assert_eq!(to_position(text, b), lsp_types::Position::new(1, 2));
+        assert_eq!(to_offset(text, lsp_types::Position::new(1, 2)), b);
+        // Columns past the end clamp before the line break (and the \r).
+        assert_eq!(to_offset(text, lsp_types::Position::new(1, 99)), text.find('\r').unwrap());
+        assert_eq!(to_offset(text, lsp_types::Position::new(9, 0)), text.len());
+        assert_eq!(to_position(text, text.len()), lsp_types::Position::new(2, 4));
+        // An offset inside a character backs up to its start.
+        assert_eq!(to_position(text, 3), lsp_types::Position::new(1, 0));
+        // Every place a cursor can be survives the round trip (a line
+        // break's own position isn't one).
+        for (i, c) in text.char_indices().filter(|(_, c)| *c != '\n') {
+            assert_eq!(to_offset(text, to_position(text, i)), i, "offset {i} ({c:?})");
+        }
+    }
+
+    fn edit(l0: u32, c0: u32, l1: u32, c1: u32, new: &str) -> TextEdit {
+        TextEdit::new(lsp_types::Range::new(lsp_types::Position::new(l0, c0), lsp_types::Position::new(l1, c1)), new.into())
+    }
+
+    #[test]
+    fn edits_apply_from_the_end_and_keep_insert_order() {
+        let text = "let a = 1;\nprint(a);\n";
+        let edits = vec![edit(1, 6, 1, 7, "count"), edit(0, 4, 0, 5, "count")];
+        assert_eq!(apply_edits(text, &edits), "let count = 1;\nprint(count);\n");
+        // Two inserts at one spot go in the order they were sent.
+        let edits = vec![edit(0, 0, 0, 0, "use a;\n"), edit(0, 0, 0, 0, "use b;\n")];
+        assert_eq!(apply_edits(text, &edits), "use a;\nuse b;\nlet a = 1;\nprint(a);\n");
+        let ranges = edit_ranges(text, &edits);
+        assert_eq!(ranges, vec![(0..0, "use a;\nuse b;\n".to_string())]);
+        // An insert followed by a replacement at the same start.
+        let edits = vec![edit(0, 4, 0, 4, "mut "), edit(0, 4, 0, 5, "b")];
+        assert_eq!(apply_edits(text, &edits), "let mut b = 1;\nprint(a);\n");
+    }
+
+    #[test]
+    fn workspace_edits_group_by_file() {
+        let value = json!({
+            "changes": {
+                "file:///tmp/b.rs": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "newText": "B"}],
+                "file:///tmp/a.rs": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "newText": "A"}]
+            }
+        });
+        let edit: WorkspaceEdit = serde_json::from_value(value).unwrap();
+        let files = file_edits(&edit);
+        assert_eq!(files.len(), 2);
+        assert!(files[0].0.ends_with("a.rs") && files[1].0.ends_with("b.rs"));
+
+        // documentChanges wins, annotated edits included, same file merged.
+        let value = json!({
+            "changes": {"file:///tmp/ignored.rs": []},
+            "documentChanges": [
+                {"textDocument": {"uri": "file:///tmp/a.rs", "version": 3},
+                 "edits": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "newText": "X", "annotationId": "r"}]},
+                {"textDocument": {"uri": "file:///tmp/a.rs", "version": 3},
+                 "edits": [{"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 1}}, "newText": "Y"}]}
+            ]
+        });
+        let edit: WorkspaceEdit = serde_json::from_value(value).unwrap();
+        let files = file_edits(&edit);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].1.iter().map(|e| e.new_text.as_str()).collect::<Vec<_>>(), ["X", "Y"]);
+    }
+
+    #[test]
+    fn signature_help_marks_the_active_parameter() {
+        let help: lsp_types::SignatureHelp = serde_json::from_value(json!({
+            "signatures": [{
+                "label": "add(a_num: int, b: int) -> int",
+                "documentation": "Adds two numbers.",
+                "parameters": [{"label": "a_num: int"}, {"label": [16, 22], "documentation": {"kind": "markdown", "value": "The second one."}}]
+            }],
+            "activeSignature": 0,
+            "activeParameter": 1
+        }))
+        .unwrap();
+        assert_eq!(
+            signature_markdown(&help).unwrap(),
+            "add(a\\_num: int, **b: int**) -\\> int\n\nThe second one.\n\nAdds two numbers."
+        );
+        // A parameter named like the function is found inside the brackets.
+        let help: lsp_types::SignatureHelp = serde_json::from_value(json!({
+            "signatures": [{"label": "f(f)", "parameters": [{"label": "f"}]}, {"label": "f()"}],
+            "activeParameter": 0
+        }))
+        .unwrap();
+        assert_eq!(signature_markdown(&help).unwrap(), "1 of 2  f(**f**)");
+        let none: lsp_types::SignatureHelp = serde_json::from_value(json!({"signatures": []})).unwrap();
+        assert_eq!(signature_markdown(&none), None);
+    }
+
+    #[test]
+    fn code_action_lists() {
+        let value = json!([
+            {"title": "Run command", "command": "x.run", "arguments": [1]},
+            {"title": "Not here", "disabled": {"reason": "no"}},
+            {"title": "Best fix", "kind": "quickfix", "isPreferred": true, "edit": {"changes": {}}},
+            {"title": "Extract", "kind": "refactor.extract", "data": 7}
+        ]);
+        let actions = code_actions_from(value);
+        let titles: Vec<_> = actions.iter().map(|a| a.title.as_str()).collect();
+        assert_eq!(titles, ["Best fix", "Run command", "Extract"]);
+        assert_eq!(actions[1].command.as_ref().map(|c| c.command.as_str()), Some("x.run"));
+        assert!(code_actions_from(Value::Null).is_empty());
+    }
+
+    /// Wait for `uri_end`'s first non-empty diagnostics.
+    fn first_diagnostics(rx: &smol::channel::Receiver<ServerEvent>, uri_end: &str, secs: u64) -> Option<Vec<lsp_types::Diagnostic>> {
+        smol::block_on(async {
+            smol::future::or(
+                async {
+                    while let Ok(event) = rx.recv().await {
+                        if let ServerEvent::Diagnostics { uri, diagnostics } = event {
+                            if uri.ends_with(uri_end) && !diagnostics.is_empty() {
+                                return Some(diagnostics);
+                            }
+                        }
+                    }
+                    None
+                },
+                async {
+                    smol::Timer::after(Duration::from_secs(secs)).await;
+                    None
+                },
+            )
+            .await
+        })
+    }
+
+    /// References, rename and quick fixes against clangd (Xcode ships it).
+    #[test]
+    fn clangd_references_rename_and_quick_fix() {
+        let Some((spec, bin)) = resolve("c") else {
+            eprintln!("clangd not installed; skipping");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("qstar-lsp-code-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // As QStar opens folders: by their real path.
+        let dir = real_path(dir);
+        let file = dir.join("main.c");
+        let text = "int add(int a, int b) { return a + b; }\nint main(void) {\n  int total = add(1, 2);\n  total = add(total, 3)\n  return total;\n}\n";
+        std::fs::write(&file, text).unwrap();
+        let (tx, rx) = smol::channel::unbounded();
+        let client = LspClient::start(spec, &bin, &dir, &[], tx).expect("clangd starts");
+        let doc = Document::open(client.clone(), &file, "c", text);
+        let diagnostics = first_diagnostics(&rx, "main.c", 60).expect("diagnostics from clangd");
+        doc.set_diagnostics(&diagnostics);
+
+        // Every use of `add`, declaration included.
+        let at_add = text.find("add(1").unwrap();
+        let mut params = doc.at(text, at_add);
+        params["context"] = json!({"includeDeclaration": true});
+        let refs: Vec<lsp_types::Location> =
+            serde_json::from_value(smol::block_on(client.clone().request("textDocument/references", params)).unwrap()).unwrap();
+        let mut places: Vec<_> = refs
+            .iter()
+            .map(|r| (uri_to_path(r.uri.as_str()).map(real_path), r.range.start.line, r.range.start.character))
+            .collect();
+        places.sort();
+        places.dedup();
+        assert_eq!(places.len(), 3, "{refs:?}");
+
+        // Rename `total` everywhere.
+        let at_total = text.find("total").unwrap() + 2;
+        let prepared = smol::block_on(client.clone().request("textDocument/prepareRename", doc.at(text, at_total))).unwrap();
+        assert!(!prepared.is_null(), "prepareRename: {prepared}");
+        let mut params = doc.at(text, at_total);
+        params["newName"] = json!("sum");
+        let edit: WorkspaceEdit =
+            serde_json::from_value(smol::block_on(client.clone().request("textDocument/rename", params)).unwrap()).unwrap();
+        let files = file_edits(&edit);
+        assert_eq!(files.len(), 1);
+        let renamed = apply_edits(text, &files[0].1);
+        assert_eq!(renamed.matches("sum").count(), 4, "{renamed}");
+        assert!(!renamed.contains("total"), "{renamed}");
+
+        // The missing `;` after line 4 has a fix, offered with the cursor on
+        // its squiggle (clangd puts that on the next line's `return`).
+        let squiggle = diagnostics.iter().find(|d| d.message.contains("';'")).expect("a missing-; error").range;
+        let cursor = squiggle.start.line;
+        let fixes: Vec<_> = diagnostics.iter().filter(|d| d.range.start.line <= cursor && d.range.end.line >= cursor).cloned().collect();
+        let at = to_offset(text, squiggle.start) + 1;
+        let value = smol::block_on(client.clone().request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": {"uri": doc.uri},
+                "range": {"start": to_position(text, at), "end": to_position(text, at)},
+                "context": {"diagnostics": fixes, "triggerKind": 1}
+            }),
+        ))
+        .unwrap();
+        let actions = code_actions_from(value);
+        let fix = actions.iter().find(|a| a.edit.is_some()).unwrap_or_else(|| panic!("no fix with an edit: {actions:?}"));
+        let fixed = apply_edits(text, &file_edits(fix.edit.as_ref().unwrap())[0].1);
+        assert!(fixed.contains("add(total, 3);"), "{}: {fixed}", fix.title);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// References and rename across two files with a Python server.
+    #[test]
+    fn python_server_renames_across_files() {
+        let Some((spec, bin)) = resolve("python") else {
+            eprintln!("no Python language server installed; skipping");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("qstar-py-code-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib = dir.join("lib.py");
+        let app = dir.join("app.py");
+        let lib_text = "def greet(name: str) -> str:\n    return 'hi ' + name\n";
+        let app_text = "from lib import greet\n\nprint(greet('a'))\nprint(greet('b'))\n";
+        std::fs::write(&lib, lib_text).unwrap();
+        std::fs::write(&app, app_text).unwrap();
+        let (tx, _rx) = smol::channel::unbounded();
+        let client = LspClient::start(spec, &bin, &dir, &[], tx).expect("python server starts");
+        let doc = Document::open(client.clone(), &app, "python", app_text);
+        let at = app_text.find("greet('a')").unwrap();
+        // The server may still be indexing: ask until the other file shows up.
+        let mut refs: Vec<lsp_types::Location> = Vec::new();
+        for _ in 0..30 {
+            let mut params = doc.at(app_text, at);
+            params["context"] = json!({"includeDeclaration": true});
+            refs = serde_json::from_value(smol::block_on(client.clone().request("textDocument/references", params)).unwrap()).unwrap_or_default();
+            if refs.iter().any(|r| r.uri.as_str().ends_with("lib.py")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        assert!(refs.len() >= 4, "{refs:?}");
+        let mut params = doc.at(app_text, at);
+        params["newName"] = json!("welcome");
+        let edit: WorkspaceEdit =
+            serde_json::from_value(smol::block_on(client.clone().request("textDocument/rename", params)).unwrap()).unwrap();
+        let files = file_edits(&edit);
+        let new_lib = files.iter().find(|(p, _)| p.ends_with("lib.py")).map(|(_, e)| apply_edits(lib_text, e)).expect("lib.py edited");
+        let new_app = files.iter().find(|(p, _)| p.ends_with("app.py")).map(|(_, e)| apply_edits(app_text, e)).expect("app.py edited");
+        assert!(new_lib.starts_with("def welcome(name"), "{new_lib}");
+        // Signature help inside a call.
+        let typed = format!("{app_text}print(greet(");
+        let sig = smol::block_on(client.clone().request("textDocument/signatureHelp", doc.at(&typed, typed.len()))).unwrap();
+        let help: lsp_types::SignatureHelp = serde_json::from_value(sig).expect("signature help parses");
+        assert!(signature_markdown(&help).unwrap().contains("**name: str**"), "{help:?}");
+        assert_eq!(new_app, "from lib import welcome\n\nprint(welcome('a'))\nprint(welcome('b'))\n");
         let _ = std::fs::remove_dir_all(dir);
     }
 

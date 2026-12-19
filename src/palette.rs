@@ -23,8 +23,25 @@ pub struct CommandEntry {
     pub action: Box<dyn Action>,
 }
 
+/// `cart.py:12:5` → (`cart.py`, line 12, column 5); `cart.py:12` → column 1.
+fn split_line(query: &str) -> (&str, Option<(u32, u32)>) {
+    let mut parts = query.rsplitn(3, ':').collect::<Vec<_>>();
+    parts.reverse();
+    let num = |s: &str| s.trim().parse::<u32>().ok().filter(|n| *n > 0);
+    match parts.as_slice() {
+        [name, line, col] if !name.is_empty() && num(line).is_some() && num(col).is_some() => (name, Some((num(line).unwrap(), num(col).unwrap()))),
+        [.., line, col] if num(col).is_some() && num(line).is_none() => {
+            let name = &query[..query.len() - col.len() - 1];
+            if name.is_empty() { (query, None) } else { (name, Some((num(col).unwrap(), 1))) }
+        }
+        [name, line] if !name.is_empty() && num(line).is_some() => (name, Some((num(line).unwrap(), 1))),
+        _ => (query, None),
+    }
+}
+
 pub enum PaletteEvent {
-    OpenFile(PathBuf),
+    /// A file, and the line and column typed after its name (`cart.py:12`).
+    OpenFile(PathBuf, Option<(u32, u32)>),
     Run(Box<dyn Action>),
     GoToLine(u32, u32),
     RunTask(String),
@@ -42,6 +59,14 @@ pub struct Prompt {
     pub placeholder: String,
     pub empty_hint: String,
     pub free_text: bool,
+    /// Text already typed when the prompt opens, selected (a rename shows
+    /// the old name).
+    pub initial: String,
+    /// The icon on each item; a play icon when unset.
+    pub icon: Option<gpui_kit::assets::IconName>,
+    /// The row for typed text says this before it (\u{201c}Use\u{201d} when
+    /// unset). That row hides while the text is still `initial`.
+    pub typed_verb: Option<String>,
 }
 
 impl EventEmitter<PaletteEvent> for Palette {}
@@ -124,13 +149,31 @@ impl Palette {
     /// empty one).
     pub fn set_prompt(&mut self, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = prompt.placeholder.clone();
-        self.input.update(cx, |i, cx| i.set_placeholder(placeholder, window, cx));
+        let initial = prompt.initial.clone();
+        self.input.update(cx, |i, cx| {
+            i.set_placeholder(placeholder, window, cx);
+            if !initial.is_empty() {
+                i.set_value(initial, window, cx);
+                i.select_all(window, cx);
+            }
+        });
         self.prompt = Some(prompt);
-        cx.notify();
+        self.refresh(cx);
+    }
+
+    /// The prompt's hint, shown while nothing is typed.
+    pub fn placeholder(&self, _: &App) -> String {
+        self.prompt.as_ref().map(|p| p.placeholder.clone()).unwrap_or_default()
     }
 
     pub fn input(&self) -> Entity<InputState> {
         self.input.clone()
+    }
+
+    /// Replace what's typed and filter the list, as typing it would.
+    pub fn set_query(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |i, cx| i.set_value(text.to_string(), window, cx));
+        self.refresh(cx);
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -146,7 +189,8 @@ impl Palette {
             }
             self.items = matched.into_iter().map(|(l, _)| Item::Task { ix: l.0 }).collect();
             let free = self.prompt.as_ref().is_some_and(|p| p.free_text);
-            if free && !q.is_empty() && !tasks.iter().any(|t| t.label == q) {
+            let unchanged = self.prompt.as_ref().is_some_and(|p| !p.initial.is_empty() && p.initial == q);
+            if free && !q.is_empty() && !unchanged && !tasks.iter().any(|t| t.label == q) {
                 self.items.push(Item::Typed);
             }
         } else if let Some(rest) = query.strip_prefix('@') {
@@ -187,7 +231,7 @@ impl Palette {
                     .collect();
             }
         } else {
-            let q = query.trim();
+            let (q, _) = split_line(query.trim());
             if q.is_empty() {
                 self.items = self
                     .files
@@ -220,7 +264,8 @@ impl Palette {
         match item {
             Item::File { rel } => {
                 if let Some(root) = &self.root {
-                    cx.emit(PaletteEvent::OpenFile(root.join(rel)));
+                    let (_, at) = split_line(self.input.read(cx).value().trim());
+                    cx.emit(PaletteEvent::OpenFile(root.join(rel), at));
                 }
             }
             Item::Command { ix } => {
@@ -267,7 +312,7 @@ impl Render for Palette {
         let count = self.items.len();
         let q = self.input.read(cx).value().to_string();
         let empty_hint: SharedString = if let Some(p) = &self.prompt {
-            if p.free_text && !q.trim().is_empty() {
+            if p.free_text && !q.trim().is_empty() && q.trim() != p.initial {
                 format!("Press Enter to use \u{201c}{}\u{201d}", q.trim()).into()
             } else {
                 p.empty_hint.clone().into()
@@ -399,8 +444,13 @@ impl Render for Palette {
                                             .and_then(|t| t.get(*tix))
                                             .map(|t| t.label.clone())
                                             .unwrap_or_default();
+                                        let icon = this
+                                            .prompt
+                                            .as_ref()
+                                            .and_then(|p| p.icon.clone())
+                                            .unwrap_or(gpui_kit::assets::IconName::Play);
                                         row.child(
-                                            gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Play)
+                                            gpui_kit::component::Icon::new(icon)
                                                 .size(px(12.))
                                                 .text_color(theme.muted_foreground),
                                         )
@@ -412,7 +462,11 @@ impl Render for Palette {
                                                 .size(px(12.))
                                                 .text_color(theme.muted_foreground),
                                         )
-                                        .child(format!("Use \u{201c}{}\u{201d}", q.trim())),
+                                        .child(format!(
+                                            "{} \u{201c}{}\u{201d}",
+                                            this.prompt.as_ref().and_then(|p| p.typed_verb.as_deref()).unwrap_or("Use"),
+                                            q.trim()
+                                        )),
                                 };
                                 let view = view.clone();
                                 row.on_click(move |_, _, cx| {
@@ -429,5 +483,20 @@ impl Render for Palette {
                     .h(px((count.min(12) as f32) * 30. + 8.)),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::split_line;
+
+    #[core::prelude::v1::test]
+    fn splits_a_line_after_the_name() {
+        assert_eq!(split_line("cart.py:12"), ("cart.py", Some((12, 1))));
+        assert_eq!(split_line("src/cart.py:12:5"), ("src/cart.py", Some((12, 5))));
+        assert_eq!(split_line("cart.py"), ("cart.py", None));
+        assert_eq!(split_line("cart.py:"), ("cart.py:", None));
+        assert_eq!(split_line("a:b:7"), ("a:b", Some((7, 1))));
+        assert_eq!(split_line(":7"), (":7", None));
     }
 }

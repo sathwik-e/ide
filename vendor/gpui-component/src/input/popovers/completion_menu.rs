@@ -301,7 +301,8 @@ impl CompletionMenu {
             return false;
         }
 
-        cx.propagate();
+        // Handled here, not passed on: an accepted item must not also type
+        // a newline into the editor.
         if input::Enter::is_primary(&*action) {
             self.on_action_enter(window, cx);
         } else if action.partial_eq(&input::Escape) {

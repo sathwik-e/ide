@@ -109,6 +109,14 @@ impl InputBaseState<EditorMode> {
         }
     }
 
+    /// Show `hover` as if the pointer rested on `symbol_range`; a host shows
+    /// signature help this way, at the cursor.
+    pub fn show_hover(&mut self, symbol_range: std::ops::Range<usize>, hover: lsp_types::Hover, cx: &mut Context<Self>) {
+        // A pointer hover still on its way would replace it.
+        self.extras.lsp._hover_task = Task::ready(Ok(()));
+        self.present_hover(symbol_range, hover, cx);
+    }
+
     pub fn clear_hover_state(&mut self, cx: &mut Context<Self>) {
         let changed =
             !self.extras.hover_definition.is_empty() || self.extras.hover_popover.is_some();

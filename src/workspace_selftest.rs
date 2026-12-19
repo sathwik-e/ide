@@ -400,8 +400,9 @@ impl Workspace {
 
     /// `qstar --selftest-update`, with `QSTAR_UPDATE_FEED` serving a newer
     /// release and `QSTAR_UPDATE_APP` naming a stand-in QStar.app: finds the
-    /// update, installs it, refuses to restart over unsaved changes, then
-    /// restarts (the caller checks the stand-in app was opened).
+    /// update and offers it (automatic installs off), then installs it on
+    /// its own (on), refuses to restart over unsaved changes, then restarts
+    /// (the caller checks the stand-in app was opened).
     pub(super) fn update_selftest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::update::{self, State};
         let app = std::path::PathBuf::from(std::env::var_os("QSTAR_UPDATE_APP").expect("QSTAR_UPDATE_APP"));
@@ -409,6 +410,13 @@ impl Workspace {
         std::fs::write(&file, "draft\n").unwrap();
         let file = file.canon().unwrap();
         self.open_path(file.clone(), window, cx);
+        // This process only (nothing is written to settings.json).
+        let auto = |on: bool, cx: &mut App| {
+            let mut settings = crate::settings::Settings::get(cx).clone();
+            settings.auto_update = on;
+            cx.set_global(settings);
+        };
+        auto(false, cx);
         cx.spawn_in(window, async move |this, cx| {
             let mut report: Vec<(bool, String)> = Vec::new();
             async fn until(cx: &mut AsyncWindowContext, secs: u64, f: impl Fn(&State) -> bool) -> State {
@@ -432,12 +440,23 @@ impl Workspace {
             let after = notes(cx);
             report.push((after > before, format!("a notice offers the update ({before} → {after} notices)")));
 
-            // The notice's Update button and the status bar run this.
-            let _ = cx.update(|_, cx| cx.defer(update::install));
-            let s = until(cx, 90, |s| matches!(s, State::Ready(_) | State::Available(_)) && !matches!(s, State::Installing(_))).await;
-            let s = if matches!(s, State::Available(_)) { until(cx, 90, |s| matches!(s, State::Ready(_))).await } else { s };
+            report.push((update::bundle_version(&app).as_deref() != Some("9.9.9"), "nothing is installed until asked".into()));
+
+            // Automatic installs on: the next timed check installs it, with
+            // no click (the Update button runs the same install).
+            let _ = cx.update(|_, cx| {
+                auto(true, cx);
+                update::check(cx, false);
+            });
+            let s = until(cx, 20, |s| matches!(s, State::Installing(_) | State::Ready(_))).await;
+            report.push((matches!(s, State::Installing(_) | State::Ready(_)), format!("with automatic installs on, the check installs it by itself ({s:?})")));
+            let s = until(cx, 120, |s| matches!(s, State::Ready(_))).await;
             let version = update::bundle_version(&app);
-            report.push((matches!(s, State::Ready(_)) && version.as_deref() == Some("9.9.9"), format!("installs it in place of the app ({s:?}, app is {version:?})")));
+            let notice = cx.update(|_, cx| cx.global::<update::Updater>().last_notice).ok().flatten();
+            report.push((
+                matches!(s, State::Ready(_)) && version.as_deref() == Some("9.9.9") && notice == Some("Update ready"),
+                format!("installs it in place of the app and offers Restart ({s:?}, app is {version:?}, notice {notice:?})"),
+            ));
 
             // Unsaved changes: restarting must not quit.
             let marked = this
@@ -657,6 +676,33 @@ impl Workspace {
                 started && changed && pulled && mine == "v3 saved offline\n" && theirs == "v3 saved offline\n" && new_here == "hi\n" && crate::remote::pending(&mirror).is_empty(),
                 format!("back online, the kept save goes up before the pull, and new files come down (started {started} {out}; here {mine:?}, server {theirs:?}, new.txt {new_here:?})"),
             ));
+
+            // The file list's rename, new file/folder and Move to Trash reach the server.
+            use crate::explorer::ExplorerEvent as E;
+            let emit = |this: &WeakEntity<Workspace>, cx: &mut AsyncWindowContext, e: E| {
+                let _ = this.update(cx, |w, cx| w.explorer.update(cx, |_, cx| cx.emit(e)));
+            };
+            let _ = std::fs::rename(mirror.join("new.txt"), mirror.join("it's renamed.txt"));
+            emit(&this, cx, E::Renamed(mirror.join("new.txt"), mirror.join("it's renamed.txt")));
+            let _ = std::fs::create_dir_all(mirror.join("made"));
+            emit(&this, cx, E::Created(mirror.join("made"), true));
+            let _ = std::fs::write(mirror.join("made/empty.py"), "");
+            emit(&this, cx, E::Created(mirror.join("made/empty.py"), false));
+            let synced = until(&this, cx, 20, |w| w.remote.pushing == 0).await;
+            let (_, listing) = on_server(&format!("cd {} && ls -1 . made", q(&dir)));
+            let renamed = listing.lines().any(|l| l == "it's renamed.txt") && !listing.lines().any(|l| l == "new.txt");
+            let made = listing.contains("made:\nempty.py");
+            report.push((synced && renamed && made, format!("renaming and new files and folders in the file list happen on the server too ({listing:?})")));
+            let _ = std::fs::remove_file(mirror.join("it's renamed.txt"));
+            emit(&this, cx, E::Deleted(mirror.join("it's renamed.txt")));
+            let synced = until(&this, cx, 20, |w| w.remote.pushing == 0).await;
+            let (gone, _) = on_server(&format!("test ! -e {}", q(&format!("{dir}/it's renamed.txt"))));
+            let (_, trashed) = on_server("cat \"${XDG_DATA_HOME:-$HOME/.local/share}/Trash/files/it's renamed.txt\"");
+            report.push((synced && gone && trashed == "hi\n", format!("Move to Trash moves it to the server's Trash, not away for good (gone {gone}, in Trash {trashed:?})")));
+            let _ = this.update_in(cx, |w, window, cx| w.pull_from_host(window, cx));
+            let pulled = until(&this, cx, 60, |w| w.remote.busy.is_none()).await;
+            let back = mirror.join("it's renamed.txt").exists() || mirror.join("new.txt").exists();
+            report.push((pulled && !back && mirror.join("made/empty.py").is_file(), format!("a pull afterwards agrees with the file list (deleted file back: {back})")));
             finish(report, cx);
 
             fn finish(report: Vec<(bool, String)>, cx: &mut AsyncWindowContext) {

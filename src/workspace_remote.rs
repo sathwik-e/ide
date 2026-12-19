@@ -248,6 +248,46 @@ impl Workspace {
         .detach();
     }
 
+    /// Do what the file list just did (rename, trash, create) on the server
+    /// too, when the folder is a Remote SSH one.
+    pub(super) fn remote_mirror_change(&mut self, change: crate::explorer::ExplorerEvent, cx: &mut Context<Self>) {
+        use crate::explorer::ExplorerEvent as E;
+        let Some(Target::Ssh(t)) = &self.remote.target else { return };
+        let t = t.clone();
+        let (what, task) = match change {
+            E::Renamed(from, to) if from.starts_with(&t.mirror) => {
+                let name = to.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                (format!("Couldn't rename it on the server, so {name} only changed here"), cx.background_spawn(async move { t.rename_on_server(&from, &to) }))
+            }
+            E::Deleted(path) if path.starts_with(&t.mirror) => {
+                ("Couldn't move it to the Trash on the server, so it's still there".to_string(), cx.background_spawn(async move { t.trash_on_server(&path) }))
+            }
+            E::Created(path, folder) if path.starts_with(&t.mirror) => (
+                format!("Couldn't make the new {} on the server", if folder { "folder" } else { "file" }),
+                cx.background_spawn(async move { t.create_on_server(&path, folder) }),
+            ),
+            _ => return,
+        };
+        self.remote.pushing += 1;
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.remote.pushing = this.remote.pushing.saturating_sub(1);
+                if let Err(err) = result {
+                    log::warn!("remote: {what}: {err}");
+                    if let Some(window) = cx.active_window() {
+                        let _ = window.update(cx, |_, window, cx| {
+                            let text = format!("{what}: {err}. The next sync from the server brings the folder back in line with it.");
+                            window.push_notification(Notification::error(text).title("Remote").id::<RemoteNotice>(), cx);
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// A file was saved: upload it when it belongs to the SSH folder.
     pub(super) fn remote_on_saved(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(Target::Ssh(t)) = &self.remote.target else { return };
@@ -423,6 +463,11 @@ impl Workspace {
                 self.remote.target = None;
             }
         }
+        let host = match &self.remote.target {
+            Some(Target::Ssh(t)) => Some(t.label()),
+            _ => None,
+        };
+        self.explorer.update(cx, |e, _| e.set_remote(host));
         let Some(root) = root else { return };
         if self.remote.target.is_some() || self.collab.role.is_some() || devcontainer::find_config(&root).is_none() {
             return;

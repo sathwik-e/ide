@@ -9,7 +9,7 @@ use gpui::{
 use gpui_base::TestSupportExt as _;
 pub(crate) use gpui_base::input::CodeActionItem;
 
-const MAX_MENU_WIDTH: Pixels = px(320.);
+const MAX_MENU_WIDTH: Pixels = px(420.);
 const MAX_MENU_HEIGHT: Pixels = px(480.);
 
 use crate::{
@@ -215,7 +215,8 @@ impl CodeActionMenu {
             return false;
         }
 
-        cx.propagate();
+        // Handled here, not passed on: a picked action must not also type
+        // a newline into the editor.
         if input::Enter::is_primary(&*action) {
             self.on_action_enter(window, cx);
         } else if action.partial_eq(&input::Escape) {
@@ -299,11 +300,16 @@ impl Render for CodeActionMenu {
         // input's current-frame geometry; the content below is built there.
         let list = self.list.clone();
         let menu = cx.weak_entity();
+        // The list doesn't measure its rows, so size the menu to the longest
+        // title (12px text, roughly 7.4px a character, plus padding).
+        let longest = list.read(cx).delegate().items.iter().map(|i| i.action.title.chars().count()).max().unwrap_or(0);
+        let wanted = px(longest as f32 * 7.4 + 32.);
 
         deferred(CaretAnchoredPopup::new(
             self.state.clone(),
             move |anchor, window, cx| {
                 let max_width = MAX_MENU_WIDTH.min(window.bounds().size.width - anchor.x);
+                let width = wanted.max(px(120.)).min(max_width);
 
                 // A flex root measures to its contents; a block root would
                 // stretch its outside-click hitbox across the viewport.
@@ -312,8 +318,7 @@ impl Render for CodeActionMenu {
                     .child(
                         editor_popover("code-action-menu", cx)
                             .test_support()
-                            .max_w(max_width)
-                            .min_w(px(120.))
+                            .w(width)
                             .child(List::new(&list).max_h(MAX_MENU_HEIGHT)),
                     )
                     .on_mouse_down_out({

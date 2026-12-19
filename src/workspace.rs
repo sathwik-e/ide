@@ -37,6 +37,12 @@ mod quit_glue;
 pub use quit_glue::{request_quit, should_close};
 #[path = "workspace_prompt.rs"]
 mod prompt_glue;
+#[path = "workspace_git.rs"]
+mod git_glue;
+#[path = "workspace_tests.rs"]
+mod tests_glue;
+#[path = "workspace_code.rs"]
+mod code_glue;
 #[path = "workspace_plugins.rs"]
 mod plugins_glue;
 #[path = "workspace_remote.rs"]
@@ -92,6 +98,8 @@ actions!(
         ToggleHttp,
         ToggleAi,
         RunFile,
+        RunTestAtCursor,
+        RunTestsInFile,
         FormatDocument,
         ToggleLiveServer,
         OpenSettings,
@@ -144,6 +152,7 @@ pub fn bind_keys(cx: &mut App) {
     crate::tour::bind_keys(cx);
     cx.bind_keys(ext_glue::key_bindings());
     cx.bind_keys(peek_glue::key_bindings());
+    cx.bind_keys(code_glue::key_bindings());
     cx.bind_keys(split_glue::key_bindings());
     cx.bind_keys(debug_glue::key_bindings());
     cx.bind_keys([
@@ -168,6 +177,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::util::shortcut("cmd-i"), ToggleAi, None),
         KeyBinding::new("ctrl-alt-n", RunFile, None),
         KeyBinding::new(crate::util::shortcut("cmd-r"), RunFile, None),
+        // ⌥⌘T on a Mac; Ctrl+Alt+T opens a terminal on Linux desktops.
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-alt-t" } else { "ctrl-alt-shift-t" }, RunTestAtCursor, None),
         KeyBinding::new("shift-alt-f", FormatDocument, None),
         KeyBinding::new("alt-l", ToggleLiveServer, None),
         KeyBinding::new(crate::util::shortcut("cmd-,"), OpenSettings, None),
@@ -256,6 +267,12 @@ pub fn set_menus(cx: &mut App) {
                 MenuItem::separator(),
                 MenuItem::action("Format Document", FormatDocument),
                 MenuItem::separator(),
+                MenuItem::action("Go to Definition", gpui_kit::component::input::GoToDefinition),
+                MenuItem::action("Find All References", code_glue::FindReferences),
+                MenuItem::action("Rename Symbol", code_glue::RenameSymbol),
+                MenuItem::action("Quick Fix…", gpui_kit::component::input::ToggleCodeActions),
+                MenuItem::action("Show Parameter Hints", code_glue::ShowSignatureHelp),
+                MenuItem::separator(),
                 MenuItem::action("Toggle Comment", ToggleComment),
                 MenuItem::action("Move Line Up", MoveLineUp),
                 MenuItem::action("Move Line Down", MoveLineDown),
@@ -310,6 +327,8 @@ pub fn set_menus(cx: &mut App) {
             name: "Run".into(),
             items: vec![
                 MenuItem::action("Run File", RunFile),
+                MenuItem::action("Run Test at Cursor", RunTestAtCursor),
+                MenuItem::action("Run Tests in File", RunTestsInFile),
                 MenuItem::action("Run Task…", RunTask),
                 MenuItem::separator(),
                 MenuItem::action("Start Debugging / Continue", debug_glue::StartDebugging),
@@ -462,6 +481,10 @@ pub struct Workspace {
     closed: Vec<PathBuf>,
     zen: Option<(bool, bool, Option<Tool>)>,
     sync_pending: bool,
+    /// Signature help: the tab showing it, and the latest request's number
+    /// (older answers are dropped). See `code_glue`.
+    signature: Option<u64>,
+    signature_seq: u64,
     auto_save_gen: u64,
     format_error: Option<String>,
     _live_task: Option<Task<()>>,
@@ -469,6 +492,8 @@ pub struct Workspace {
     preview: Option<(u64, SharedString)>,
     /// Inspector data for the active file: (buffer id, line count, symbols).
     inspector: Option<(u64, usize, Vec<symbols::Symbol>)>,
+    /// The active file's symbols and where each ends, for the breadcrumbs.
+    crumbs: Option<(u64, Vec<symbols::Symbol>, Vec<u32>, Vec<crate::testing::Test>)>,
     session: Rc<std::cell::RefCell<Session>>,
     /// Built-in extension state per text buffer id.
     ext: HashMap<u64, crate::ext::BufferExt>,
@@ -603,7 +628,9 @@ impl Workspace {
                     this.git.update(cx, |g, cx| g.refresh(cx));
                     this.ext_schedule_todo_scan(cx);
                 }
+                ExplorerEvent::Created(..) => this.remote_mirror_change(event.clone(), cx),
                 ExplorerEvent::Deleted(path) => {
+                    this.remote_mirror_change(event.clone(), cx);
                     let gone: Vec<usize> = this
                         .buffers
                         .iter()
@@ -616,6 +643,7 @@ impl Workspace {
                     }
                 }
                 ExplorerEvent::Renamed(from, to) => {
+                    this.remote_mirror_change(event.clone(), cx);
                     for b in this.buffers.iter_mut() {
                         if let Some(p) = &b.path {
                             if let Ok(rest) = p.strip_prefix(from) {
@@ -666,6 +694,7 @@ impl Workspace {
             GitEvent::OpenDiff { path, staged, untracked } => {
                 this.open_diff(path.clone(), *staged, *untracked, window, cx)
             }
+            GitEvent::OpenConflict(path) => this.open_conflict(path.clone(), window, cx),
             GitEvent::Changed(n) => {
                 this.git_changes = *n;
                 this.ext_head_check(window, cx);
@@ -677,8 +706,14 @@ impl Workspace {
         let (lsp_tx, lsp_rx) = smol::channel::unbounded::<lsp::ServerEvent>();
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(event) = lsp_rx.recv().await {
-                let lsp::ServerEvent::Diagnostics { uri, diagnostics } = event;
-                let ok = this.update_in(cx, |this, _, cx| this.set_diagnostics(&uri, diagnostics, cx));
+                let ok = match event {
+                    lsp::ServerEvent::Diagnostics { uri, diagnostics } => {
+                        this.update_in(cx, |this, _, cx| this.set_diagnostics(&uri, diagnostics, cx))
+                    }
+                    lsp::ServerEvent::ApplyEdit(edit) => this.update_in(cx, |this, window, cx| {
+                        this.apply_workspace_edit(&edit, "Quick Fix", window, cx);
+                    }),
+                };
                 if ok.is_err() {
                     break;
                 }
@@ -722,11 +757,14 @@ impl Workspace {
             closed: Vec::new(),
             zen: None,
             sync_pending: false,
+            signature: None,
+            signature_seq: 0,
             auto_save_gen: 0,
             format_error: None,
             _live_task: None,
             preview: None,
             inspector: None,
+            crumbs: None,
             ext: HashMap::new(),
             ext_settings: Settings::get(cx).extensions.clone(),
             ext_theme_key: String::new(),
@@ -795,6 +833,18 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-unreal") {
                 this.unreal_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-tests") {
+                this.tests_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-git") {
+                this.git_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-code") {
+                this.code_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-misc") {
@@ -919,6 +969,9 @@ impl Workspace {
 
     fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = Settings::get(cx).clone();
+        if settings.breadcrumbs != self.crumbs.is_some() {
+            self.refresh_crumbs(cx);
+        }
         let theme_key = format!("{}|{}|{}", settings.theme, settings.accent, cx.theme().is_dark());
         if settings.extensions != self.ext_settings || theme_key != self.ext_theme_key {
             self.ext_settings = settings.extensions.clone();
@@ -950,16 +1003,22 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Entity<EditorState> {
         let settings = Settings::get(cx).clone();
+        let ws = cx.weak_entity();
         let tab = detect_indent(&text, settings.tab_size);
         let language = language.to_string();
         cx.new(|cx| {
-            EditorState::new(window, cx)
+            let mut state = EditorState::new(window, cx)
                 .language(language)
                 .line_number(settings.line_numbers)
                 .indent_guides(settings.rainbow_indent)
                 .tab_size(tab)
                 .soft_wrap(settings.soft_wrap)
-                .default_value(text)
+                .default_value(text);
+            // ⌘. in a merge conflict, with or without a language server.
+            state.lsp_mut().code_action_providers.push(git_glue::ConflictFixes::new());
+            // ⌘. in a test: run it, or the file's tests.
+            state.lsp_mut().code_action_providers.push(tests_glue::TestActions::new(ws.clone()));
+            state
         })
     }
 
@@ -1003,6 +1062,7 @@ impl Workspace {
                     this.schedule_auto_save(id, window, cx);
                 }
                 this.schedule_lsp_sync(window, cx);
+                this.signature_on_change(id, window, cx);
                 if this.tool == Some(Tool::Preview) {
                     this.refresh_preview(cx);
                 }
@@ -1028,6 +1088,7 @@ impl Workspace {
                 if this.tool == Some(Tool::Inspector) {
                     this.refresh_inspector(cx);
                 }
+                this.refresh_crumbs(cx);
             });
         })
         .detach();
@@ -1097,11 +1158,27 @@ impl Workspace {
         let text = editor.read(cx).value().to_string();
         let doc = lsp::Document::open(client, &path, &lsp::language_id(&b.language, &path), &text);
         b.doc = Some(doc.clone());
+        if let Some(diags) = self.diagnostics.get(&path) {
+            doc.set_diagnostics(diags);
+        }
+        let apply_ws = ws.clone();
+        let quick_fixes = Rc::new(lsp::QuickFixes {
+            doc: doc.clone(),
+            apply: Rc::new(move |edit, window, cx| {
+                if let Some(ws) = apply_ws.upgrade() {
+                    ws.update(cx, |this, cx| {
+                        this.apply_workspace_edit(&edit, "Quick Fix", window, cx);
+                    });
+                }
+            }),
+        });
         let provider = Rc::new(lsp::Provider(doc));
         editor.update(cx, |e, cx| {
             let l = e.lsp_mut();
             l.hover_provider = Some(provider.clone());
             l.definition_provider = Some(provider);
+            l.code_action_providers.retain(|p| p.id() != "lsp");
+            l.code_action_providers.push(quick_fixes);
             // Definitions in other files open in a tab.
             l.show_document = Some(Rc::new(move |params, window, cx| {
                 let Some(target) = lsp::uri_to_path(params.uri.as_str()) else { return false };
@@ -1126,6 +1203,9 @@ impl Workspace {
     fn set_diagnostics(&mut self, uri: &str, diagnostics: Vec<lsp_types::Diagnostic>, cx: &mut Context<Self>) {
         let Some(path) = lsp::uri_to_path(uri) else { return };
         let path = path.canon().unwrap_or(path);
+        if let Some(doc) = self.buffers.iter().find(|b| b.path.as_deref() == Some(path.as_path())).and_then(|b| b.doc.as_ref()) {
+            doc.set_diagnostics(&diagnostics);
+        }
         self.apply_diagnostics(&path, &diagnostics, cx);
         if diagnostics.is_empty() {
             self.diagnostics.remove(&path);
@@ -1251,9 +1331,6 @@ impl Workspace {
             Path::new(&rel).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(rel.clone()),
             if staged { "staged" } else { "changes" }
         );
-        if let Some(ix) = self.buffers.iter().position(|b| matches!(&b.kind, BufferKind::Diff(_, t) if *t == title)) {
-            self.remove_buffer(ix, window, cx);
-        }
         let patch = match crate::git::diff(&root, &rel, staged, untracked) {
             Ok(p) => p,
             Err(err) => {
@@ -1261,16 +1338,29 @@ impl Workspace {
                 return;
             }
         };
-        let language = icons::language_for(Path::new(&rel));
-        let files: Vec<DiffFile> = DiffFile::parse(&patch)
+        if !self.open_patch(title, &patch, Some(root.join(&rel)), window, cx) {
+            self.open_path(root.join(&rel), window, cx);
+        }
+    }
+
+    /// Show a unified diff (one file or many) in a tab called `title`,
+    /// replacing a tab of that name. False when the patch has no files.
+    pub(super) fn open_patch(&mut self, title: String, patch: &str, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(ix) = self.buffers.iter().position(|b| matches!(&b.kind, BufferKind::Diff(_, t) if *t == title)) {
+            self.remove_buffer(ix, window, cx);
+        }
+        let files: Vec<DiffFile> = DiffFile::parse(patch)
             .unwrap_or_default()
             .into_iter()
-            .map(|f| f.with_language(language.clone()))
+            .map(|f| {
+                let language = icons::language_for(Path::new(f.path().as_ref()));
+                f.with_language(language)
+            })
             .collect();
         if files.is_empty() {
-            self.open_path(root.join(&rel), window, cx);
-            return;
+            return false;
         }
+        let language = path.as_deref().map(icons::language_for).unwrap_or_default();
         let state = cx.new(|cx| DiffState::new(files, cx));
         let id = self.next_id;
         self.next_id += 1;
@@ -1278,7 +1368,7 @@ impl Workspace {
             Buffer {
                 id,
                 pane: 0,
-                path: Some(root.join(&rel)),
+                path,
                 kind: BufferKind::Diff(state, title),
                 language,
                 dirty: false,
@@ -1291,6 +1381,7 @@ impl Workspace {
             window,
             cx,
         );
+        true
     }
 
     /// Run an editing command against the active code editor.
@@ -1310,9 +1401,10 @@ impl Workspace {
     fn show_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Files", &[("⌘P", "Go to file"), ("⇧⌘O", "Go to symbol"), ("⌃G", "Go to line"), ("⌘N", "New file"), ("⌘O", "Open folder"), ("⌘S", "Save"), ("⌘W", "Close tab"), ("⇧⌘T", "Reopen closed tab")]),
-            ("Editing", &[("⌘/", "Toggle comment"), ("⌥↑ ⌥↓", "Move line"), ("⇧⌥↑ ⇧⌥↓", "Duplicate line"), ("⇧⌘K", "Delete line"), ("⌘D", "Select next occurrence"), ("⌥⌘↑ ⌥⌘↓", "Add cursor"), ("⌘F / ⌥⌘F", "Find / Replace"), ("⇧⌥F", "Format document"), ("F12", "Go to definition")]),
+            ("Editing", &[("⌘/", "Toggle comment"), ("⌥↑ ⌥↓", "Move line"), ("⇧⌥↑ ⇧⌥↓", "Duplicate line"), ("⇧⌘K", "Delete line"), ("⌘D", "Select next occurrence"), ("⌥⌘↑ ⌥⌘↓", "Add cursor"), ("⌘F / ⌥⌘F", "Find / Replace"), ("⇧⌥F", "Format document")]),
+            ("Code", &[("F12", "Go to definition"), ("⇧F12", "Find all references"), ("F2", "Rename symbol"), ("⌘.", "Quick fix"), ("⇧⌘Space", "Parameter hints")]),
             ("Workspace", &[("⇧⌘P", "Commands"), ("⇧⌘F", "Find in files"), ("⌃⇧G", "Source control"), ("⇧⌘M", "Problems"), ("⌘B", "Sidebar"), ("⌘J", "Terminal"), ("⌘K Z", "Zen mode"), ("⌘= ⌘- ⌘0", "Zoom")]),
-            ("Run & Tools", &[("⌘R", "Run file"), ("⌥⌘R", "Run task"), ("⌥L", "Live Server"), ("⇧⌘B", "Browser"), ("⌥⌘H", "HTTP client"), ("⇧⌘V", "Markdown preview"), ("⌘I", "AI assistant"), ("⌘,", "Settings")]),
+            ("Run & Tools", &[("⌘R", "Run file"), ("⌥⌘T", "Run test at cursor"), ("⌥⌘R", "Run task"), ("⌥L", "Live Server"), ("⇧⌘B", "Browser"), ("⌥⌘H", "HTTP client"), ("⇧⌘V", "Markdown preview"), ("⌘I", "AI assistant"), ("⌘,", "Settings")]),
             ("Debug", &[("F5", "Start / continue"), ("F9", "Toggle breakpoint"), ("F10", "Step over"), ("F11", "Step into"), ("⇧F11", "Step out"), ("F6", "Pause"), ("⇧F5", "Stop"), ("⇧⌘F5", "Restart")]),
             ("Windows & Views", &[("⇧⌘N", "New window"), ("⌘\\", "Split editor"), ("⌘1 ⌘2", "Focus left / right"), ("⌘K ⌘\\", "Close split"), ("⌃Tab", "Next tab"), ("⌥F5", "Next git change"), ("⇧⌥F5", "Previous git change")]),
         ];
@@ -1614,6 +1706,7 @@ impl Workspace {
         if self.tool == Some(Tool::Inspector) {
             self.refresh_inspector(cx);
         }
+        self.refresh_crumbs(cx);
         cx.notify();
     }
 
@@ -2157,6 +2250,13 @@ impl Workspace {
             .root(cx)
             .filter(|r| path.starts_with(r))
             .or_else(|| path.parent().map(Path::to_path_buf));
+        self.run_in_runner_terminal(cwd, command, window, cx);
+    }
+
+    /// Run `command` in `cwd` in Run's terminal (made if needed), keeping
+    /// typing focus there so programs can read input.
+    pub(super) fn run_in_runner_terminal(&mut self, cwd: Option<PathBuf>, command: String, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = Settings::get(cx).clone();
         let existing = self
             .runner_terminal
             .and_then(|id| self.terminals.iter().position(|t| t.entity_id() == id));
@@ -2371,6 +2471,8 @@ impl Workspace {
         let ai_enabled = Settings::get(cx).ai.enabled;
         let mut c = vec![
             ("Run File", Some("cmd-r"), Box::new(RunFile) as Box<dyn Action>),
+            ("Run Test at Cursor", Some(if cfg!(target_os = "macos") { "cmd-alt-t" } else { "ctrl-alt-shift-t" }), Box::new(RunTestAtCursor)),
+            ("Run Tests in File", None, Box::new(RunTestsInFile)),
             ("Format Document", Some("shift-alt-f"), Box::new(FormatDocument)),
             ("Live Server: Go Live / Stop", Some("alt-l"), Box::new(ToggleLiveServer)),
             ("Live Server: Open in Default Browser", None, Box::new(LiveOpenExternal)),
@@ -2421,6 +2523,8 @@ impl Workspace {
         c.push(("Shell Command: Uninstall 'qstar' Command from PATH", None, Box::new(UninstallShellCommand)));
         c.extend(ext_glue::commands());
         c.extend(peek_glue::commands());
+        c.extend(code_glue::commands());
+        c.extend(git_glue::commands());
         c.extend(split_glue::commands());
         c.extend(debug_glue::commands());
         c.extend(plugins_glue::commands());
@@ -2466,10 +2570,13 @@ impl Workspace {
         });
         let sub = cx.subscribe_in(&palette, window, |this, _, event, window, cx| {
             match event {
-                PaletteEvent::OpenFile(path) => {
-                    let path = path.clone();
+                PaletteEvent::OpenFile(path, at) => {
+                    let (path, at) = (path.clone(), *at);
                     this.close_palette(window, cx);
                     this.open_path(path, window, cx);
+                    if let Some((line, col)) = at {
+                        this.go_to(line, col, window, cx);
+                    }
                 }
                 PaletteEvent::Run(action) => {
                     let action = action.boxed_clone();
@@ -2776,7 +2883,7 @@ impl Workspace {
                 .and_then(|r| r.file_name().map(|n| n.to_string_lossy().to_string()))
                 .unwrap_or_else(|| "Explorer".into()),
             SidebarMode::Search => "Search".into(),
-            SidebarMode::Git => self.branch.clone().unwrap_or_else(|| "Source Control".into()),
+            SidebarMode::Git => "Source Control".into(),
         };
         let git_changes = self.git_changes;
         let has_root = self.root(cx).is_some();
@@ -3100,6 +3207,24 @@ impl Workspace {
         let font_size = Settings::get(cx).font_size;
         let content: AnyElement = match &buffer.kind {
             BufferKind::Text(editor) => Editor::new(editor)
+                .context_menu({
+                    let editor = editor.clone();
+                    let smart = buffer.doc.is_some();
+                    move |menu, _, cx| {
+                        use gpui_kit::component::input as i;
+                        let selected = !editor.read(cx).selected_range().is_empty();
+                        menu.menu_with_disabled("Go to Definition", !smart, Box::new(i::GoToDefinition))
+                            .menu_with_disabled("Find All References", !smart, Box::new(code_glue::FindReferences))
+                            .menu_with_disabled("Rename Symbol…", !smart, Box::new(code_glue::RenameSymbol))
+                            .menu_with_disabled("Quick Fix…", !smart, Box::new(i::ToggleCodeActions))
+                            .separator()
+                            .menu_with_disabled("Cut", !selected, Box::new(i::Cut))
+                            .menu_with_disabled("Copy", !selected, Box::new(i::Copy))
+                            .menu("Paste", Box::new(i::Paste))
+                            .separator()
+                            .menu("Select All", Box::new(i::SelectAll))
+                    }
+                })
                 .bordered(false)
                 .p_0()
                 .h_full()
@@ -3431,6 +3556,112 @@ impl Workspace {
             })
         });
         cx.notify();
+    }
+
+    /// Recompute the breadcrumbs' symbols for the active file (on tab switch
+    /// and after edits settle).
+    fn refresh_crumbs(&mut self, cx: &mut Context<Self>) {
+        let on = Settings::get(cx).breadcrumbs;
+        self.crumbs = self.active.and_then(|ix| self.buffers.get(ix)).filter(|_| on).and_then(|b| {
+            let text = b.editor()?.read(cx).value();
+            let syms = symbols::extract(&text, &b.language);
+            let ends = symbols::ends(&text, &syms);
+            let tests = b.path.as_deref().map(|p| crate::testing::find(&text, &b.language, p)).unwrap_or_default();
+            Some((b.id, syms, ends, tests))
+        });
+    }
+
+    /// Above the editor: the file's folders (each opens Go to File in that
+    /// folder), its name and the symbols around the cursor (Go to Symbol).
+    pub(super) fn render_crumbs(&self, ix: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !Settings::get(cx).breadcrumbs {
+            return None;
+        }
+        let b = self.buffers.get(ix)?;
+        let editor = b.editor()?;
+        let path = b.path.as_ref()?;
+        let theme = cx.theme().clone();
+        let root = self.root(cx);
+        let inside = root.as_ref().and_then(|r| path.strip_prefix(r).ok());
+        // Outside the project: from the home folder, as ~.
+        let (rel, home) = match inside {
+            Some(rel) => (rel.to_path_buf(), false),
+            None => match dirs::home_dir().and_then(|h| path.strip_prefix(&h).ok().map(Path::to_path_buf)) {
+                Some(rel) => (rel, true),
+                None => (path.clone(), false),
+            },
+        };
+        let mut parts: Vec<String> = rel.iter().map(|p| p.to_string_lossy().to_string()).filter(|p| p != "/").collect();
+        if home {
+            parts.insert(0, "~".into());
+        }
+        // Long paths keep their last three folders.
+        let hidden = parts.len().saturating_sub(4);
+        let clickable = inside.is_some();
+        let line = editor.read(cx).cursor_position().line + 1;
+        let (around, test): (Vec<symbols::Symbol>, Option<String>) = match &self.crumbs {
+            Some((id, syms, ends, tests)) if *id == b.id => (
+                symbols::path_at(syms, ends, line).into_iter().cloned().collect(),
+                crate::testing::at(tests, line).map(|t| t.name.rsplit("::").next().unwrap_or(&t.name).to_string()),
+            ),
+            _ => (Vec::new(), None),
+        };
+        let sep = || gpui_kit::component::Icon::new(IconName::ChevronRight).size(px(11.)).text_color(theme.muted_foreground.opacity(0.5));
+        let crumb = |id: SharedString, label: String, strong: bool| {
+            div()
+                .id(id)
+                .px_1()
+                .rounded(px(4.))
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .text_color(if strong { theme.foreground.opacity(0.9) } else { theme.muted_foreground })
+                .hover(|d| d.bg(theme.muted.opacity(0.6)).text_color(theme.foreground))
+                .child(label)
+        };
+        let mut row = h_flex().id(("crumbs", ix)).h(px(24.)).px_2().gap_0p5().text_xs().overflow_x_hidden().flex_shrink_0();
+        let dirs = parts.len().saturating_sub(1);
+        if hidden > 0 {
+            row = row.child(div().px_1().text_color(theme.muted_foreground).child("…"));
+        }
+        for (i, name) in parts.iter().enumerate().skip(hidden) {
+            if i > hidden || hidden > 0 {
+                row = row.child(sep());
+            }
+            if i < dirs && !clickable {
+                row = row.child(div().px_1().whitespace_nowrap().text_color(theme.muted_foreground).child(name.clone()));
+            } else if i < dirs {
+                let folder = parts[..=i].join("/");
+                row = row.child(crumb(SharedString::from(format!("crumb-dir-{i}")), name.clone(), false).on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_palette(&format!("{folder}/"), window, cx)
+                })));
+            } else {
+                row = row.child(
+                    crumb("crumb-file".into(), name.clone(), around.is_empty())
+                        .on_click(cx.listener(|this, _, window, cx| this.open_palette("@", window, cx))),
+                );
+            }
+        }
+        let last = around.len();
+        for (i, s) in around.iter().enumerate() {
+            let name = s.name.trim_start_matches('#').trim().to_string();
+            row = row.child(sep()).child(
+                crumb(SharedString::from(format!("crumb-sym-{i}")), name, i + 1 == last)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_palette("@", window, cx))),
+            );
+        }
+        if let Some(name) = test {
+            let key = if cfg!(target_os = "macos") { "⌥⌘T" } else { "Ctrl+Alt+Shift+T" };
+            row = row.child(div().flex_1()).child(
+                Button::new(("crumb-run-test", ix))
+                    .ghost()
+                    .xsmall()
+                    .icon(Lucide::Play)
+                    .label("Run test")
+                    .tooltip(format!("Run {name}  {key}"))
+                    .on_click(cx.listener(|this, _, window, cx| this.run_tests(false, window, cx))),
+            );
+        }
+        Some(row.into_any_element())
     }
 
     fn render_inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3917,10 +4148,8 @@ impl Workspace {
                                 .child(gpui_kit::component::Icon::new(Lucide::GitBranch).size(px(12.)))
                                 .child(branch)
                                 .when(changes > 0, |d| d.child(format!("· {changes}")))
-                                .tooltip(|window, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new(crate::util::keys("Source Control  ⌃⇧G")).build(window, cx)
-                                })
-                                .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowSourceControl), cx)),
+                                .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("Switch branch").build(window, cx))
+                                .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::git::SwitchBranch), cx)),
                         )
                     })
                     .map(|d| {
@@ -4041,6 +4270,11 @@ impl Render for Workspace {
 
         let root = v_flex().id("workspace");
         let root = self.peek_actions(root, cx);
+        let root = self.code_actions(root, cx);
+        let root = self.git_actions(root, cx);
+        let root = root
+            .on_action(cx.listener(|this, _: &RunTestAtCursor, window, cx| this.run_tests(false, window, cx)))
+            .on_action(cx.listener(|this, _: &RunTestsInFile, window, cx| this.run_tests(true, window, cx)));
         let root = self.split_actions(root, cx);
         let root = self.debug_actions(root, cx);
         let root = self.plugins_actions(root, cx);
@@ -4248,8 +4482,8 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|_, _: &ZoomReset, _, cx| {
                 Settings::update(cx, |s| {
-                    s.font_size = 13.;
-                    s.terminal_font_size = 13.;
+                    s.font_size = crate::settings::DEFAULT_FONT_SIZE;
+                    s.terminal_font_size = crate::settings::DEFAULT_FONT_SIZE;
                 })
             }))
             .on_action(cx.listener(|this, _: &ToggleMarkdownPreview, window, cx| this.show_tool(Tool::Preview, window, cx)))
