@@ -29,7 +29,22 @@
     if ($actual -ne $expected) { throw "qstar install: the download's SHA-256 doesn't match ($actual, expected $expected)" }
 
     Write-Host 'Installing...'
-    $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS' -PassThru -Wait
+    try {
+      $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS' -PassThru -Wait
+    } catch {
+      # ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION: Smart App Control (or a
+      # company's App Control policy) only lets signed apps run.
+      $code = $_.Exception.InnerException.NativeErrorCode
+      if ($code -eq 4551 -or "$($_.Exception.Message)" -like '*Application Control*') {
+        Write-Host ''
+        Write-Host "Windows' Smart App Control is on for this PC, and it only runs signed apps." -ForegroundColor Yellow
+        Write-Host 'Install QStar from the Microsoft Store instead, where it is signed by Microsoft:' -ForegroundColor Yellow
+        Write-Host '  https://apps.microsoft.com/detail/9NV2RSB2K545'
+        Write-Host '  or: winget install --id 9NV2RSB2K545 --source msstore'
+        return
+      }
+      throw
+    }
     if ($p.ExitCode -ne 0) { throw "qstar install: the installer exited with code $($p.ExitCode)" }
   } finally {
     Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
