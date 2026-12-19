@@ -2,3 +2,5 @@
 .DS_Store
 *.profraw
 dist/
+site/.vercel/
+site/.env*
