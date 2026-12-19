@@ -30,6 +30,7 @@ mod icons;
 mod live_server;
 mod lsp;
 mod opener;
+mod package;
 mod palette;
 mod plugins;
 mod remote;

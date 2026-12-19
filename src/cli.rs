@@ -244,6 +244,11 @@ fn run_as_admin(command: &str, prompt: &str) -> Result<(), String> {
 /// Install the launcher. Returns where it went.
 pub fn install() -> Result<PathBuf, String> {
     if cfg!(windows) {
+        // The Store package brings its own `qstar` (an app execution alias,
+        // qstar.exe in the same WindowsApps folder), which survives updates.
+        if crate::package::is_store() {
+            return Ok(target().with_file_name("qstar.exe"));
+        }
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         return install_windows(&target(), &exe);
     }
