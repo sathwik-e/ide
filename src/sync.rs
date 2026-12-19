@@ -1,6 +1,8 @@
-//! Settings Sync: keep settings and custom themes the same on every Mac
-//! signed in to the same iCloud account, through a QStar folder in iCloud
-//! Drive. API keys never leave the Mac they were entered on.
+//! Settings Sync: keep settings and custom themes the same on every
+//! computer, through a QStar folder in a synced folder: iCloud Drive by
+//! default on macOS and Windows, or one the user chooses (Dropbox,
+//! Nextcloud, OneDrive, Google Drive, Syncthing…), which is how Linux syncs.
+//! API keys never leave the computer they were entered on.
 //!
 //! Newest change wins. A Mac only writes when its settings differ from what
 //! is in iCloud, so applying a change from another Mac doesn't bounce back.
@@ -15,14 +17,14 @@ use serde_json::{Value, json};
 
 use crate::settings::Settings;
 
-/// Whether Settings Sync exists here: it goes through iCloud Drive, which
-/// macOS and Windows (with the iCloud app) have and Linux doesn't.
-pub const AVAILABLE: bool = cfg!(any(target_os = "macos", windows));
+/// Whether Settings Sync exists here (everywhere: Linux uses a folder the
+/// user chooses).
+pub const AVAILABLE: bool = true;
 
 /// iCloud Drive's folder on this computer, if iCloud Drive is on (on
 /// Windows, through the iCloud app, in the user's folder).
 pub fn icloud_drive() -> Option<PathBuf> {
-    if !AVAILABLE {
+    if !cfg!(any(target_os = "macos", windows)) {
         return None;
     }
     let home = dirs::home_dir()?;
@@ -33,12 +35,65 @@ pub fn icloud_drive() -> Option<PathBuf> {
 /// What this computer is called in messages.
 const THIS: &str = crate::util::THIS_COMPUTER;
 
+/// The synced folder the user chose, kept in a file of its own beside
+/// settings.json so it never travels to other computers.
+fn chosen_file() -> PathBuf {
+    Settings::dir().join("sync-folder.txt")
+}
+
+pub fn chosen_folder() -> Option<PathBuf> {
+    read_chosen(&std::fs::read_to_string(chosen_file()).ok()?)
+}
+
+/// The folder sync-folder.txt names, if it still exists.
+fn read_chosen(text: &str) -> Option<PathBuf> {
+    let dir = PathBuf::from(text.trim());
+    (!text.trim().is_empty() && dir.is_dir()).then_some(dir)
+}
+
+/// Sync through `dir` (None: back to iCloud Drive).
+pub fn set_chosen_folder(dir: Option<&Path>) {
+    let _ = std::fs::create_dir_all(Settings::dir());
+    match dir {
+        Some(d) => {
+            let _ = std::fs::write(chosen_file(), d.to_string_lossy().as_bytes());
+        }
+        None => {
+            let _ = std::fs::remove_file(chosen_file());
+        }
+    }
+    forget_status();
+}
+
+/// Synced folders found on this computer, to suggest.
+pub fn suggestions() -> Vec<PathBuf> {
+    let Some(home) = dirs::home_dir() else { return Vec::new() };
+    let mut out: Vec<PathBuf> = ["Dropbox", "Nextcloud", "ownCloud", "OneDrive", "Google Drive", "Sync", "pCloudDrive", "MEGA", "Seafile", "Insync"]
+        .iter()
+        .map(|n| home.join(n))
+        .collect();
+    // macOS File Provider folders (Dropbox, Google Drive, OneDrive…).
+    if let Ok(entries) = std::fs::read_dir(home.join("Library/CloudStorage")) {
+        out.extend(entries.flatten().map(|e| e.path()));
+    }
+    out.retain(|p| p.is_dir());
+    out
+}
+
 pub fn folder() -> Option<PathBuf> {
     // Tests point sync at a scratch folder instead of iCloud Drive.
     if let Some(dir) = std::env::var_os("QSTAR_SYNC_DIR") {
         return Some(PathBuf::from(dir));
     }
-    icloud_drive().map(|d| d.join("QStar"))
+    chosen_folder().or_else(icloud_drive).map(|d| d.join("QStar"))
+}
+
+/// Where settings sync through, in words.
+fn place() -> String {
+    match chosen_folder() {
+        Some(d) => d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| d.display().to_string()),
+        None => "iCloud Drive".into(),
+    }
 }
 
 fn now_ms() -> u64 {
@@ -222,8 +277,8 @@ pub fn push(settings: &Settings) {
         return;
     }
     match write_remote(&dir, &mine) {
-        Ok(()) => log::info!("sync: settings sent to iCloud Drive"),
-        Err(err) => log::warn!("sync: couldn't write to iCloud Drive: {err}"),
+        Ok(()) => log::info!("sync: settings sent to {}", place()),
+        Err(err) => log::warn!("sync: couldn't write to {}: {err}", place()),
     }
     sync_themes(&dir);
 }
@@ -304,10 +359,16 @@ pub fn enable(cx: &mut App) {
 }
 
 /// "Last change …" for the Settings page (re-read at most every few seconds).
+static STATUS: std::sync::Mutex<Option<(std::time::Instant, String)>> = std::sync::Mutex::new(None);
+
+fn forget_status() {
+    if let Ok(mut c) = STATUS.lock() {
+        *c = None;
+    }
+}
+
 pub fn status() -> String {
-    use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<Option<(std::time::Instant, String)>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
+    let cache = &STATUS;
     if let Ok(c) = cache.lock()
         && let Some((at, text)) = c.as_ref()
         && at.elapsed() < Duration::from_secs(5)
@@ -324,17 +385,19 @@ pub fn status() -> String {
 fn status_now() -> String {
     let Some(dir) = folder() else {
         return if cfg!(windows) {
-            "iCloud Drive isn't set up on this PC. Install iCloud for Windows and turn on iCloud Drive.".into()
+            "iCloud Drive isn't set up on this PC. Install iCloud for Windows and turn on iCloud Drive, or choose a synced folder (Dropbox, OneDrive…).".into()
+        } else if cfg!(target_os = "linux") {
+            "Choose a folder your computers keep in sync (Dropbox, Nextcloud, OneDrive, Google Drive, Syncthing…) and QStar keeps its settings there.".into()
         } else {
-            "iCloud Drive is off on this Mac. Turn it on in System Settings → Apple Account → iCloud.".into()
+            "iCloud Drive is off on this Mac. Turn it on in System Settings → Apple Account → iCloud, or choose a synced folder (Dropbox, Google Drive…).".into()
         };
     };
     match read_remote(&dir) {
         Some(r) => {
             let ago = crate::ext::git_lines::relative_time((r.modified / 1000) as i64, (now_ms() / 1000) as i64);
-            format!("Last change {ago} on {}. API keys stay on each computer.", r.device)
+            format!("Syncing through {}. Last change {ago} on {}. API keys stay on each computer.", place(), r.device)
         }
-        None => "Settings and custom themes sync through iCloud Drive. API keys stay on each computer.".into(),
+        None => format!("Settings and custom themes sync through {}. API keys stay on each computer.", place()),
     }
 }
 
@@ -422,6 +485,78 @@ mod tests {
         let r = read_remote(&dir).unwrap();
         assert_eq!(r.settings["theme"], "Nebula");
         assert!(r.modified > 0 && !r.device.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Ask for a synced folder and sync through it from now on.
+pub fn choose_folder(cx: &mut App) {
+    let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Sync Here".into()) });
+    cx.spawn(async move |cx| {
+        if let Ok(Ok(Some(paths))) = rx.await
+            && let Some(dir) = paths.into_iter().next()
+        {
+            let _ = cx.update(|cx| use_folder(Some(&dir), cx));
+        }
+    })
+    .detach();
+}
+
+/// Sync through `dir` (None: iCloud Drive), right away if sync is on.
+pub fn use_folder(dir: Option<&Path>, cx: &mut App) {
+    set_chosen_folder(dir);
+    if Settings::get(cx).sync {
+        enable(cx);
+    }
+    cx.refresh_windows();
+}
+
+/// `--selftest-sync` (run with a scratch HOME): sync through a chosen
+/// folder, as on Linux.
+pub fn selftest(scratch: &Path) -> Vec<(bool, String)> {
+    let mut report = Vec::new();
+    let dropbox = scratch.join("Dropbox");
+    let _ = std::fs::create_dir_all(&dropbox);
+    set_chosen_folder(Some(&dropbox));
+    report.push((folder() == Some(dropbox.join("QStar")), format!("a chosen folder is used ({:?})", folder())));
+    let mut mine = Settings::default();
+    mine.sync = true;
+    mine.font_size = 15.0;
+    mine.ai.anthropic.api_key = "sk-never-leaves".into();
+    push(&mine);
+    let text = std::fs::read_to_string(dropbox.join("QStar/settings.json")).unwrap_or_default();
+    report.push((text.contains("\"font_size\": 15.0"), "turning sync on writes the settings there".into()));
+    report.push((!text.contains("sk-never-leaves"), "API keys stay off the synced folder".into()));
+    // Another computer changes the font size.
+    let mut theirs = shareable(&mine);
+    theirs["font_size"] = json!(19.0);
+    let _ = write_remote(&dropbox.join("QStar"), &theirs);
+    let pulled = pull(&mine);
+    report.push((
+        pulled.as_ref().is_some_and(|p| p.font_size == 19.0 && p.ai.anthropic.api_key == "sk-never-leaves" && p.sync),
+        format!("a change from another computer arrives, keeping this one's key ({:?})", pulled.as_ref().map(|p| p.font_size)),
+    ));
+    forget_status();
+    let st = status();
+    report.push((st.starts_with("Syncing through Dropbox."), format!("Settings shows where it syncs ({st})")));
+    report.push((suggestions().is_empty() || suggestions().iter().all(|p| p.is_dir()), "suggested folders exist".into()));
+    set_chosen_folder(None);
+    report.push((chosen_folder().is_none() && !chosen_file().exists(), "Use iCloud Drive again forgets the folder".into()));
+    report
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn reads_the_chosen_folder() {
+        let dir = std::env::temp_dir().join(format!("qstar-syncfolder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Dropbox")).unwrap();
+        assert_eq!(read_chosen(&format!("{}\n", dir.join("Dropbox").display())), Some(dir.join("Dropbox")));
+        assert_eq!(read_chosen("  \n"), None);
+        assert_eq!(read_chosen(&dir.join("gone").to_string_lossy()), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

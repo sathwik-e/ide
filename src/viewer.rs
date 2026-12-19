@@ -290,13 +290,58 @@ fn word(path: &Path, p: &Palette) -> String {
                 &format!(".bar{{margin-bottom:14px}}.paper{{background:#fff;color:#1d1d1f;border-radius:10px;padding:48px 56px;box-shadow:0 10px 40px rgba(0,0,0,.35)}}.paper img{{max-width:100%}}{styles}"),
             )
         }
-        _ if !cfg!(target_os = "macos") => notice(path, p, "QStar can show this kind of document only on a Mac."),
-        _ => notice(path, p, "This document couldn't be converted for viewing."),
+        _ => built_in_or_libreoffice(path, p),
     }
+}
+
+/// A preview from QStar's own Office readers (docx, xlsx, pptx, odt, ods,
+/// odp), else LibreOffice's HTML (doc, xls, ppt, rtf…), else a notice.
+fn built_in_or_libreoffice(path: &Path, p: &Palette) -> String {
+    let name = file_name(path);
+    let bar = |what: &str| format!(r#"<div class="muted bar">{n} · {s} · {what}{o}</div>"#, n = esc(&name), s = human_size(path), o = open_link(path));
+    if let Some(doc) = crate::office::read(path) {
+        let what = match &doc {
+            crate::office::Doc::Sheets(s) => format!("{} sheet{} · ", s.len(), if s.len() == 1 { "" } else { "s" }),
+            crate::office::Doc::Slides(s) => format!("{} slide{} · text only · ", s.len(), if s.len() == 1 { "" } else { "s" }),
+            crate::office::Doc::Text(_) => String::new(),
+        };
+        let (body, css) = crate::office::render(&doc, &p.line, &p.muted);
+        return page(&name, p, &format!(r#"<div class="wrap">{}{body}</div>"#, bar(&what)), &format!(".bar{{margin-bottom:14px}}{css}"));
+    }
+    if let Some(html) = crate::office::convert_with_libreoffice(path).and_then(|f| std::fs::read_to_string(f).ok()) {
+        let inner = html
+            .split_once("<body")
+            .and_then(|(_, rest)| rest.split_once('>'))
+            .map(|(_, body)| body.rsplit_once("</body>").map_or(body, |(b, _)| b))
+            .unwrap_or(&html)
+            .to_string();
+        return page(
+            &name,
+            p,
+            &format!(r#"<div class="wrap">{}<article class="paper">{inner}</article></div>"#, bar("converted by LibreOffice · ")),
+            ".bar{margin-bottom:14px}.paper{background:#fff;color:#1d1d1f;border-radius:10px;padding:48px 56px;box-shadow:0 10px 40px rgba(0,0,0,.35);overflow:auto}.paper img{max-width:100%}",
+        );
+    }
+    let hint = if cfg!(target_os = "macos") {
+        "macOS has no preview for this file. Installing LibreOffice lets QStar show older Office formats."
+    } else if cfg!(windows) {
+        "Install LibreOffice (winget install -e --id TheDocumentFoundation.LibreOffice) to preview older Office formats like this one."
+    } else {
+        "Install LibreOffice (sudo apt install libreoffice) to preview older Office formats like this one."
+    };
+    notice(path, p, hint)
 }
 
 fn office(path: &Path, p: &Palette) -> String {
     let name = file_name(path);
+    // Spreadsheets and slides QStar reads itself show in full, the same on
+    // every system; the rest get Quick Look's picture of the first page.
+    let readable = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(e.to_ascii_lowercase().as_str(), "xlsx" | "xlsm" | "pptx" | "pptm" | "ods" | "odp")
+    });
+    if readable || !cfg!(target_os = "macos") {
+        return built_in_or_libreoffice(path, p);
+    }
     let dir = std::env::temp_dir().join("qstar-previews");
     let _ = std::fs::create_dir_all(&dir);
     let _ = crate::util::cmd("/usr/bin/qlmanage")
@@ -319,12 +364,7 @@ fn office(path: &Path, p: &Palette) -> String {
             "",
         )
     } else {
-        page(
-            &name,
-            p,
-            &format!(r#"<div class="center"><div style="font-size:15px">{}</div><div class="muted">macOS has no preview for this file.</div>{}</div>"#, esc(&name), open_link(path)),
-            "",
-        )
+        built_in_or_libreoffice(path, p)
     }
 }
 
@@ -693,6 +733,20 @@ mod tests {
             accent: "#8ab4ff".into(),
             line: "#222".into(),
             mono: "JetBrains Mono".into(),
+        }
+    }
+
+    /// Run with QSTAR_OFFICE_SAMPLES set to a folder of real Office files.
+    #[test]
+    #[ignore]
+    fn previews_office_files_in_full() {
+        let Some(dir) = std::env::var_os("QSTAR_OFFICE_SAMPLES").map(std::path::PathBuf::from) else { return };
+        for (f, want) in [("sales.xlsx", "2 sheets"), ("deck.pptx", "2 slides"), ("budget.ods", "1 sheet"), ("roadmap.odp", "1 slide"), ("plan.docx", "Quarterly Plan")] {
+            let path = dir.join(f);
+            let kind = classify(&path).unwrap_or_else(|| panic!("{f} isn't a document"));
+            let html = render(&path, kind, &pal());
+            assert!(html.contains(want), "{f}: {html}");
+            assert!(!html.contains("LibreOffice"), "{f} fell back: {html}");
         }
     }
 

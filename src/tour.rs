@@ -578,9 +578,8 @@ impl Tour {
             .child(item(Lucide::Paintbrush, "Your own theme", "Settings → Custom theme: start from any theme and pick each color, code colors included."))
             .child(item(Lucide::Braces, "settings.json", "The same settings as a file, for anything not in the window. Command palette → Settings: Edit settings.json."))
             .child(item(Lucide::Puzzle, "Extensions", "Add commands written in any language. Command palette → Extensions: Create New Extension, or install one from a git URL."))
-            // Settings Sync goes through iCloud Drive, which Linux doesn't have.
             .when(crate::sync::AVAILABLE, |d| {
-                d.child(item(Lucide::Cloud, "Settings Sync", if cfg!(windows) { "Keep settings and themes the same on every computer through iCloud. API keys never leave this PC." } else { "Keep settings and themes the same on every Mac through iCloud. API keys never leave this Mac." }))
+                d.child(item(Lucide::Cloud, "Settings Sync", if cfg!(target_os = "linux") { "Keep settings and themes the same on every computer through a synced folder (Dropbox, Nextcloud, Syncthing…). API keys never leave this computer." } else { "Keep settings and themes the same on every computer through iCloud Drive or a synced folder you choose. API keys never leave this computer." }))
             })
             .child(item(Lucide::Keyboard, "Keyboard shortcuts", crate::util::keys("Help → Keyboard Shortcuts, or ⌘K ⌘S.")))
             .child(

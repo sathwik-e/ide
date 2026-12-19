@@ -887,6 +887,10 @@ impl Workspace {
                 this.github_selftest(window, cx);
                 return;
             }
+            if restore && std::env::args().any(|a| a == "--selftest-sync") {
+                this.sync_selftest(window, cx);
+                return;
+            }
             if restore && std::env::args().any(|a| a == "--selftest-folders") {
                 this.folders_selftest(window, cx);
                 return;

@@ -43,6 +43,8 @@ yrs = "0.25"
 base64 = "0.22"
 # Already in the tree; canonical paths without Windows' \\?\ prefix.
 dunce = "1"
+zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
+quick-xml = "0.41"
 
 [build-dependencies]
 # Windows only: QStar.exe's icon and version (already used by GPUI).

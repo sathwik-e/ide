@@ -575,27 +575,40 @@ impl Render for SettingsView {
                             .child(row("Save before running", crate::util::keys("Saves the file when you press ⌘R"), toggle("set-run-save", s.runner_save_before_run, |s, v| s.runner_save_before_run = v), cx))
                             .child(row("Clear terminal before running", "Start each run with a clean screen", toggle("set-run-clear", s.runner_clear_before_run, |s, v| s.runner_clear_before_run = v), cx)),
                     )
-                    .when(crate::sync::AVAILABLE, |d| d.child(
-                        section("Sync", cx).child(row(
-                            if cfg!(windows) { "Sync settings across your computers" } else { "Sync settings across your Macs" },
-                            if cfg!(windows) {
-                                "Settings and custom themes, through iCloud Drive (iCloud for Windows). API keys stay on each computer."
-                            } else {
-                                "Settings and custom themes, through iCloud Drive. API keys stay on each Mac."
-                            },
-                            Switch::new("set-sync").checked(s.sync).on_click(|value: &bool, _, cx| {
-                                let on = *value;
-                                Settings::update(cx, |s| s.sync = on);
-                                if on {
-                                    crate::sync::enable(cx);
-                                }
+                    .child(
+                        section("Sync", cx)
+                            .child(row(
+                                "Sync settings across your computers",
+                                "Settings and custom themes, through iCloud Drive or a synced folder you choose (Dropbox, Nextcloud, OneDrive, Google Drive, Syncthing). API keys stay on each computer.",
+                                Switch::new("set-sync").checked(s.sync).on_click(|value: &bool, _, cx| {
+                                    let on = *value;
+                                    Settings::update(cx, |s| s.sync = on);
+                                    if on {
+                                        crate::sync::enable(cx);
+                                    }
+                                }),
+                                cx,
+                            ))
+                            .child(row(
+                                "Sync folder",
+                                if cfg!(target_os = "linux") { "Any folder your computers keep in sync; QStar keeps its settings in a QStar folder inside it" } else { "iCloud Drive, unless you choose another synced folder" },
+                                h_flex()
+                                    .gap_2()
+                                    .when(crate::sync::chosen_folder().is_some() && cfg!(any(target_os = "macos", windows)), |d| {
+                                        d.child(Button::new("set-sync-icloud").small().ghost().label("Use iCloud Drive").on_click(|_, _, cx| crate::sync::use_folder(None, cx)))
+                                    })
+                                    .child(
+                                        Button::new("set-sync-folder")
+                                            .small()
+                                            .label(crate::sync::chosen_folder().and_then(|d| d.file_name().map(|n| format!("{}…", n.to_string_lossy()))).unwrap_or_else(|| "Choose…".into()))
+                                            .on_click(|_, _, cx| crate::sync::choose_folder(cx)),
+                                    ),
+                                cx,
+                            ))
+                            .when(s.sync, |d| {
+                                d.child(div().pt_1().text_xs().text_color(cx.theme().muted_foreground).child(crate::sync::status()))
                             }),
-                            cx,
-                        ))
-                        .when(s.sync, |d| {
-                            d.child(div().pt_1().text_xs().text_color(cx.theme().muted_foreground).child(crate::sync::status()))
-                        }),
-                    ))
+                    )
                     .child(
                         section("Updates", cx)
                             .child(row(

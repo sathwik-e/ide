@@ -3,6 +3,8 @@
 //! in the explorer, Quick Open and Find in Files, and language servers are
 //! told about them (LSP workspace folders). The list is remembered per
 //! open folder.
+//!
+//! Also: Settings Sync's folder (Settings Sync: Choose Sync Folder…).
 
 use std::path::{Path, PathBuf};
 
@@ -15,12 +17,13 @@ use super::{LspEntry, Workspace, prompt_glue::Answer};
 use crate::palette::Prompt;
 use crate::util::Canonical as _;
 
-actions!(folders_cmd, [AddFolderToWorkspace, RemoveFolderFromWorkspace]);
+actions!(folders_cmd, [AddFolderToWorkspace, RemoveFolderFromWorkspace, ChooseSyncFolder]);
 
 pub fn commands() -> Vec<(&'static str, Option<&'static str>, Box<dyn Action>)> {
     vec![
         ("Workspace: Add Folder to Workspace…", None, Box::new(AddFolderToWorkspace)),
         ("Workspace: Remove Folder from Workspace…", None, Box::new(RemoveFolderFromWorkspace)),
+        ("Settings Sync: Choose Sync Folder…", None, Box::new(ChooseSyncFolder)),
     ]
 }
 
@@ -52,6 +55,52 @@ impl Workspace {
     pub(super) fn folders_actions(&self, root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         root.on_action(cx.listener(|this, _: &AddFolderToWorkspace, window, cx| this.folders_pick(window, cx)))
             .on_action(cx.listener(|this, _: &RemoveFolderFromWorkspace, window, cx| this.folders_pick_remove(window, cx)))
+            .on_action(cx.listener(|this, _: &ChooseSyncFolder, window, cx| this.sync_pick_folder(window, cx)))
+    }
+
+    /// Pick where Settings Sync keeps its folder: a synced folder found on
+    /// this computer, another one, or iCloud Drive.
+    fn sync_pick_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut items: Vec<(String, String)> = crate::sync::suggestions().into_iter().map(|p| (format!("{}  ({})", folder_name(&p), p.display()), p.to_string_lossy().to_string())).collect();
+        items.push(("Choose another folder…".into(), "?".into()));
+        if crate::sync::chosen_folder().is_some() && cfg!(any(target_os = "macos", windows)) {
+            items.push(("Use iCloud Drive".into(), String::new()));
+        }
+        let prompt = Prompt { placeholder: "Sync settings through which folder?".into(), icon: Some(Lucide::Cloud), ..Default::default() };
+        self.ask_with(
+            prompt,
+            items,
+            |this, answer, window, cx| {
+                let Answer::Picked(p) = answer else { return };
+                match p.as_str() {
+                    "?" => crate::sync::choose_folder(cx),
+                    "" => crate::sync::use_folder(None, cx),
+                    dir => crate::sync::use_folder(Some(Path::new(dir)), cx),
+                }
+                let on = crate::settings::Settings::get(cx).sync;
+                if p != "?" && !on {
+                    this.folders_note("Folder chosen. Turn on Settings Sync in Settings to start syncing.", window, cx);
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// `--selftest-sync`: writes `$TMPDIR/qstar-sync-report.txt`.
+    pub(super) fn sync_selftest(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let scratch = std::env::temp_dir().join(format!("qstar-sync-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&scratch);
+        let report = crate::sync::selftest(&scratch);
+        let failed = report.iter().filter(|(ok, _)| !ok).count();
+        let mut out = String::new();
+        for (ok, line) in &report {
+            out.push_str(&format!("{} {line}\n", if *ok { "PASS" } else { "FAIL" }));
+        }
+        out.push_str(&format!("{} passed, {failed} failed\n", report.len() - failed));
+        let _ = std::fs::write(std::env::temp_dir().join("qstar-sync-report.txt"), out);
+        let _ = std::fs::remove_dir_all(&scratch);
+        cx.defer(|cx| cx.dispatch_action(&super::Quit));
     }
 
     /// Folders added beside the root.
