@@ -85,6 +85,14 @@ pub struct Palette {
     pub mono: String,
 }
 
+impl Palette {
+    /// Fixed colors, for tests.
+    pub fn plain() -> Self {
+        let c = |s: &str| s.to_string();
+        Self { bg: c("#fff"), fg: c("#000"), muted: c("#666"), accent: c("#36c"), line: c("#ddd"), mono: c("Menlo") }
+    }
+}
+
 fn encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -102,7 +110,7 @@ fn decode(s: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
+        if bytes[i] == b'%' && i + 2 <= bytes.len() - 1 {
             if let Ok(v) = std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()).ok_or(()) {
                 out.push(v);
                 i += 3;
@@ -516,14 +524,20 @@ fn notebook(path: &Path, p: &Palette) -> String {
         _ => String::new(),
     };
     let mut body = format!(r#"<div class="wrap"><div class="muted" style="margin-bottom:16px">{}</div>"#, esc(&name));
-    for cell in nb.get("cells").and_then(|c| c.as_array()).cloned().unwrap_or_default() {
+    let runnable = crate::notebook::language(&nb) == "python";
+    for (ix, cell) in nb.get("cells").and_then(|c| c.as_array()).cloned().unwrap_or_default().into_iter().enumerate() {
         let kind = cell.get("cell_type").and_then(|t| t.as_str()).unwrap_or("");
         let source = joined(cell.get("source").unwrap_or(&serde_json::Value::Null));
         match kind {
             "markdown" => body.push_str(&format!(r#"<section class="md">{}</section>"#, md(&source))),
             "code" => {
                 let count = cell.get("execution_count").and_then(|c| c.as_u64()).map(|n| n.to_string()).unwrap_or_else(|| " ".into());
-                body.push_str(&format!(r#"<section class="cell"><div class="prompt">In [{count}]</div><pre>{}</pre>"#, esc(&source)));
+                let run = if runnable {
+                    format!(r#" <a class="run" title="Run this cell" href="qstar://localhost/run/{ix}{}">▶ Run</a>"#, encode(&path.to_string_lossy()))
+                } else {
+                    String::new()
+                };
+                body.push_str(&format!(r#"<section class="cell" id="cell-{ix}"><div class="prompt">In [{count}]{run}</div><pre>{}</pre>"#, esc(&source)));
                 for out in cell.get("outputs").and_then(|o| o.as_array()).cloned().unwrap_or_default() {
                     let data = out.get("data");
                     if let Some(png) = data.and_then(|d| d.get("image/png")).map(joined) {
@@ -553,7 +567,7 @@ fn notebook(path: &Path, p: &Palette) -> String {
         &name,
         p,
         &body,
-        &format!(".cell{{margin:14px 0}}.prompt{{color:{a};font:12px '{m}',monospace;margin-bottom:4px}}.out{{margin-top:6px}}pre.out{{background:transparent;border-style:dashed}}pre.err{{color:#f2727f}}img.out{{max-width:100%;background:#fff;border-radius:8px}}iframe.html{{width:100%;min-height:160px;border:1px solid {l};border-radius:8px;background:#fff}}.md h1,.md h2,.md h3{{margin:18px 0 6px}}", a = p.accent, m = p.mono, l = p.line),
+        &format!(".cell{{margin:14px 0}}.prompt{{color:{a};font:12px '{m}',monospace;margin-bottom:4px}}.out{{margin-top:6px}}a.run{{margin-left:10px;text-decoration:none;font:11px -apple-system,sans-serif;padding:1px 8px;border-radius:5px;border:1px solid {l}}}a.run:hover{{background:rgba(127,127,127,.12)}}pre.out{{background:transparent;border-style:dashed}}pre.err{{color:#f2727f}}img.out{{max-width:100%;background:#fff;border-radius:8px}}iframe.html{{width:100%;min-height:160px;border:1px solid {l};border-radius:8px;background:#fff}}.md h1,.md h2,.md h3{{margin:18px 0 6px}}", a = p.accent, m = p.mono, l = p.line),
     )
 }
 
@@ -587,6 +601,18 @@ pub fn handle(request: Request<Vec<u8>>, palette: &Palette) -> Response<Cow<'sta
         }
         let _ = open::that(path);
         return respond(204, "text/plain", Vec::new());
+    }
+    if let Some(rest) = uri.strip_prefix("/run/") {
+        // A notebook page's ▶ Run link: the workspace runs it if that
+        // notebook is the tab in front.
+        let (cell, path) = rest.split_once('/').map(|(n, p)| (n.parse::<usize>().ok(), PathBuf::from(decode(&format!("/{p}"))))).unwrap_or((None, PathBuf::new()));
+        if let Some(cell) = cell
+            && classify(&path) == Some(DocKind::Notebook)
+        {
+            crate::notebook::request(path, cell);
+            return respond(204, "text/plain", Vec::new());
+        }
+        return respond(400, "text/plain", b"bad request".to_vec());
     }
     if let Some(rest) = uri.strip_prefix("/file") {
         let path = PathBuf::from(decode(rest));

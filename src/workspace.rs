@@ -51,6 +51,8 @@ mod vim_glue;
 mod minimap_glue;
 #[path = "workspace_terms.rs"]
 mod terms_glue;
+#[path = "workspace_notebook.rs"]
+mod notebook_glue;
 #[path = "workspace_code.rs"]
 mod code_glue;
 #[path = "workspace_plugins.rs"]
@@ -530,6 +532,7 @@ pub struct Workspace {
     /// Live collaboration session (see `collab_glue`).
     collab: collab_glue::CollabState,
     vim: vim_glue::VimState,
+    notebooks: notebook_glue::NotebookState,
     /// Minimap and sticky scroll views, by buffer id.
     chrome: std::cell::RefCell<HashMap<u64, (Entity<crate::minimap::Minimap>, Entity<crate::minimap::StickyScroll>)>>,
     _index_task: Option<Task<()>>,
@@ -795,6 +798,7 @@ impl Workspace {
             unreal: unreal_glue::UnrealState::default(),
             collab: collab_glue::CollabState::default(),
             vim: vim_glue::VimState::default(),
+            notebooks: notebook_glue::NotebookState::default(),
             chrome: Default::default(),
             last_head: None,
             session,
@@ -812,6 +816,7 @@ impl Workspace {
                 this.keybindings_load(false, window, cx);
             }
             this.vim_start(window, cx);
+            this.nb_start(window, cx);
             // First launch: introduce QStar (once, in the first window only).
             // (Never during self-tests and benchmarks, which drive the window.)
             let scripted = std::env::args().any(|a| a.starts_with("--selftest") || a.starts_with("--bench"));
@@ -867,6 +872,11 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-git") {
                 this.git_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-notebook") {
+                this.nb_start(window, cx);
+                this.notebook_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-terms") {
@@ -2666,6 +2676,7 @@ impl Workspace {
         c.extend(nav_glue::commands());
         c.extend(vim_glue::commands());
         c.extend(minimap_glue::commands());
+        c.extend(notebook_glue::commands());
         c.extend(split_glue::commands());
         c.extend(debug_glue::commands());
         c.extend(plugins_glue::commands());
@@ -3408,6 +3419,7 @@ impl Workspace {
                             )
                             .child(div().text_color(theme.muted_foreground).child(size))
                             .child(div().flex_1())
+                            .when_some(path.clone().filter(|_| kind == crate::viewer::DocKind::Notebook), |d, p| d.child(self.nb_header(&p, cx)))
                             .when(kind.editable_as_text(), |d| {
                                 d.child(
                                     Button::new("doc-as-text")
@@ -4455,6 +4467,7 @@ impl Render for Workspace {
         let root = self.nav_actions(root, cx);
         let root = self.vim_actions(root, cx);
         let root = self.minimap_actions(root, cx);
+        let root = self.notebook_actions(root, cx);
         let root = root
             .on_action(cx.listener(|this, _: &RunTestAtCursor, window, cx| this.run_tests(false, window, cx)))
             .on_action(cx.listener(|this, _: &RunTestsInFile, window, cx| this.run_tests(true, window, cx)));
