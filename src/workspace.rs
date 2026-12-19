@@ -59,6 +59,8 @@ mod dbgmore_glue;
 mod github_glue;
 #[path = "workspace_folders.rs"]
 mod folders_glue;
+#[path = "workspace_a11y.rs"]
+mod a11y_glue;
 #[path = "workspace_code.rs"]
 mod code_glue;
 #[path = "workspace_plugins.rs"]
@@ -885,6 +887,10 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-github") {
                 this.github_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-a11y") {
+                this.a11y_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-sync") {
@@ -2962,6 +2968,7 @@ impl Workspace {
                         Button::new("tb-project")
                             .ghost()
                             .small()
+                            .accessibility_label(format!("{}, switch folder", root_name.clone().unwrap_or_else(|| crate::APP_NAME.to_string())))
                             .child(
                                 h_flex()
                                     .gap_1p5()
@@ -3204,6 +3211,8 @@ impl Workspace {
         let active_fill = if focused { active_fill } else { active_fill.opacity(0.55) };
         let tabs = h_flex()
             .id(("tabs", pane))
+            .role(gpui_kit::Role::TabList)
+            .aria_label(if self.split { format!("Open files, pane {}", pane + 1) } else { "Open files".to_string() })
             .flex_1()
             .min_w_0()
             .h_full()
@@ -3222,6 +3231,9 @@ impl Workspace {
                 let group = SharedString::from(format!("tab-{}", b.id));
                 h_flex()
                     .id(("tab", b.id))
+                    .role(gpui_kit::Role::Tab)
+                    .aria_label(if dirty { format!("{title}, modified") } else { title.to_string() })
+                    .aria_selected(active)
                     .group(group.clone())
                     .h(px(30.))
                     .pl_2p5()
@@ -3252,6 +3264,8 @@ impl Workspace {
                     .child(
                         div()
                             .id(("tab-close", b.id))
+                            .role(gpui_kit::Role::Button)
+                            .aria_label(format!("Close {title}"))
                             .size(px(18.))
                             .flex()
                             .items_center()
@@ -3407,6 +3421,7 @@ impl Workspace {
         let font_size = Settings::get(cx).font_size;
         let content: AnyElement = match &buffer.kind {
             BufferKind::Text(editor) => Editor::new(editor)
+                .aria_label(format!("Editor, {}", buffer.title()))
                 .context_menu({
                     let editor = editor.clone();
                     let smart = buffer.doc.is_some();
@@ -4189,9 +4204,12 @@ impl Workspace {
         let theme = cx.theme().clone();
         let settings = Settings::get(cx).clone();
         let mut right: Vec<AnyElement> = Vec::new();
-        let item = |id: &'static str| {
+        // Each item is a button to a screen reader, named by what it says.
+        let item = |id: &'static str, label: String| {
             h_flex()
                 .id(id)
+                .role(gpui_kit::Role::Button)
+                .aria_label(label)
                 .gap_1()
                 .px_1p5()
                 .h(px(20.))
@@ -4201,7 +4219,7 @@ impl Workspace {
         };
         if let Some((label, paused)) = self.dbg_status_label() {
             right.push(
-                item("sb-debug")
+                item("sb-debug", format!("Debugger: {label}"))
                     .text_color(if paused { gpui_kit::rgb(0xf5a524).into() } else { theme.foreground })
                     .child(gpui_kit::component::Icon::new(Lucide::Bug).size(px(12.)))
                     .child(label)
@@ -4211,7 +4229,7 @@ impl Workspace {
         }
         for (id, label, icon, action) in self.remote_status().into_iter().chain(self.collab_status()) {
             right.push(
-                item(id)
+                item(id, if label.is_empty() { "Connection".to_string() } else { label.to_string() })
                     .text_color(theme.primary)
                     .child(gpui_kit::component::Icon::new(icon).size(px(12.)))
                     .when(!label.is_empty(), |d| d.child(label))
@@ -4220,29 +4238,29 @@ impl Workspace {
             );
         }
         if let Some(busy) = &self.gh.busy {
-            right.push(item("sb-github").text_color(theme.muted_foreground).child(busy.clone()).into_any_element());
+            right.push(item("sb-github", busy.to_string()).role(gpui_kit::Role::Status).text_color(theme.muted_foreground).child(busy.clone()).into_any_element());
         }
         if let Some(mode) = self.vim_status(cx) {
-            right.push(item("sb-vim").text_color(theme.primary).font_weight(FontWeight::SEMIBOLD).child(mode).into_any_element());
+            right.push(item("sb-vim", format!("Vim {mode}")).role(gpui_kit::Role::Status).text_color(theme.primary).font_weight(FontWeight::SEMIBOLD).child(mode).into_any_element());
         }
         if let Some(ix) = self.active {
             let b = &self.buffers[ix];
             if let Some(editor) = b.editor() {
                 let pos = editor.read(cx).cursor_position();
                 right.push(
-                    item("sb-pos")
+                    item("sb-pos", format!("Line {}, column {}. Go to line", pos.line + 1, pos.character + 1))
                         .child(format!("Ln {}, Col {}", pos.line + 1, pos.character + 1))
                         .on_click(cx.listener(|this, _, window, cx| this.open_palette(":", window, cx)))
                         .into_any_element(),
                 );
                 let tab = b.tab;
                 right.push(
-                    item("sb-indent")
+                    item("sb-indent", if tab.hard_tabs { "Indent with tabs".to_string() } else { format!("Indent with {} spaces", tab.tab_size) }).role(gpui_kit::Role::Status)
                         .child(if tab.hard_tabs { "Tabs".to_string() } else { format!("Spaces {}", tab.tab_size) })
                         .into_any_element(),
                 );
                 right.push(
-                    item("sb-wrap")
+                    item("sb-wrap", if settings.soft_wrap { "Word wrap on".to_string() } else { "Word wrap off".to_string() })
                         .when(settings.soft_wrap, |d| d.text_color(theme.primary))
                         .child(gpui_kit::component::Icon::new(Lucide::TextWrap).size(px(12.)))
                         .child("Wrap")
@@ -4252,7 +4270,7 @@ impl Workspace {
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSoftWrap), cx))
                         .into_any_element(),
                 );
-                right.push(item("sb-lang").child(icons::language_label(&b.language)).into_any_element());
+                right.push(item("sb-lang", format!("Language: {}", icons::language_label(&b.language))).role(gpui_kit::Role::Status).child(icons::language_label(&b.language)).into_any_element());
                 if let Some((spec, _)) = lsp::resolve(&b.language).filter(|_| b.path.is_some()) {
                     let state = match self.lsp.get(spec.name) {
                         Some(LspEntry::Ready(_)) if b.doc.is_some() => Some((spec.name.to_string(), theme.muted_foreground)),
@@ -4262,7 +4280,7 @@ impl Workspace {
                     };
                     if let Some((label, color)) = state {
                         right.push(
-                            item("sb-lsp")
+                            item("sb-lsp", format!("Language server {label}. Restart"))
                                 .text_color(color)
                                 .child(gpui_kit::component::Icon::new(Lucide::Braces).size(px(11.)))
                                 .child(label)
@@ -4283,7 +4301,7 @@ impl Workspace {
                     .unwrap_or_else(|| crate::util::keys("Format Document  ⇧⌥F").into())
                     .into();
                 right.push(
-                    item("sb-fmt")
+                    item("sb-fmt", format!("Formatter {name}. {fmt_error}"))
                         .when(self.format_error.is_some(), |d| d.text_color(theme.danger))
                         .when(self.format_error.is_some(), |d| {
                             d.child(gpui_kit::component::Icon::new(IconName::TriangleAlert).size(px(11.)))
@@ -4312,7 +4330,7 @@ impl Workspace {
         if let Some(live) = &self.live {
             let tip: SharedString = format!("Serving {} at {} · click to stop", live.root.display(), live.url()).into();
             right.push(
-                item("sb-live")
+                item("sb-live", format!("Live server on port {}. Stop", live.port))
                     .text_color(theme.success)
                     .child(div().size(px(6.)).rounded_full().bg(theme.success))
                     .child(format!("Port {}", live.port))
@@ -4322,7 +4340,7 @@ impl Workspace {
             );
         } else if can_go_live {
             right.push(
-                item("sb-go-live")
+                item("sb-go-live", "Go Live".to_string())
                     .child(gpui_kit::component::Icon::new(Lucide::RadioTower).size(px(12.)))
                     .child("Go Live")
                     .tooltip(|window, cx| {
@@ -4336,7 +4354,7 @@ impl Workspace {
             crate::update::State::Available(r) => {
                 let tip: SharedString = format!("QStar {} is out (you have {}) · click to update", r.version, crate::update::CURRENT).into();
                 right.push(
-                    item("sb-update")
+                    item("sb-update", format!("Update to QStar {}", r.version))
                         .text_color(theme.primary)
                         .child(gpui_kit::component::Icon::new(Lucide::ArrowDownToLine).size(px(12.)))
                         .child("Update available")
@@ -4347,7 +4365,7 @@ impl Workspace {
             }
             crate::update::State::Installing(r) => {
                 right.push(
-                    item("sb-update")
+                    item("sb-update", format!("Updating to {}", r.version)).role(gpui_kit::Role::Status)
                         .child(gpui_kit::component::Icon::new(Lucide::ArrowDownToLine).size(px(12.)))
                         .child(format!("Updating to {}…", r.version))
                         .into_any_element(),
@@ -4356,7 +4374,7 @@ impl Workspace {
             crate::update::State::Ready(r) => {
                 let tip: SharedString = format!("QStar {} is installed · click to restart", r.version).into();
                 right.push(
-                    item("sb-update")
+                    item("sb-update", format!("Restart to finish updating to {}", r.version))
                         .text_color(theme.primary)
                         .child(gpui_kit::component::Icon::new(Lucide::RotateCw).size(px(12.)))
                         .child("Restart to update")
@@ -4382,7 +4400,7 @@ impl Workspace {
                     .when_some(self.branch.clone(), |d, branch| {
                         let changes = self.git_changes;
                         d.child(
-                            item("sb-branch")
+                            item("sb-branch", if changes > 0 { format!("Branch {branch}, {changes} changes. Switch branch") } else { format!("Branch {branch}. Switch branch") })
                                 .child(gpui_kit::component::Icon::new(Lucide::GitBranch).size(px(12.)))
                                 .child(branch)
                                 .when(changes > 0, |d| d.child(format!("· {changes}")))
@@ -4393,7 +4411,7 @@ impl Workspace {
                     .map(|d| {
                         let (errors, warnings) = self.diagnostic_counts();
                         d.child(
-                            item("sb-problems")
+                            item("sb-problems", format!("{errors} errors, {warnings} warnings. Show problems"))
                                 .child(gpui_kit::component::Icon::new(IconName::CircleX).size(px(12.)))
                                 .child(errors.to_string())
                                 .child(gpui_kit::component::Icon::new(IconName::TriangleAlert).size(px(12.)))

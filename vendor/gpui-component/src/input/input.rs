@@ -642,6 +642,12 @@ impl RenderOnce for Input {
                         .rounded(ButtonRounded::Small)
                         .size(px(14.))
                         .selected(is_folded)
+                        .accessibility_label(if is_folded {
+                            format!("Unfold line {}", ix + 1)
+                        } else {
+                            format!("Fold line {}", ix + 1)
+                        })
+                        .aria_expanded(!is_folded)
                         .into_any_element()
                 })),
             },

@@ -131,6 +131,12 @@ pub fn builtin() -> Vec<Palette> {
           ["#000000", "#111111", "#5e5e5e", "#3a3a3a", "#262626", "#a3a3a3", "#000000", "#474747", "#6e6e6e"]),
         p("Cosmic Latte", false, ["#fbf7ef", "#f3ecdf", "#2b2620", "#8f8473", "#c27c2c"],
           ["#9a4fb5", "#2b6cb0", "#4c7a2a", "#c25e1b", "#a0670c", "#a39885", "#c2402e", "#356f9c", "#2f8577"]),
+        // For low vision: every color reaches WCAG AAA (7:1) on the
+        // background, muted text at least 4.5:1.
+        p("High Contrast Dark", true, ["#000000", "#000000", "#ffffff", "#c8c8c8", "#ffd400"],
+          ["#ffa6ff", "#8fd0ff", "#a6f28a", "#ffc266", "#7ff7e8", "#bdbdbd", "#ff9e9e", "#c6d8ff", "#ffffff"]),
+        p("High Contrast Light", false, ["#ffffff", "#f2f2f2", "#000000", "#3d3d3d", "#0037da"],
+          ["#6a00b8", "#0039b3", "#0a5c00", "#7a3300", "#5c4200", "#4a4a4a", "#a3001b", "#003d73", "#000000"]),
         p("Solstice", false, ["#fdf8f7", "#f7eeec", "#2d2224", "#937f82", "#e5566b"],
           ["#a2479b", "#2f6fcf", "#3f8a45", "#d0662a", "#b07a0e", "#a8979a", "#d03a4f", "#3a75a8", "#22808c"]),
     ]
@@ -601,6 +607,31 @@ public:
         // The specifiers are quieter than the macro they sit in.
         let lightness = |name: &str| want(name).color.unwrap().l;
         assert!(lightness("attribute.specifier") < lightness("keyword.reflection"));
+    }
+
+    #[test]
+    fn high_contrast_themes_meet_wcag_aaa() {
+        fn luminance(hex: &str) -> f64 {
+            let (r, g, b) = rgb(hex);
+            let lin = |c: f32| {
+                let c = c as f64 / 255.0;
+                if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        }
+        let ratio = |a: &str, b: &str| {
+            let (x, y) = (luminance(a), luminance(b));
+            (x.max(y) + 0.05) / (x.min(y) + 0.05)
+        };
+        for name in ["High Contrast Dark", "High Contrast Light"] {
+            let t = builtin().into_iter().find(|p| p.name == name).unwrap();
+            for bg in [&t.background, &t.sidebar] {
+                for (what, c) in [("text", &t.text), ("keyword", &t.keyword), ("function", &t.function), ("string", &t.string), ("number", &t.number), ("types", &t.types), ("comment", &t.comment), ("tag", &t.tag), ("property", &t.property), ("operator", &t.operator), ("accent", &t.accent)] {
+                    assert!(ratio(c, bg) >= 7.0, "{name}: {what} {c} on {bg} is {:.2}:1", ratio(c, bg));
+                }
+                assert!(ratio(&t.muted, bg) >= 4.5, "{name}: muted on {bg} is {:.2}:1", ratio(&t.muted, bg));
+            }
+        }
     }
 
     #[test]

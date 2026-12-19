@@ -780,12 +780,25 @@ impl RenderOnce for Button {
 
         // The explicit name wins: it exists precisely for the cases where the
         // visible content is not what a listener needs to hear.
+        // An icon-only button is named by its tooltip ("Run File  ⌘R" reads
+        // as "Run File", with ⌘R as its shortcut); otherwise, like an HTML
+        // `title`, the tooltip describes the button.
+        let tooltip_name = match (&self.accessibility_label, &self.label, &self.tooltip) {
+            (None, None, Some((tooltip, _))) => tooltip_name(tooltip),
+            _ => None,
+        };
+        let shortcut = tooltip_name.as_ref().and_then(|(_, keys)| keys.clone());
+        let named_by_tooltip = tooltip_name.is_some();
         let accessibility_label = self
             .accessibility_label
             .clone()
-            .or_else(|| self.label.clone());
-        // Like an HTML `title`, the tooltip describes the button.
-        let description = self.tooltip.as_ref().map(|(tooltip, _)| tooltip.clone());
+            .or_else(|| self.label.clone())
+            .or_else(|| tooltip_name.map(|(name, _)| name));
+        let description = if named_by_tooltip {
+            None
+        } else {
+            self.tooltip.as_ref().map(|(tooltip, _)| tooltip.clone())
+        };
         // A loading button with no icon shows the spinner where an icon would sit.
         let icon = self.icon.or_else(|| {
             self.loading.then(|| {
@@ -867,6 +880,7 @@ impl RenderOnce for Button {
         .when_some(description, |this, description| {
             this.aria_description(description)
         })
+        .when_some(shortcut, |this, keys| this.aria_keyshortcuts(keys))
         .when_some(self.toggled, |this, toggled| {
             this.aria_toggled(if toggled {
                 gpui::accesskit::Toggled::True
@@ -1434,11 +1448,34 @@ impl ButtonVariant {
     }
 }
 
+/// The name and shortcut in a tooltip like "Run File  ⌘R": two spaces part
+/// the shortcut from the name. None for an empty tooltip.
+fn tooltip_name(tooltip: &SharedString) -> Option<(SharedString, Option<SharedString>)> {
+    let text = tooltip.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let is_keys = |k: &str| {
+        !k.is_empty() && (k.contains(['⌘', '⌃', '⌥', '⇧']) || k.contains("Ctrl+") || k.contains("Alt+") || k.contains("Shift+"))
+    };
+    // "Split Editor (⌘\)" keeps its shortcut in parentheses.
+    if let Some((name, rest)) = text.strip_suffix(')').and_then(|t| t.rsplit_once(" (")) {
+        if !name.trim().is_empty() && is_keys(rest.trim()) {
+            return Some((name.trim().to_string().into(), Some(rest.trim().to_string().into())));
+        }
+    }
+    Some(match text.rsplit_once("  ") {
+        Some((name, keys)) if !name.trim().is_empty() && !keys.trim().is_empty() => {
+            (name.trim().to_string().into(), Some(keys.trim().to_string().into()))
+        }
+        _ => (text.to_string().into(), None),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::IconName;
-    use gpui::{linear_color_stop, linear_gradient, px};
 
     /// A button's announced name is its label, unless it was given one — which
     /// is the case an icon-only button and a row-shaped button both need.

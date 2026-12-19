@@ -24,6 +24,44 @@ pub struct CommandEntry {
     pub action: Box<dyn Action>,
 }
 
+/// `cmd-shift-p` read out as "Command Shift P" (Ctrl on Windows and Linux);
+/// chords are joined with "then".
+pub fn spoken_keys(binding: &str) -> String {
+    binding
+        .split_whitespace()
+        .map(|chord| {
+            crate::util::shortcut_in(chord)
+                .split('-')
+                .filter(|k| !k.is_empty())
+                .map(|k| match k {
+                    "cmd" => "Command".to_string(),
+                    "ctrl" => if crate::util::MAC { "Control".to_string() } else { "Ctrl".to_string() },
+                    "alt" => if crate::util::MAC { "Option".to_string() } else { "Alt".to_string() },
+                    "shift" => "Shift".to_string(),
+                    "enter" => "Return".to_string(),
+                    "escape" => "Escape".to_string(),
+                    "space" => "Space".to_string(),
+                    "tab" => "Tab".to_string(),
+                    "`" => "Backtick".to_string(),
+                    "\\" => "Backslash".to_string(),
+                    "/" => "Slash".to_string(),
+                    "," => "Comma".to_string(),
+                    "." => "Period".to_string(),
+                    other => {
+                        let mut c = other.chars();
+                        match c.next() {
+                            Some(f) => f.to_uppercase().chain(c).collect(),
+                            None => String::new(),
+                        }
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join(", then ")
+}
+
 /// `cart.py:12:5` → (`cart.py`, line 12, column 5); `cart.py:12` → column 1.
 fn split_line(query: &str) -> (&str, Option<(u32, u32)>) {
     let mut parts = query.rsplitn(3, ':').collect::<Vec<_>>();
@@ -173,6 +211,35 @@ impl Palette {
     /// The choices of a prompt (for self-tests).
     pub fn prompt_labels(&self) -> Vec<String> {
         self.tasks.as_ref().map(|t| t.iter().map(|i| i.label.clone()).collect()).unwrap_or_default()
+    }
+
+    /// What a screen reader says for row `ix`.
+    fn spoken(&self, ix: usize, typed: &str) -> String {
+        match self.items.get(ix) {
+            Some(Item::File { rel }) => {
+                let path = Path::new(rel);
+                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| rel.clone());
+                match path.parent().map(|p| p.to_string_lossy().to_string()).filter(|d| !d.is_empty()) {
+                    Some(dir) => format!("{name}, in {dir}"),
+                    None => name,
+                }
+            }
+            Some(Item::Command { ix }) => {
+                let entry = &self.commands[*ix];
+                match &entry.keys {
+                    Some(k) => format!("{}, {}", entry.label, spoken_keys(k)),
+                    None => entry.label.to_string(),
+                }
+            }
+            Some(Item::Line { line, col }) => format!("Go to line {line}, column {col}"),
+            Some(Item::Symbol { ix }) => {
+                let sym = &self.symbols[*ix];
+                format!("{} {}, line {}", sym.kind, sym.name, sym.line)
+            }
+            Some(Item::Task { ix }) => self.tasks.as_ref().and_then(|t| t.get(*ix)).map(|t| t.label.clone()).unwrap_or_default(),
+            Some(Item::Typed) => format!("Use \u{201c}{}\u{201d}", typed.trim()),
+            None => String::new(),
+        }
     }
 
     pub fn set_folders(&mut self, folders: Vec<(String, PathBuf)>) {
@@ -391,6 +458,10 @@ impl Render for Palette {
                                 let selected = ix == this.selected;
                                 let row = h_flex()
                                     .id(("palette-row", ix))
+                                    .role(gpui_kit::Role::ListBoxOption)
+                                    .aria_label(this.spoken(ix, this.input.read(cx).value().as_ref()))
+                                    .aria_selected(selected)
+                                    .when(selected, |d| d.aria_active_descendant())
                                     .mx_1()
                                     .px_3()
                                     .h(px(30.))
@@ -538,6 +609,14 @@ pub fn resolve_file(root: &Path, folders: &[(String, PathBuf)], rel: &str) -> Pa
 #[cfg(test)]
 mod folder_tests {
     use super::*;
+
+    #[core::prelude::v1::test]
+    fn shortcuts_read_out_in_words() {
+        let cmd = if crate::util::MAC { "Command" } else { "Ctrl" };
+        assert_eq!(spoken_keys("cmd-shift-p"), format!("{cmd} Shift P"));
+        assert_eq!(spoken_keys("cmd-k cmd-\\"), format!("{cmd} K, then {cmd} Backslash"));
+        assert_eq!(spoken_keys("f5"), "F5");
+    }
 
     #[core::prelude::v1::test]
     fn quick_open_finds_files_in_added_folders() {

@@ -491,6 +491,9 @@ impl Render for Explorer {
             .track_focus(&self.focus_handle)
             .child(
                 div()
+                    .id("explorer-tree")
+                    .role(gpui_kit::Role::Tree)
+                    .aria_label("Files")
                     .flex_1()
                     .min_h_0()
                     .capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, _, _| {
@@ -615,6 +618,10 @@ impl Render for Explorer {
                                     Some(
                                         div()
                                             .id(SharedString::from(row.path.to_string_lossy().to_string()))
+                                            .role(gpui_kit::Role::TreeItem)
+                                            .aria_label(if row.header { format!("{}, workspace folder", row.name) } else { row.name.to_string() })
+                                            .when(row.is_dir, |d| d.aria_expanded(expanded))
+                                            .aria_selected(selected || active)
                                             .w_full()
                                             .h(px(28.))
                                             .px_1p5()
