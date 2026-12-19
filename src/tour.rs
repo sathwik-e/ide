@@ -23,6 +23,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
+use crate::i18n::tr;
 use crate::settings::Settings;
 use crate::settings_view::{accent_swatches, font_buttons, row, segmented, stepper, theme_cards, toggle};
 use crate::workspace::Workspace;
@@ -71,12 +72,14 @@ const WRITE: &[Feature] = &[
     (Lucide::TextCursorInput, "Parameter hints", "A call's parameters as you type, the current one in bold", "⇧⌘Space"),
     (Lucide::Layers2, "Multiple cursors", "Select the next match, or add a cursor above or below", "⌘D"),
     (Lucide::Paintbrush, "Format document", "Prettier, or your language's own formatter", "⇧⌥F"),
+    (Lucide::Scissors, "Snippets and Emmet", "Short words that grow into code; Emmet abbreviations in HTML and CSS", "Tab"),
+    (Lucide::Sparkles, "AI suggestions as you type", "Optional grey completions from your AI assistant; Tab accepts", ""),
 ];
 
 const RUN: &[Feature] = &[
     (Lucide::Play, "Run the current file", "Python, JavaScript, Rust, Go, C, C++ and many more", "⌘R"),
     (Lucide::Zap, "Run a task", "npm scripts, cargo, make, just and go tasks, found for you", "⌥⌘R"),
-    (Lucide::Bug, "Debugger", "Breakpoints and stepping for Python, JS/TS, Rust and C++", "F5"),
+    (Lucide::Bug, "Debugger", "Breakpoints and stepping for Python, JS/TS, Rust, C++, Go, Java and C#", "F5"),
     (Lucide::SquareTerminal, "Terminal", "Real terminals in tabs, right under your code", "⌘J"),
     (Lucide::RadioTower, "Live Server", "Serves your site and reloads it every time you save", "⌥L"),
     (Lucide::Globe, "Built-in browser", "Preview pages at phone and tablet sizes; Markdown with ⇧⌘V", "⇧⌘B"),
@@ -93,6 +96,7 @@ const TEAM: &[Feature] = &[
     (Lucide::Users, "Live Share", "Edit one project together over an encrypted link", ""),
     (Lucide::Server, "Remote SSH", "Open a folder on a server and work at local speed", ""),
     (Lucide::Container, "Dev Containers", "Work inside a project's container, with its tools", ""),
+    (Lucide::Github, "GitHub pull requests and issues", "Read, check out and open them without leaving the editor", ""),
 ];
 
 const FIND: &[Feature] = &[
@@ -104,6 +108,8 @@ const FIND: &[Feature] = &[
     (Lucide::Bookmark, "Bookmarks", "Mark lines and jump between them", "⌥⌘K"),
     (Lucide::Columns2, "Split editor", "Two files side by side; more windows with ⇧⌘N", "⌘\\"),
     (Lucide::Gamepad2, "Unreal Engine C++", "Open a .uproject for completions, build and launch", ""),
+    (Lucide::FolderPlus, "Multi-folder workspaces", "Add more folders to one window; search and Go to File cover them all", ""),
+    (Lucide::FileText, "Document previews", "PDF, Word, Excel, PowerPoint, OpenDocument, images and notebooks", ""),
 ];
 
 /// (settings id, name, where its API keys are made, that site's name)
@@ -214,7 +220,7 @@ impl Tour {
         let key = self.key_input.read(cx).value().trim().to_string();
         let (id, name, _, _) = provider(&Settings::get(cx).ai.provider);
         if key.is_empty() {
-            self.key_note = Some((false, "Paste a key first.".into()));
+            self.key_note = Some((false, tr("Paste a key first.").into()));
         } else {
             crate::ai::save_setup(cx, id, &key, None);
             self.key_input.update(cx, |s, cx| s.set_value("", window, cx));
@@ -233,8 +239,8 @@ impl Tour {
                 .child(
                     v_flex()
                         .gap_0p5()
-                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
-                        .child(div().text_sm().text_color(theme.muted_foreground).child(text)),
+                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(tr(title)))
+                        .child(div().text_sm().text_color(theme.muted_foreground).child(tr(text))),
                 )
         };
         v_flex()
@@ -247,7 +253,7 @@ impl Tour {
                     .w(px(470.))
                     .gap_4()
                     .child(point(Lucide::Zap, "Native and fast", "Opens instantly and stays responsive on big projects."))
-                    .child(point(Lucide::Palette, "Looks the way you like", "21 themes, glass or solid windows, and a theme editor of your own."))
+                    .child(point(Lucide::Palette, "Looks the way you like", "23 themes including two high-contrast ones, glass or solid windows, and a theme editor of your own."))
                     .child(point(
                         Lucide::Boxes,
                         "Batteries included",
@@ -313,8 +319,8 @@ impl Tour {
                 h_flex()
                     .gap_3()
                     .pb_2()
-                    .child(v_flex().flex_1().gap_1().child(div().text_xs().text_color(theme.muted_foreground).child("Full")).child(sample(false)))
-                    .child(v_flex().flex_1().gap_1().child(div().text_xs().text_color(theme.muted_foreground).child("Minimal")).child(sample(true))),
+                    .child(v_flex().flex_1().gap_1().child(div().text_xs().text_color(theme.muted_foreground).child(tr("Full"))).child(sample(false)))
+                    .child(v_flex().flex_1().gap_1().child(div().text_xs().text_color(theme.muted_foreground).child(tr("Minimal"))).child(sample(true))),
             )
             .child(row(
                 "Code colors",
@@ -372,10 +378,10 @@ impl Tour {
                                 h_flex()
                                     .justify_between()
                                     .gap_2()
-                                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(name))
+                                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(tr(name)))
                                     .child(div().text_xs().text_color(theme.muted_foreground).child(crate::util::keys(keys))),
                             )
-                            .child(div().text_xs().text_color(theme.muted_foreground).child(crate::util::keys(text))),
+                            .child(div().text_xs().text_color(theme.muted_foreground).child(crate::util::keys(tr(text)))),
                     )
                     .with_animation(
                         ("tour-feature", transition * 64 + i),
@@ -393,7 +399,7 @@ impl Tour {
         let on = s.ai.enabled;
         let switch = row(
             "AI assistant",
-            crate::util::keys("Off unless you turn it on. When it's on, ⌘I opens it beside your code."),
+            crate::util::keys(tr("Off unless you turn it on. When it's on, ⌘I opens it beside your code.")),
             toggle("tour-ai", on, |s, v| s.ai.enabled = v),
             cx,
         );
@@ -406,8 +412,8 @@ impl Tour {
                     .child(
                         v_flex()
                             .gap_0p5()
-                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
-                            .child(div().text_xs().text_color(theme.muted_foreground).child(text)),
+                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(tr(title)))
+                            .child(div().text_xs().text_color(theme.muted_foreground).child(tr(text))),
                     )
             };
             return v_flex()
@@ -432,7 +438,7 @@ impl Tour {
                         .pt_4()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child("Turn it on now, or later in Settings → Assistant or with “AI: Set Up Assistant” in the command palette."),
+                        .child(tr("Turn it on now, or later in Settings → Assistant or with “AI: Set Up Assistant” in the command palette.")),
                 )
                 .into_any_element();
         }
@@ -487,13 +493,13 @@ impl Tour {
                     .gap_3()
                     .items_center()
                     .child(number("2"))
-                    .child(div().text_sm().child(if ready { "Replace it here:" } else { "Paste it here:" }))
+                    .child(div().text_sm().child(tr(if ready { "Replace it here:" } else { "Paste it here:" })))
                     .child(div().flex_1().child(Input::new(&self.key_input).small().mask_toggle()))
                     .child(
                         Button::new("tour-ai-save")
                             .small()
                             .primary()
-                            .label("Save key")
+                            .label(tr("Save key"))
                             .on_click(cx.listener(|this, _, window, cx| this.save_key(window, cx))),
                     ),
             )
@@ -511,7 +517,7 @@ impl Tour {
                     .gap_3()
                     .items_center()
                     .child(number("3"))
-                    .child(div().text_sm().child(crate::util::keys("Press ⌘I and ask about the file you're working on."))),
+                    .child(div().text_sm().child(crate::util::keys(tr("Press ⌘I and ask about the file you're working on.")))),
             );
         v_flex()
             .gap_1()
@@ -568,27 +574,28 @@ impl Tour {
                 .child(
                     v_flex()
                         .gap_0p5()
-                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
-                        .child(div().text_xs().text_color(theme.muted_foreground).child(text)),
+                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(tr(title)))
+                        .child(div().text_xs().text_color(theme.muted_foreground).child(tr(text))),
                 )
         };
         v_flex()
             .gap_1()
-            .child(item(Lucide::Settings, crate::util::keys("Settings  ⌘,"), "Every option with a switch: editor, terminal, formatting, auto save, Live Server and more."))
+            .child(item(Lucide::Settings, crate::util::keys(tr("Settings  ⌘,")), "Every option with a switch: editor, terminal, formatting, auto save, Live Server and more."))
             .child(item(Lucide::Paintbrush, "Your own theme", "Settings → Custom theme: start from any theme and pick each color, code colors included."))
             .child(item(Lucide::Braces, "settings.json", "The same settings as a file, for anything not in the window. Command palette → Settings: Edit settings.json."))
             .child(item(Lucide::Puzzle, "Extensions", "Add commands written in any language. Command palette → Extensions: Create New Extension, or install one from a git URL."))
             .when(crate::sync::AVAILABLE, |d| {
                 d.child(item(Lucide::Cloud, "Settings Sync", if cfg!(target_os = "linux") { "Keep settings and themes the same on every computer through a synced folder (Dropbox, Nextcloud, Syncthing…). API keys never leave this computer." } else { "Keep settings and themes the same on every computer through iCloud Drive or a synced folder you choose. API keys never leave this computer." }))
             })
-            .child(item(Lucide::Keyboard, "Keyboard shortcuts", crate::util::keys("Help → Keyboard Shortcuts, or ⌘K ⌘S.")))
+            .child(item(Lucide::Keyboard, "Keyboard shortcuts", crate::util::keys(tr("Help → Keyboard Shortcuts, or ⌘K ⌘S. Change any of them in keybindings.json, or turn on Vim mode in Settings."))))
+            .child(item(Lucide::Languages, "Language and accessibility", "Settings → Language changes the interface language. Screen readers can read every control, and two themes have high contrast."))
             .child(
                 h_flex().pt_3().child(
                     Button::new("tour-open-settings")
                         .small()
                         .outline()
                         .icon(Lucide::Settings)
-                        .label("Open Settings now")
+                        .label(tr("Open Settings now"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             window.close_dialog(cx);
                             if let Some(ws) = this.workspace.upgrade() {
@@ -609,7 +616,7 @@ impl Tour {
                 .py_2()
                 .border_b_1()
                 .border_color(theme.border)
-                .child(div().text_sm().child(text))
+                .child(div().text_sm().child(tr(text)))
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(keys))
         };
         v_flex()
@@ -624,8 +631,8 @@ impl Tour {
                     .gap_1()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child("QStar keeps itself up to date: new versions install in the background.")
-                    .child("You can take this tour again from Help → Welcome Tour."),
+                    .child(tr("QStar keeps itself up to date: new versions install in the background."))
+                    .child(tr("You can take this tour again from Help → Welcome Tour.")),
             )
             .into_any_element()
     }
@@ -696,9 +703,9 @@ impl Render for Tour {
             .child(
                 v_flex()
                     .gap_1()
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{} of {}", self.step + 1, STEPS.len())))
-                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_sm().text_color(theme.muted_foreground).child(about))
+                    .child(div().text_xs().text_color(theme.muted_foreground).child(tr("{} of {}").replacen("{}", &(self.step + 1).to_string(), 1).replacen("{}", &STEPS.len().to_string(), 1)))
+                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(tr(title)))
+                    .child(div().text_sm().text_color(theme.muted_foreground).child(tr(about)))
                     .with_animation(
                         ("tour-heading", transition),
                         Animation::new(ENTER).with_easing(ease_out),
@@ -756,7 +763,7 @@ impl Render for Tour {
                                     Button::new("tour-skip")
                                         .small()
                                         .ghost()
-                                        .label("Skip tour")
+                                        .label(tr("Skip tour"))
                                         .on_click(|_, window, cx| window.close_dialog(cx)),
                                 )
                             })
@@ -765,7 +772,7 @@ impl Render for Tour {
                                     Button::new("tour-back")
                                         .small()
                                         .outline()
-                                        .label("Back")
+                                        .label(tr("Back"))
                                         .on_click(cx.listener(|this, _, window, cx| this.go(this.step.saturating_sub(1), window, cx))),
                                 )
                             })
@@ -773,13 +780,13 @@ impl Render for Tour {
                                 Button::new("tour-finish")
                                     .small()
                                     .primary()
-                                    .label("Start coding")
+                                    .label(tr("Start coding"))
                                     .on_click(|_, window, cx| window.close_dialog(cx))
                             } else {
                                 Button::new("tour-next")
                                     .small()
                                     .primary()
-                                    .label(if self.step == 0 { "Take the tour" } else { "Next" })
+                                    .label(tr(if self.step == 0 { "Take the tour" } else { "Next" }))
                                     .on_click(cx.listener(|this, _, window, cx| this.go(this.step + 1, window, cx)))
                             }),
                     ),

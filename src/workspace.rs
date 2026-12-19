@@ -61,6 +61,8 @@ mod github_glue;
 mod folders_glue;
 #[path = "workspace_a11y.rs"]
 mod a11y_glue;
+#[path = "workspace_i18n.rs"]
+mod i18n_glue;
 #[path = "workspace_code.rs"]
 mod code_glue;
 #[path = "workspace_plugins.rs"]
@@ -240,142 +242,143 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 pub fn set_menus(cx: &mut App) {
+    use crate::i18n::tr;
     cx.set_menus(vec![
         Menu {
             name: "QStar".into(),
             items: vec![
-                MenuItem::action("Check for Updates…", CheckForUpdates),
+                MenuItem::action(tr("Check for Updates…"), CheckForUpdates),
                 MenuItem::separator(),
-                MenuItem::action("Settings…", OpenSettings),
-                MenuItem::action("Toggle Light/Dark", ToggleTheme),
-                MenuItem::action("Edit settings.json", OpenSettingsJson),
+                MenuItem::action(tr("Settings…"), OpenSettings),
+                MenuItem::action(tr("Toggle Light/Dark"), ToggleTheme),
+                MenuItem::action(tr("Edit settings.json"), OpenSettingsJson),
                 MenuItem::separator(),
-                MenuItem::action("Install 'qstar' Command in PATH", InstallShellCommand),
+                MenuItem::action(tr("Install 'qstar' Command in PATH"), InstallShellCommand),
                 MenuItem::separator(),
-                MenuItem::action("Quit QStar", Quit),
+                MenuItem::action(tr("Quit QStar"), Quit),
             ],
             disabled: false,
         },
         Menu {
-            name: "File".into(),
+            name: tr("File").into(),
             items: vec![
-                MenuItem::action("New File", NewFile),
-                MenuItem::action("New Window", NewWindow),
-                MenuItem::action("Open…", OpenFolder),
-                MenuItem::action("Open File…", OpenFile),
+                MenuItem::action(tr("New File"), NewFile),
+                MenuItem::action(tr("New Window"), NewWindow),
+                MenuItem::action(tr("Open…"), OpenFolder),
+                MenuItem::action(tr("Open File…"), OpenFile),
                 MenuItem::separator(),
-                MenuItem::action("Save", Save),
-                MenuItem::action("Save All", SaveAll),
+                MenuItem::action(tr("Save"), Save),
+                MenuItem::action(tr("Save All"), SaveAll),
                 MenuItem::separator(),
-                MenuItem::action("Close Tab", CloseTab),
-                MenuItem::action("Reopen Closed Tab", ReopenClosedTab),
-                MenuItem::action("Close Folder", CloseFolder),
+                MenuItem::action(tr("Close Tab"), CloseTab),
+                MenuItem::action(tr("Reopen Closed Tab"), ReopenClosedTab),
+                MenuItem::action(tr("Close Folder"), CloseFolder),
             ],
             disabled: false,
         },
         Menu {
-            name: "Edit".into(),
+            name: tr("Edit").into(),
             items: vec![
-                MenuItem::os_action("Undo", gpui_kit::component::input::Undo, OsAction::Undo),
-                MenuItem::os_action("Redo", gpui_kit::component::input::Redo, OsAction::Redo),
+                MenuItem::os_action(tr("Undo"), gpui_kit::component::input::Undo, OsAction::Undo),
+                MenuItem::os_action(tr("Redo"), gpui_kit::component::input::Redo, OsAction::Redo),
                 MenuItem::separator(),
-                MenuItem::os_action("Cut", gpui_kit::component::input::Cut, OsAction::Cut),
-                MenuItem::os_action("Copy", gpui_kit::component::input::Copy, OsAction::Copy),
-                MenuItem::os_action("Paste", gpui_kit::component::input::Paste, OsAction::Paste),
+                MenuItem::os_action(tr("Cut"), gpui_kit::component::input::Cut, OsAction::Cut),
+                MenuItem::os_action(tr("Copy"), gpui_kit::component::input::Copy, OsAction::Copy),
+                MenuItem::os_action(tr("Paste"), gpui_kit::component::input::Paste, OsAction::Paste),
                 MenuItem::os_action(
-                    "Select All",
+                    tr("Select All"),
                     gpui_kit::component::input::SelectAll,
                     OsAction::SelectAll,
                 ),
                 MenuItem::separator(),
-                MenuItem::action("Format Document", FormatDocument),
+                MenuItem::action(tr("Format Document"), FormatDocument),
                 MenuItem::separator(),
-                MenuItem::action("Go to Definition", gpui_kit::component::input::GoToDefinition),
-                MenuItem::action("Find All References", code_glue::FindReferences),
-                MenuItem::action("Rename Symbol", code_glue::RenameSymbol),
-                MenuItem::action("Quick Fix…", gpui_kit::component::input::ToggleCodeActions),
-                MenuItem::action("Show Parameter Hints", code_glue::ShowSignatureHelp),
+                MenuItem::action(tr("Go to Definition"), gpui_kit::component::input::GoToDefinition),
+                MenuItem::action(tr("Find All References"), code_glue::FindReferences),
+                MenuItem::action(tr("Rename Symbol"), code_glue::RenameSymbol),
+                MenuItem::action(tr("Quick Fix…"), gpui_kit::component::input::ToggleCodeActions),
+                MenuItem::action(tr("Show Parameter Hints"), code_glue::ShowSignatureHelp),
                 MenuItem::separator(),
-                MenuItem::action("Toggle Comment", ToggleComment),
-                MenuItem::action("Move Line Up", MoveLineUp),
-                MenuItem::action("Move Line Down", MoveLineDown),
-                MenuItem::action("Duplicate Line", DuplicateLineDown),
-                MenuItem::action("Delete Line", DeleteLine),
-                MenuItem::action("Select Next Occurrence", SelectNextOccurrence),
+                MenuItem::action(tr("Toggle Comment"), ToggleComment),
+                MenuItem::action(tr("Move Line Up"), MoveLineUp),
+                MenuItem::action(tr("Move Line Down"), MoveLineDown),
+                MenuItem::action(tr("Duplicate Line"), DuplicateLineDown),
+                MenuItem::action(tr("Delete Line"), DeleteLine),
+                MenuItem::action(tr("Select Next Occurrence"), SelectNextOccurrence),
                 MenuItem::separator(),
-                MenuItem::action("Toggle Bookmark", ext_glue::ToggleBookmark),
-                MenuItem::action("Next Bookmark", ext_glue::NextBookmark),
-                MenuItem::action("Previous Bookmark", ext_glue::PrevBookmark),
+                MenuItem::action(tr("Toggle Bookmark"), ext_glue::ToggleBookmark),
+                MenuItem::action(tr("Next Bookmark"), ext_glue::NextBookmark),
+                MenuItem::action(tr("Previous Bookmark"), ext_glue::PrevBookmark),
                 MenuItem::separator(),
-                MenuItem::action("Sort Lines Ascending", ext_glue::SortLinesAscending),
-                MenuItem::action("Transform to UPPERCASE", ext_glue::UpperCase),
-                MenuItem::action("Transform to lowercase", ext_glue::LowerCase),
+                MenuItem::action(tr("Sort Lines Ascending"), ext_glue::SortLinesAscending),
+                MenuItem::action(tr("Transform to UPPERCASE"), ext_glue::UpperCase),
+                MenuItem::action(tr("Transform to lowercase"), ext_glue::LowerCase),
             ],
             disabled: false,
         },
         Menu {
-            name: "View".into(),
+            name: tr("View").into(),
             items: vec![
-                MenuItem::action("Command Palette", CommandPalette),
-                MenuItem::action("Quick Open", QuickOpen),
+                MenuItem::action(tr("Command Palette"), CommandPalette),
+                MenuItem::action(tr("Quick Open"), QuickOpen),
                 MenuItem::separator(),
-                MenuItem::action("Explorer", ShowExplorer),
-                MenuItem::action("Find in Files", FindInFiles),
-                MenuItem::action("Toggle Sidebar", ToggleSidebar),
-                MenuItem::action("Toggle Terminal", ToggleTerminal),
-                MenuItem::action("Browser", ToggleBrowser),
-                MenuItem::action("HTTP Client", ToggleHttp),
-                MenuItem::action("AI Assistant", ToggleAi),
+                MenuItem::action(tr("Explorer"), ShowExplorer),
+                MenuItem::action(tr("Find in Files"), FindInFiles),
+                MenuItem::action(tr("Toggle Sidebar"), ToggleSidebar),
+                MenuItem::action(tr("Toggle Terminal"), ToggleTerminal),
+                MenuItem::action(tr("Browser"), ToggleBrowser),
+                MenuItem::action(tr("HTTP Client"), ToggleHttp),
+                MenuItem::action(tr("AI Assistant"), ToggleAi),
                 MenuItem::separator(),
-                MenuItem::action("Source Control", ShowSourceControl),
-                MenuItem::action("Problems", ShowProblems),
-                MenuItem::action("Inspector", ToggleInspector),
-                MenuItem::action("TODOs", ext_glue::ShowTodos),
-                MenuItem::action("Markdown Preview", ToggleMarkdownPreview),
+                MenuItem::action(tr("Source Control"), ShowSourceControl),
+                MenuItem::action(tr("Problems"), ShowProblems),
+                MenuItem::action(tr("Inspector"), ToggleInspector),
+                MenuItem::action(tr("TODOs"), ext_glue::ShowTodos),
+                MenuItem::action(tr("Markdown Preview"), ToggleMarkdownPreview),
                 MenuItem::separator(),
-                MenuItem::action("Zoom In", ZoomIn),
-                MenuItem::action("Zoom Out", ZoomOut),
-                MenuItem::action("Reset Zoom", ZoomReset),
-                MenuItem::action("Zen Mode", ToggleZenMode),
-                MenuItem::action("Split Editor", split_glue::SplitEditor),
-                MenuItem::action("Close Split", split_glue::CloseSplit),
+                MenuItem::action(tr("Zoom In"), ZoomIn),
+                MenuItem::action(tr("Zoom Out"), ZoomOut),
+                MenuItem::action(tr("Reset Zoom"), ZoomReset),
+                MenuItem::action(tr("Zen Mode"), ToggleZenMode),
+                MenuItem::action(tr("Split Editor"), split_glue::SplitEditor),
+                MenuItem::action(tr("Close Split"), split_glue::CloseSplit),
                 MenuItem::separator(),
-                MenuItem::action("Toggle Word Wrap", ToggleSoftWrap),
-                MenuItem::action("Toggle Rainbow Indent", ToggleRainbowIndent),
-                MenuItem::action("Toggle Minimal Code Colors", ToggleMinimalSyntax),
+                MenuItem::action(tr("Toggle Word Wrap"), ToggleSoftWrap),
+                MenuItem::action(tr("Toggle Rainbow Indent"), ToggleRainbowIndent),
+                MenuItem::action(tr("Toggle Minimal Code Colors"), ToggleMinimalSyntax),
             ],
             disabled: false,
         },
         Menu {
-            name: "Run".into(),
+            name: tr("Run").into(),
             items: vec![
-                MenuItem::action("Run File", RunFile),
-                MenuItem::action("Run Test at Cursor", RunTestAtCursor),
-                MenuItem::action("Run Tests in File", RunTestsInFile),
-                MenuItem::action("Run Task…", RunTask),
+                MenuItem::action(tr("Run File"), RunFile),
+                MenuItem::action(tr("Run Test at Cursor"), RunTestAtCursor),
+                MenuItem::action(tr("Run Tests in File"), RunTestsInFile),
+                MenuItem::action(tr("Run Task…"), RunTask),
                 MenuItem::separator(),
-                MenuItem::action("Start Debugging / Continue", debug_glue::StartDebugging),
-                MenuItem::action("Stop Debugging", debug_glue::StopDebugging),
-                MenuItem::action("Restart Debugging", debug_glue::RestartDebugging),
-                MenuItem::action("Step Over", debug_glue::StepOver),
-                MenuItem::action("Step Into", debug_glue::StepInto),
-                MenuItem::action("Step Out", debug_glue::StepOut),
-                MenuItem::action("Toggle Breakpoint", debug_glue::ToggleBreakpoint),
+                MenuItem::action(tr("Start Debugging / Continue"), debug_glue::StartDebugging),
+                MenuItem::action(tr("Stop Debugging"), debug_glue::StopDebugging),
+                MenuItem::action(tr("Restart Debugging"), debug_glue::RestartDebugging),
+                MenuItem::action(tr("Step Over"), debug_glue::StepOver),
+                MenuItem::action(tr("Step Into"), debug_glue::StepInto),
+                MenuItem::action(tr("Step Out"), debug_glue::StepOut),
+                MenuItem::action(tr("Toggle Breakpoint"), debug_glue::ToggleBreakpoint),
                 MenuItem::separator(),
-                MenuItem::action("Go Live / Stop Live Server", ToggleLiveServer),
-                MenuItem::action("Open Live Page in Default Browser", LiveOpenExternal),
-                MenuItem::action("Live Server", ToggleLiveServer),
-                MenuItem::action("New Terminal", NewTerminal),
+                MenuItem::action(tr("Go Live / Stop Live Server"), ToggleLiveServer),
+                MenuItem::action(tr("Open Live Page in Default Browser"), LiveOpenExternal),
+                MenuItem::action(tr("Live Server"), ToggleLiveServer),
+                MenuItem::action(tr("New Terminal"), NewTerminal),
             ],
             disabled: false,
         },
         Menu {
-            name: "Help".into(),
+            name: tr("Help").into(),
             items: vec![
-                MenuItem::action("Welcome Tour", ShowWelcomeTour),
-                MenuItem::action("Keyboard Shortcuts", ShowShortcuts),
+                MenuItem::action(tr("Welcome Tour"), ShowWelcomeTour),
+                MenuItem::action(tr("Keyboard Shortcuts"), ShowShortcuts),
                 MenuItem::separator(),
-                MenuItem::action("Check for Updates…", CheckForUpdates),
+                MenuItem::action(tr("Check for Updates…"), CheckForUpdates),
             ],
             disabled: false,
         },
@@ -887,6 +890,10 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-github") {
                 this.github_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-i18n") {
+                this.i18n_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-a11y") {
@@ -2994,11 +3001,11 @@ impl Workspace {
                                     menu = menu.separator();
                                 }
                                 let ws2 = ws.clone();
-                                menu = menu.item(PopupMenuItem::new("Open…").on_click(move |_, window, cx| {
+                                menu = menu.item(PopupMenuItem::new(crate::i18n::tr("Open…")).on_click(move |_, window, cx| {
                                     ws2.update(cx, |this, cx| this.open_folder_dialog(window, cx));
                                 }));
                                 let ws3 = ws.clone();
-                                menu.item(PopupMenuItem::new("Close Folder").on_click(move |_, window, cx| {
+                                menu.item(PopupMenuItem::new(crate::i18n::tr("Close Folder")).on_click(move |_, window, cx| {
                                     ws3.update(cx, |this, cx| this.set_root(None, window, cx));
                                 }))
                             }),
@@ -3335,7 +3342,7 @@ impl Workspace {
                 .w(px(240.))
                 .justify_between()
                 .text_sm()
-                .child(div().text_color(theme.muted_foreground).child(label))
+                .child(div().text_color(theme.muted_foreground).child(crate::i18n::tr(label)))
                 .child(div().text_color(theme.muted_foreground.opacity(0.65)).child(keys))
         };
         let recent: Vec<PathBuf> = self
@@ -3361,14 +3368,14 @@ impl Workspace {
                             Button::new("welcome-open-folder")
                                 .primary()
                                 .icon(Lucide::FolderOpen)
-                                .label("Open Folder…")
+                                .label(crate::i18n::tr("Open Folder…"))
                                 .on_click(cx.listener(|this, _, window, cx| this.prompt_open(false, true, window, cx))),
                         )
                         .child(
                             Button::new("welcome-open-file")
                                 .outline()
                                 .icon(Lucide::File)
-                                .label("Open File…")
+                                .label(crate::i18n::tr("Open File…"))
                                 .on_click(cx.listener(|this, _, window, cx| this.prompt_open(true, false, window, cx))),
                         ),
                 )
@@ -3397,6 +3404,8 @@ impl Workspace {
                                 .unwrap_or_default();
                             h_flex()
                                 .id(("recent", i))
+                                .role(gpui_kit::Role::Button)
+                                .aria_label(format!("{} {name}", crate::i18n::tr("Open recent folder")))
                                 .px_2()
                                 .mx(px(-8.))
                                 .h(px(26.))

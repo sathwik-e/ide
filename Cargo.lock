@@ -6312,6 +6312,7 @@ dependencies = [
  "serde_json",
  "similar",
  "smol",
+ "sys-locale",
  "tiny_http",
  "trash",
  "ureq",

@@ -19,6 +19,7 @@ mod notebook;
 mod github;
 mod java_debug;
 mod office;
+mod i18n;
 mod explorer;
 mod ext;
 mod formatter;
@@ -244,7 +245,20 @@ fn main() {
 
             let settings = Settings::load();
             apply_theme(&settings, cx);
+            i18n::set(&settings.language);
             cx.set_global(settings);
+            // A new interface language redraws the menus and every window.
+            let mut language = Settings::get(cx).language.clone();
+            cx.observe_global::<Settings>(move |cx| {
+                let now = &Settings::get(cx).language;
+                if *now != language {
+                    language = now.clone();
+                    i18n::set(&language);
+                    workspace::set_menus(cx);
+                    cx.refresh_windows();
+                }
+            })
+            .detach();
             sync::start(cx);
             update::start(cx);
             cx.on_action(|_: &workspace::CheckForUpdates, cx| cx.defer(|cx| update::check(cx, true)));

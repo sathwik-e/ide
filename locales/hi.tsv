@@ -1,0 +1,470 @@
+# QStar interface text: English, a tab, then the translation. Machine-translated; not yet reviewed by a native speaker.
+23 themes including two high-contrast ones, glass or solid windows, and a theme editor of your own.	23 थीम, जिनमें दो हाई-कॉन्ट्रास्ट हैं, ग्लास या ठोस विंडो, और आपका अपना थीम एडिटर।
+> commands  ·  @ symbols  ·  : go to line	> कमांड  ·  @ सिंबल  ·  : लाइन पर जाएँ
+A call's parameters as you type, the current one in bold	टाइप करते समय कॉल के पैरामीटर, मौजूदा पैरामीटर बोल्ड में
+A fast, native code editor for the Mac. This takes about two minutes.	Mac के लिए एक तेज़, नेटिव कोड एडिटर। इसमें लगभग दो मिनट लगते हैं।
+A fast, native code editor. This takes about two minutes.	एक तेज़, नेटिव कोड एडिटर। इसमें लगभग दो मिनट लगते हैं।
+Accent color	एक्सेंट रंग
+Add commands written in any language. Command palette → Extensions: Create New Extension, or install one from a git URL.	किसी भी भाषा में लिखी कमांड जोड़ें। कमांड पैलेट → एक्सटेंशन: नया एक्सटेंशन बनाएँ, या किसी git URL से इंस्टॉल करें।
+Add more folders to one window; search and Go to File cover them all	एक विंडो में और फ़ोल्डर जोड़ें; खोज और फ़ाइल पर जाएँ सभी को कवर करते हैं
+AI Assistant	AI असिस्टेंट
+AI assistant	AI असिस्टेंट
+AI suggestions as you type	टाइप करते समय AI सुझाव
+AI: Set Up Assistant (Claude, ChatGPT, Gemini)	AI: असिस्टेंट सेट अप करें (Claude, ChatGPT, Gemini)
+AI: Toggle Inline Suggestions	AI: इनलाइन सुझाव चालू/बंद करें
+Also used by the terminal	टर्मिनल भी इसका इस्तेमाल करता है
+Any file, by typing part of its name	नाम का कुछ हिस्सा टाइप करके कोई भी फ़ाइल
+Any folder your computers keep in sync; QStar keeps its settings in a QStar folder inside it	कोई भी फ़ोल्डर जिसे आपके कंप्यूटर सिंक में रखते हैं; QStar अपनी सेटिंग्स उसके अंदर एक QStar फ़ोल्डर में रखता है
+Ask about your code	अपने कोड के बारे में पूछें
+Assistant	असिस्टेंट
+Auto close tag	टैग अपने-आप बंद करें
+Auto rename tag	टैग का नाम अपने-आप बदलें
+Auto save	ऑटो सेव
+Back	वापस
+Batteries included	सब कुछ शामिल
+Bookmarks	बुकमार्क
+Bookmarks: Clear in File	बुकमार्क: फ़ाइल में साफ़ करें
+Bookmarks: Next	बुकमार्क: अगला
+Bookmarks: Previous	बुकमार्क: पिछला
+Bookmarks: Toggle	बुकमार्क: टॉगल करें
+Bracket pair colors	ब्रैकेट जोड़ी के रंग
+Branches, history, stash	ब्रांच, इतिहास, स्टैश
+Breadcrumbs	ब्रेडक्रंब
+Breakpoints and stepping for Python, JS/TS, Rust, C++, Go, Java and C#	Python, JS/TS, Rust, C++, Go, Java और C# के लिए ब्रेकपॉइंट और स्टेप-बाय-स्टेप चलाना
+Browser	ब्राउज़र
+Built-in	बिल्ट-इन
+Built-in browser	बिल्ट-इन ब्राउज़र
+Buttons, links and highlights	बटन, लिंक और हाइलाइट
+Changes beside each line	हर लाइन के बगल में बदलाव
+ChatGPT	ChatGPT
+Check for updates automatically	अपडेट अपने-आप जाँचें
+Check for Updates…	अपडेट जाँचें…
+Choose a theme. It applies right away, and you can change it whenever you like.	एक थीम चुनें। यह तुरंत लागू होती है, और आप इसे जब चाहें बदल सकते हैं।
+Choose…	चुनें…
+Claude	Claude
+Claude, ChatGPT or Gemini, with an API key from that provider's site.	Claude, ChatGPT या Gemini, उस प्रोवाइडर की साइट से मिली API कुंजी के साथ।
+Clear	पारदर्शी
+Clear terminal before running	चलाने से पहले टर्मिनल साफ़ करें
+Close Folder	फ़ोल्डर बंद करें
+Close Split	स्प्लिट बंद करें
+Close Tab	टैब बंद करें
+Code colors	कोड के रंग
+Code Runner	कोड रनर
+Color brackets by nesting depth; flag unmatched ones	नेस्टिंग की गहराई के अनुसार ब्रैकेट रंगें; बिना जोड़ी वालों को चिह्नित करें
+Color each indentation level	इंडेंटेशन के हर स्तर को रंगें
+Color highlight	रंग हाइलाइट
+Colored type tags, or classic file-icon artwork	रंगीन टाइप टैग, या क्लासिक फ़ाइल आइकन
+Command Palette	कमांड पैलेट
+Command palette	कमांड पैलेट
+Commands	कमांड
+Complete file paths inside strings	स्ट्रिंग के अंदर फ़ाइल पाथ पूरे करें
+Completions and live errors	कंप्लीशन और लाइव एरर
+Copy	कॉपी करें
+Custom theme	कस्टम थीम
+Customize everything	सब कुछ अपने हिसाब से बनाएँ
+Cut	कट करें
+Dark	डार्क
+Debug: Attach to Process…	डीबग: प्रोसेस से जुड़ें…
+Debug: Pause	डीबग: रोकें
+Debug: Remove All Breakpoints	डीबग: सभी ब्रेकपॉइंट हटाएँ
+Debug: Restart	डीबग: फिर से शुरू करें
+Debug: Show Panel	डीबग: पैनल दिखाएँ
+Debug: Start / Continue	डीबग: शुरू करें / जारी रखें
+Debug: Step Into	डीबग: स्टेप इन
+Debug: Step Out	डीबग: स्टेप आउट
+Debug: Step Over	डीबग: स्टेप ओवर
+Debug: Stop	डीबग: बंद करें
+Debug: Toggle Breakpoint	डीबग: ब्रेकपॉइंट टॉगल करें
+Debugger	डीबगर
+Default browser	डिफ़ॉल्ट ब्राउज़र
+Default tab size	डिफ़ॉल्ट टैब साइज़
+Delete Line	लाइन हटाएँ
+Dev Containers	Dev Containers
+Dev Containers: Rebuild Container	Dev Containers: कंटेनर फिर से बनाएँ
+Dev Containers: Reopen in Container	Dev Containers: कंटेनर में फिर से खोलें
+Dev Containers: Stop Container	Dev Containers: कंटेनर बंद करें
+Document previews	डॉक्यूमेंट प्रीव्यू
+Downloads and installs new versions in the background (checksum verified). They take effect when QStar restarts.	नए वर्ज़न बैकग्राउंड में डाउनलोड और इंस्टॉल करता है (चेकसम जाँचा हुआ)। ये QStar के फिर से शुरू होने पर लागू होते हैं।
+Drop theme .json files here; they appear in the gallery	थीम की .json फ़ाइलें यहाँ छोड़ें; वे गैलरी में दिखेंगी
+Duplicate Line	लाइन डुप्लिकेट करें
+Each uses its own API key	हर एक अपनी API कुंजी इस्तेमाल करता है
+Edit	एडिट
+Edit one project together over an encrypted link	एन्क्रिप्टेड लिंक पर मिलकर एक प्रोजेक्ट एडिट करें
+Edit settings.json	settings.json एडिट करें
+Editor	एडिटर
+Editor font	एडिटर फ़ॉन्ट
+Editor font size	एडिटर फ़ॉन्ट साइज़
+EditorConfig	EditorConfig
+Emmet	Emmet
+Emmet: Expand Abbreviation	Emmet: संक्षिप्त रूप फैलाएँ
+Enable AI assistant	AI असिस्टेंट चालू करें
+Error Lens	लाइन में एरर
+Every command, searchable	हर कमांड, खोजने योग्य
+Every error and warning in one list	सभी एरर और चेतावनियाँ एक सूची में
+Every option with a switch: editor, terminal, formatting, auto save, Live Server and more.	हर विकल्प का एक स्विच: एडिटर, टर्मिनल, फ़ॉर्मैटिंग, ऑटो सेव, Live Server और भी बहुत कुछ।
+Every place a name is used, across the project	पूरे प्रोजेक्ट में हर वह जगह जहाँ कोई नाम इस्तेमाल हुआ है
+Expand abbreviations like ul>li*3 or m10 in HTML, JSX and CSS	HTML, JSX और CSS में ul>li*3 या m10 जैसे संक्षिप्त रूप फैलाता है
+Explain a file, track down a bug, or draft a test, in a panel beside the editor.	एडिटर के बगल वाले पैनल में किसी फ़ाइल को समझें, बग ढूँढें या टेस्ट का ड्राफ़्ट बनाएँ।
+Explorer	एक्सप्लोरर
+Extensions	एक्सटेंशन
+Extensions: Create New Extension…	एक्सटेंशन: नया एक्सटेंशन बनाएँ…
+Extensions: Enable / Disable…	एक्सटेंशन: चालू / बंद करें…
+Extensions: Install from Git URL…	एक्सटेंशन: Git URL से इंस्टॉल करें…
+Extensions: Open Extensions Folder	एक्सटेंशन: एक्सटेंशन फ़ोल्डर खोलें
+Extensions: Reload	एक्सटेंशन: फिर से लोड करें
+Extensions: Run Extension Command…	एक्सटेंशन: एक्सटेंशन कमांड चलाएँ…
+Extensions: Uninstall…	एक्सटेंशन: अनइंस्टॉल करें…
+File	फ़ाइल
+File badges	फ़ाइल बैज
+Find All References	सभी रेफ़रेंस खोजें
+Find all references	सभी रेफ़रेंस खोजें
+Find any command	कोई भी कमांड खोजें
+Find in Files	फ़ाइलों में खोजें
+Find in files	फ़ाइलों में खोजें
+Find your way around	आसानी से घूमें
+Fixes for the error under the cursor, like a missing import	कर्सर वाली एरर के लिए सुधार, जैसे कोई छूटा हुआ import
+Follow .editorconfig indentation and whitespace rules	.editorconfig के इंडेंटेशन और व्हाइटस्पेस नियमों का पालन करें
+Font size	फ़ॉन्ट साइज़
+For Rust, Python, JS/TS, Go, C/C++, Swift and more	Rust, Python, JS/TS, Go, C/C++, Swift और भी बहुत के लिए
+Format Document	डॉक्यूमेंट फ़ॉर्मैट करें
+Format document	डॉक्यूमेंट फ़ॉर्मैट करें
+Format on save	सेव करते समय फ़ॉर्मैट करें
+Format Selection	चुना हुआ हिस्सा फ़ॉर्मैट करें
+Free memory of saved tabs you haven't viewed for a while; they reopen instantly	उन सेव किए गए टैब की मेमोरी खाली करें जिन्हें आपने कुछ समय से नहीं देखा; वे तुरंत फिर खुल जाते हैं
+From a one-line script to a whole website, without leaving the editor.	एक लाइन की स्क्रिप्ट से लेकर पूरी वेबसाइट तक, एडिटर छोड़े बिना।
+Frosted	धुंधला
+Full	पूरा
+Full colors every kind of token; Minimal only comments, strings and constants	पूरा हर तरह के टोकन को रंगता है; मिनिमल सिर्फ़ कमेंट, स्ट्रिंग और कॉन्स्टेंट
+Functions and headings; the breadcrumbs show where you are	फ़ंक्शन और हेडिंग; ब्रेडक्रंब बताते हैं कि आप कहाँ हैं
+Gemini	Gemini
+Get anywhere in a project with a few keys.	कुछ ही कुंजियों से प्रोजेक्ट में कहीं भी पहुँचें।
+Git blame	Git blame
+Git gutter	Git गटर
+Git, teamwork and remote	Git, टीमवर्क और रिमोट
+Git: Abort Merge / Rebase	Git: मर्ज / रीबेस रद्द करें
+Git: Apply Stash…	Git: स्टैश लागू करें…
+Git: Continue Rebase / Cherry-Pick	Git: रीबेस / चेरी-पिक जारी रखें
+Git: Create Branch…	Git: ब्रांच बनाएँ…
+Git: Drop Stash…	Git: स्टैश हटाएँ…
+Git: Fetch	Git: फ़ेच करें
+Git: Merge Branch into Current…	Git: ब्रांच को मौजूदा ब्रांच में मर्ज करें…
+Git: Next Merge Conflict	Git: अगला मर्ज कॉन्फ़्लिक्ट
+Git: Pop Stash…	Git: स्टैश पॉप करें…
+Git: Revert Change	Git: बदलाव वापस लें
+Git: Show Next Change	Git: अगला बदलाव दिखाएँ
+Git: Show Previous Change	Git: पिछला बदलाव दिखाएँ
+Git: Stash Changes…	Git: बदलाव स्टैश करें…
+Git: Switch Branch…	Git: ब्रांच बदलें…
+Git: View File History	Git: फ़ाइल का इतिहास देखें
+Git: View History	Git: इतिहास देखें
+GitHub pull requests and issues	GitHub पुल रिक्वेस्ट और इश्यू
+GitHub: Create Issue…	GitHub: इश्यू बनाएँ…
+GitHub: Create Pull Request…	GitHub: पुल रिक्वेस्ट बनाएँ…
+GitHub: Issues…	GitHub: इश्यू…
+GitHub: Open Repository in Browser	GitHub: ब्राउज़र में रिपॉज़िटरी खोलें
+GitHub: Pull Requests…	GitHub: पुल रिक्वेस्ट…
+Glass	ग्लास
+Glass strength	ग्लास की तीव्रता
+Go Live / Stop Live Server	Go Live / Live Server बंद करें
+Go to Definition	डेफ़िनिशन पर जाएँ
+Go to definition	डेफ़िनिशन पर जाएँ
+Go to File	फ़ाइल पर जाएँ
+Go to file	फ़ाइल पर जाएँ
+Go to Implementation	इम्प्लीमेंटेशन पर जाएँ
+Go to Line	लाइन पर जाएँ
+Go to symbol	सिंबल पर जाएँ
+Go to Symbol in File	फ़ाइल में सिंबल पर जाएँ
+Go to Symbol in Workspace…	वर्कस्पेस में सिंबल पर जाएँ…
+Go to Type Definition	टाइप डेफ़िनिशन पर जाएँ
+Grey code at the cursor as you type; Tab accepts, Esc dismisses. Sends the code around the cursor when you pause.	टाइप करते समय कर्सर पर धूसर कोड; Tab स्वीकार करता है, Esc हटाता है। आपके रुकने पर कर्सर के आसपास का कोड भेजता है।
+Help	मदद
+Help → Keyboard Shortcuts, or ⌘K ⌘S. Change any of them in keybindings.json, or turn on Vim mode in Settings.	मदद → कीबोर्ड शॉर्टकट, या ⌘K ⌘S। इनमें से कोई भी keybindings.json में बदलें, या सेटिंग्स में Vim मोड चालू करें।
+Help: Welcome Tour	मदद: स्वागत टूर
+Highlight symbol uses	सिंबल के इस्तेमाल हाइलाइट करें
+Highlight TODO, FIXME, BUG, HACK and NOTE; list them in the TODOs panel	TODO, FIXME, BUG, HACK और NOTE हाइलाइट करें; उन्हें TODOs पैनल में दिखाएँ
+How code looks in the editor.	एडिटर में कोड कैसा दिखता है।
+How much of your desktop shows through	आपका डेस्कटॉप कितना झलकता है
+HTTP Client	HTTP क्लाइंट
+HTTP client	HTTP क्लाइंट
+iCloud Drive, unless you choose another synced folder	iCloud Drive, जब तक आप कोई दूसरा सिंक फ़ोल्डर नहीं चुनते
+Icons	आइकन
+Inlay hints	इनले संकेत
+Inline suggestions	इनलाइन सुझाव
+Insert final newline	आख़िर में नई लाइन जोड़ें
+Insert the closing tag when you type >	> टाइप करने पर बंद करने वाला टैग जोड़ें
+Inspector	इंस्पेक्टर
+Install 'qstar' Command in PATH	'qstar' कमांड को PATH में इंस्टॉल करें
+Install updates automatically	अपडेट अपने-आप इंस्टॉल करें
+Interface size	इंटरफ़ेस का साइज़
+Jump to where a name is made, or ⌘-click it	जहाँ कोई नाम बनाया गया है वहाँ जाएँ, या उस पर ⌘-क्लिक करें
+Keep settings and themes the same on every computer through a synced folder (Dropbox, Nextcloud, Syncthing…). API keys never leave this computer.	एक सिंक फ़ोल्डर (Dropbox, Nextcloud, Syncthing…) के ज़रिए हर कंप्यूटर पर सेटिंग्स और थीम एक जैसी रखें। API कुंजियाँ कभी इस कंप्यूटर से बाहर नहीं जातीं।
+Keep settings and themes the same on every computer through iCloud Drive or a synced folder you choose. API keys never leave this computer.	iCloud Drive या आपके चुने सिंक फ़ोल्डर के ज़रिए हर कंप्यूटर पर सेटिंग्स और थीम एक जैसी रखें। API कुंजियाँ कभी इस कंप्यूटर से बाहर नहीं जातीं।
+Keep the lines that open the current function, class or block at the top	मौजूदा फ़ंक्शन, क्लास या ब्लॉक शुरू करने वाली लाइनें ऊपर रखें
+Keep your change, the incoming one or both with ⌘.	⌘. से अपना बदलाव, आने वाला बदलाव या दोनों रखें
+Keyboard Shortcuts	कीबोर्ड शॉर्टकट
+Keyboard shortcuts	कीबोर्ड शॉर्टकट
+Language	भाषा
+Language and accessibility	भाषा और सुलभता
+Light	लाइट
+Line numbers	लाइन नंबर
+Live Server	Live Server
+Live Server: Go Live / Stop	Live Server: Go Live / बंद करें
+Live Server: Open in Default Browser	Live Server: डिफ़ॉल्ट ब्राउज़र में खोलें
+Live Share	Live Share
+Live Share: Copy Invite Link	Live Share: आमंत्रण लिंक कॉपी करें
+Live Share: End / Leave Session	Live Share: सेशन ख़त्म करें / छोड़ें
+Live Share: Join Session…	Live Share: सेशन में शामिल हों…
+Live Share: Share This Folder	Live Share: यह फ़ोल्डर शेयर करें
+Looks the way you like	जैसा आपको पसंद हो
+Make the code yours	कोड को अपना बनाएँ
+Mark added, changed and deleted lines	जोड़ी गई, बदली गई और हटाई गई लाइनें चिह्नित करें
+Mark lines and jump between them	लाइनें चिह्नित करें और उनके बीच जाएँ
+Mark the other uses of the name under the cursor	कर्सर वाले नाम के दूसरे इस्तेमाल चिह्नित करें
+Markdown Preview	Markdown प्रीव्यू
+Markdown: Open Preview	Markdown: प्रीव्यू खोलें
+Menus, commands, Settings and the tour	मेनू, कमांड, सेटिंग्स और टूर
+Menus, panels and buttons	मेनू, पैनल और बटन
+Merge conflicts	मर्ज कॉन्फ़्लिक्ट
+Minimal	मिनिमल
+Minimal colors only comments, strings and constants	मिनिमल सिर्फ़ कमेंट, स्ट्रिंग और कॉन्स्टेंट को रंगता है
+Minimap	मिनीमैप
+Minutes without viewing a tab	किसी टैब को देखे बिना बीते मिनट
+Move Line Down	लाइन नीचे ले जाएँ
+Move Line Up	लाइन ऊपर ले जाएँ
+Multi-folder workspaces	कई फ़ोल्डर वाले वर्कस्पेस
+Multiple cursors	कई कर्सर
+Native and fast	नेटिव और तेज़
+New File	नई फ़ाइल
+New files; existing files keep their own indentation	नई फ़ाइलें; मौजूदा फ़ाइलें अपना इंडेंटेशन रखती हैं
+New Terminal	नया टर्मिनल
+New Window	नई विंडो
+Next	आगे
+Next Bookmark	अगला बुकमार्क
+No matches	कोई मेल नहीं मिला
+Notebook: Clear All Outputs	Notebook: सभी आउटपुट साफ़ करें
+Notebook: Interrupt	Notebook: रोकें
+Notebook: Restart Kernel	Notebook: कर्नेल फिर से शुरू करें
+Notebook: Run All Cells	Notebook: सभी सेल चलाएँ
+Nothing sent until you ask	आपके पूछने तक कुछ नहीं भेजा जाता
+npm scripts, cargo, make, just and go tasks, found for you	npm स्क्रिप्ट और cargo, make, just व go टास्क, आपके लिए ढूँढे गए
+Off	बंद
+Off unless you turn it on. When it's on, ⌘I opens it beside your code.	जब तक आप चालू न करें, बंद रहता है। चालू होने पर ⌘I इसे आपके कोड के बगल में खोलता है।
+Offer snippets as completions: QStar's and your own (Snippets: Configure User Snippets)	कंप्लीशन में स्निपेट दिखाएँ: QStar के और आपके अपने (स्निपेट: यूज़र स्निपेट कॉन्फ़िगर करें)
+On	चालू
+On save	सेव करने पर
+Open a .uproject for completions, build and launch	कंप्लीशन, बिल्ड और लॉन्च के लिए एक .uproject खोलें
+Open a folder on a server and work at local speed	सर्वर पर एक फ़ोल्डर खोलें और लोकल रफ़्तार से काम करें
+Open any file	कोई भी फ़ाइल खोलें
+Open File or Folder…	फ़ाइल या फ़ोल्डर खोलें…
+Open File…	फ़ाइल खोलें…
+Open Folder…	फ़ोल्डर खोलें…
+Open Live Page in Default Browser	लाइव पेज को डिफ़ॉल्ट ब्राउज़र में खोलें
+Open pages in	पेज कहाँ खोलें
+Open recent folder	हाल का फ़ोल्डर खोलें
+Open Settings now	अभी सेटिंग्स खोलें
+Open themes folder	थीम फ़ोल्डर खोलें
+Opens instantly and stays responsive on big projects.	तुरंत खुलता है और बड़े प्रोजेक्ट में भी तेज़ रहता है।
+Open…	खोलें…
+Optional grey completions from your AI assistant; Tab accepts	आपके AI असिस्टेंट से वैकल्पिक धूसर कंप्लीशन; Tab स्वीकार करता है
+Optional. Claude, ChatGPT or Gemini with your own key  ⌘I	वैकल्पिक। अपनी कुंजी के साथ Claude, ChatGPT या Gemini  ⌘I
+Optional: ask Claude, ChatGPT or Gemini about your code, using your own API key.	वैकल्पिक: अपनी API कुंजी से Claude, ChatGPT या Gemini से अपने कोड के बारे में पूछें।
+Overrides the theme's accent	थीम के एक्सेंट को बदलता है
+Paint #hex, rgb() and hsl() colors in their own color	#hex, rgb() और hsl() रंगों को उनके अपने रंग में दिखाएँ
+Parameter hints	पैरामीटर संकेत
+Paste	पेस्ट करें
+Paste it here:	इसे यहाँ पेस्ट करें:
+Path IntelliSense	Path IntelliSense
+PDF, Word, Excel, PowerPoint, OpenDocument, images and notebooks	PDF, Word, Excel, PowerPoint, OpenDocument, इमेज और नोटबुक
+Pick a look	एक लुक चुनें
+Points	पॉइंट
+Preferences: Keyboard Shortcuts (keybindings.json)	प्राथमिकताएँ: कीबोर्ड शॉर्टकट (keybindings.json)
+Press ⌘I and ask about the file you're working on.	⌘I दबाएँ और जिस फ़ाइल पर काम कर रहे हैं उसके बारे में पूछें।
+Prettier and native formatters	Prettier और नेटिव फ़ॉर्मैटर
+Prettier, or your language's own formatter	Prettier, या आपकी भाषा का अपना फ़ॉर्मैटर
+Preview pages at phone and tablet sizes; Markdown with ⇧⌘V	पेज को फ़ोन और टैबलेट साइज़ में देखें; Markdown के लिए ⇧⌘V
+Previous Bookmark	पिछला बुकमार्क
+Problems	समस्याएँ
+Provider	प्रोवाइडर
+Python, JavaScript, Rust, Go, C, C++ and many more	Python, JavaScript, Rust, Go, C, C++ और कई अन्य
+QStar keeps itself up to date: new versions install in the background.	QStar ख़ुद को अप-टू-डेट रखता है: नए वर्ज़न बैकग्राउंड में इंस्टॉल होते हैं।
+QStar's built-in browser (with device previews) or your default browser	QStar का बिल्ट-इन ब्राउज़र (डिवाइस प्रीव्यू के साथ) या आपका डिफ़ॉल्ट ब्राउज़र
+Quick fix	क्विक फ़िक्स
+Quick Fix…	क्विक फ़िक्स…
+Quick Open	क्विक ओपन
+Quit QStar	QStar बंद करें
+Rainbow indent guides	इंद्रधनुषी इंडेंट गाइड
+Read, check out and open them without leaving the editor	एडिटर छोड़े बिना पढ़ें, चेकआउट करें और खोलें
+Real terminals in tabs, right under your code	असली टर्मिनल, टैब में, ठीक आपके कोड के नीचे
+Redo	फिर से करें
+Remote SSH	Remote SSH
+Remote-SSH: Connect to Host…	Remote-SSH: होस्ट से कनेक्ट करें…
+Remote-SSH: Pull Latest from Host	Remote-SSH: होस्ट से नवीनतम लाएँ
+Remote-SSH: Push All Changes to Host	Remote-SSH: सभी बदलाव होस्ट पर भेजें
+Remote: Disconnect (work locally)	रिमोट: डिस्कनेक्ट करें (लोकल काम करें)
+Remove Duplicate Lines	डुप्लिकेट लाइनें हटाएँ
+Rename it everywhere at once; one undo puts it back	एक साथ हर जगह नाम बदलें; एक अनडू से सब वापस
+Rename Symbol	सिंबल का नाम बदलें
+Rename symbol	सिंबल का नाम बदलें
+Rename the matching HTML/XML/JSX tag as you type	टाइप करते समय मेल खाने वाले HTML/XML/JSX टैग का नाम बदलें
+Reopen Closed Tab	बंद किया टैब फिर से खोलें
+Reset Zoom	ज़ूम रीसेट करें
+Restart Debugging	डीबगिंग फिर से शुरू करें
+Restart Language Servers	लैंग्वेज सर्वर फिर से शुरू करें
+Reverse Lines	लाइनें उलटें
+Run	चलाएँ
+Run a task	कोई टास्क चलाएँ
+Run File	फ़ाइल चलाएँ
+Run Task…	टास्क चलाएँ…
+Run Test at Cursor	कर्सर वाला टेस्ट चलाएँ
+Run tests	टेस्ट चलाएँ
+Run Tests in File	फ़ाइल के टेस्ट चलाएँ
+Run the current file	मौजूदा फ़ाइल चलाएँ
+Run, debug and preview	चलाएँ, डीबग करें और प्रीव्यू देखें
+Same as computer	कंप्यूटर जैसा
+Save	सेव करें
+Save All	सभी सेव करें
+Save before running	चलाने से पहले सेव करें
+Save key	कुंजी सेव करें
+Save shortly after you stop typing	टाइप करना रुकने के थोड़ी देर बाद सेव करें
+Saves the file when you press ⌘R	⌘R दबाने पर फ़ाइल सेव करता है
+Search and replace across the whole project	पूरे प्रोजेक्ट में खोजें और बदलें
+See what changed since the last commit; peek and revert	पिछली कमिट के बाद क्या बदला, देखें; झाँकें और वापस लें
+Select All	सभी चुनें
+Select Next Occurrence	अगला मेल चुनें
+Select the next match, or add a cursor above or below	अगला मेल चुनें, या ऊपर या नीचे एक कर्सर जोड़ें
+Send API requests and read the responses	API रिक्वेस्ट भेजें और जवाब पढ़ें
+Serves your site and reloads it every time you save	आपकी साइट चलाता है और हर सेव पर उसे फिर से लोड करता है
+Settings	सेटिंग्स
+Settings  ⌘,	सेटिंग्स  ⌘,
+Settings and custom themes, through iCloud Drive or a synced folder you choose (Dropbox, Nextcloud, OneDrive, Google Drive, Syncthing). API keys stay on each computer.	सेटिंग्स और कस्टम थीम, iCloud Drive या आपके चुने सिंक फ़ोल्डर (Dropbox, Nextcloud, OneDrive, Google Drive, Syncthing) के ज़रिए। API कुंजियाँ हर कंप्यूटर पर ही रहती हैं।
+Settings Sync	सेटिंग्स सिंक
+Settings Sync: Choose Sync Folder…	सेटिंग्स सिंक: सिंक फ़ोल्डर चुनें…
+Settings → Custom theme: start from any theme and pick each color, code colors included.	सेटिंग्स → कस्टम थीम: किसी भी थीम से शुरू करें और हर रंग चुनें, कोड के रंग भी।
+Settings → Language changes the interface language. Screen readers can read every control, and two themes have high contrast.	सेटिंग्स → भाषा से इंटरफ़ेस की भाषा बदलती है। स्क्रीन रीडर हर कंट्रोल पढ़ सकते हैं, और दो थीम हाई-कॉन्ट्रास्ट हैं।
+settings.json	settings.json
+Settings: Edit settings.json	सेटिंग्स: settings.json एडिट करें
+Settings…	सेटिंग्स…
+Shell Command: Install 'qstar' Command in PATH	शेल कमांड: 'qstar' कमांड को PATH में इंस्टॉल करें
+Shell Command: Uninstall 'qstar' Command from PATH	शेल कमांड: 'qstar' कमांड को PATH से अनइंस्टॉल करें
+Short words that grow into code; Emmet abbreviations in HTML and CSS	छोटे शब्द जो कोड बन जाते हैं; HTML और CSS में Emmet संक्षिप्त रूप
+Show Call Hierarchy (Incoming Calls)	कॉल हायरार्की दिखाएँ (आने वाली कॉल)
+Show errors and warnings at the end of their line	एरर और चेतावनियाँ उनकी लाइन के आख़िर में दिखाएँ
+Show Parameter Hints	पैरामीटर संकेत दिखाएँ
+Show the gutter	गटर दिखाएँ
+Skip tour	टूर छोड़ें
+Sleep after	इसके बाद स्लीप करें
+Sleep inactive tabs	निष्क्रिय टैब स्लीप करें
+Smart features come from the language servers already on your machine. Nothing to set up.	स्मार्ट फ़ीचर आपकी मशीन पर पहले से मौजूद लैंग्वेज सर्वर से आते हैं। कुछ सेट अप नहीं करना।
+Snippets	स्निपेट
+Snippets and Emmet	स्निपेट और Emmet
+Snippets: Configure Snippets for Every Language	स्निपेट: हर भाषा के लिए स्निपेट कॉन्फ़िगर करें
+Snippets: Configure User Snippets	स्निपेट: यूज़र स्निपेट कॉन्फ़िगर करें
+Solid	ठोस
+Sort Lines Ascending	लाइनें बढ़ते क्रम में लगाएँ
+Sort Lines Descending	लाइनें घटते क्रम में लगाएँ
+Source Control	सोर्स कंट्रोल
+Source control	सोर्स कंट्रोल
+Split Editor	एडिटर स्प्लिट करें
+Split editor	एडिटर स्प्लिट करें
+Stage, commit, push and pull	स्टेज, कमिट, पुश और पुल करें
+Start coding	कोडिंग शुरू करें
+Start Debugging / Continue	डीबगिंग शुरू करें / जारी रखें
+Start each run with a clean screen	हर रन साफ़ स्क्रीन से शुरू करें
+Step Into	स्टेप इन
+Step Out	स्टेप आउट
+Step Over	स्टेप ओवर
+Sticky scroll	स्टिकी स्क्रॉल
+Stop Debugging	डीबगिंग बंद करें
+Switch, create and merge branches; read any commit	ब्रांच बदलें, बनाएँ और मर्ज करें; कोई भी कमिट पढ़ें
+Sync	सिंक
+Sync folder	सिंक फ़ोल्डर
+Sync settings across your computers	अपने कंप्यूटरों के बीच सेटिंग्स सिंक करें
+Tags	टैग
+Take the tour	टूर शुरू करें
+Terminal	टर्मिनल
+Terminal font size	टर्मिनल फ़ॉन्ट साइज़
+Terminal, git, debugger, live preview and collaboration built in, plus an optional AI assistant.	टर्मिनल, Git, डीबगर, लाइव प्रीव्यू और सहयोग बिल्ट-इन, साथ में एक वैकल्पिक AI असिस्टेंट।
+Terminal: New	टर्मिनल: नया
+Terminal: Split Terminal	टर्मिनल: टर्मिनल स्प्लिट करें
+Terminal: Toggle	टर्मिनल: दिखाएँ/छिपाएँ
+The file's path and the function you're in, above the editor	फ़ाइल का पाथ और वह फ़ंक्शन जिसमें आप हैं, एडिटर के ऊपर
+The same settings as a file, for anything not in the window. Command palette → Settings: Edit settings.json.	वही सेटिंग्स एक फ़ाइल के रूप में, उन चीज़ों के लिए जो विंडो में नहीं हैं। कमांड पैलेट → सेटिंग्स: settings.json एडिट करें।
+The test at the cursor, or the file's: pytest, cargo, Go, Vitest, Jest	कर्सर वाला टेस्ट, या फ़ाइल के टेस्ट: pytest, cargo, Go, Vitest, Jest
+The whole file in miniature beside the editor; click or drag it to scroll	एडिटर के बगल में पूरी फ़ाइल छोटे रूप में; स्क्रॉल करने के लिए क्लिक करें या खींचें
+Theme	थीम
+Theme: Toggle Light / Dark	थीम: लाइट / डार्क टॉगल करें
+Tinted	रंगीन
+TODO highlight	TODO हाइलाइट
+TODOs	TODOs
+TODOs: Show All	TODOs: सभी दिखाएँ
+Toggle Bookmark	बुकमार्क टॉगल करें
+Toggle Breakpoint	ब्रेकपॉइंट टॉगल करें
+Toggle Comment	कमेंट टॉगल करें
+Toggle Inlay Hints	इनले संकेत टॉगल करें
+Toggle Light/Dark	लाइट/डार्क टॉगल करें
+Toggle Minimal Code Colors	मिनिमल कोड रंग टॉगल करें
+Toggle Rainbow Indent	इंद्रधनुषी इंडेंट टॉगल करें
+Toggle Sidebar	साइडबार दिखाएँ/छिपाएँ
+Toggle Terminal	टर्मिनल दिखाएँ/छिपाएँ
+Toggle Word Wrap	वर्ड रैप टॉगल करें
+Transform to camelCase	camelCase में बदलें
+Transform to CONSTANT_CASE	CONSTANT_CASE में बदलें
+Transform to kebab-case	kebab-case में बदलें
+Transform to lowercase	छोटे अक्षरों में बदलें
+Transform to PascalCase	PascalCase में बदलें
+Transform to snake_case	snake_case में बदलें
+Transform to Title Case	Title Case में बदलें
+Transform to UPPERCASE	बड़े अक्षरों (UPPERCASE) में बदलें
+Translucent glass or a solid background	पारभासी ग्लास या ठोस बैकग्राउंड
+Translucent glass shows your desktop through; solid doesn't	पारभासी ग्लास से आपका डेस्कटॉप दिखता है; ठोस से नहीं
+Trim trailing whitespace	आख़िर की ख़ाली जगह हटाएँ
+Turn it on now, or later in Settings → Assistant or with “AI: Set Up Assistant” in the command palette.	इसे अभी चालू करें, या बाद में सेटिंग्स → असिस्टेंट में या कमांड पैलेट में “AI: असिस्टेंट सेट अप करें” से।
+Two files side by side; more windows with ⇧⌘N	दो फ़ाइलें अगल-बगल; ⇧⌘N से और विंडो
+Two shortcuts are all you need to remember.	बस दो शॉर्टकट याद रखने हैं।
+Types the language server infers, at the end of the line	लैंग्वेज सर्वर जो टाइप समझता है, वे लाइन के आख़िर में
+Typography	टाइपोग्राफ़ी
+Undo	अनडू करें
+Unreal Engine C++	Unreal Engine C++
+Updates	अपडेट
+Use iCloud Drive	iCloud Drive इस्तेमाल करें
+Used by the editor and terminal	एडिटर और टर्मिनल इसका इस्तेमाल करते हैं
+Version control and working with others are built in.	वर्ज़न कंट्रोल और दूसरों के साथ काम करना बिल्ट-इन है।
+View	व्यू
+View: Close Split	व्यू: स्प्लिट बंद करें
+View: Decrease Interface Size	व्यू: इंटरफ़ेस छोटा करें
+View: Focus Left Editor	व्यू: बाएँ एडिटर पर फ़ोकस करें
+View: Focus Right Editor	व्यू: दाएँ एडिटर पर फ़ोकस करें
+View: Increase Interface Size	व्यू: इंटरफ़ेस बड़ा करें
+View: Move Tab to Other Side	व्यू: टैब को दूसरी तरफ़ ले जाएँ
+View: Reset Interface Size	व्यू: इंटरफ़ेस साइज़ रीसेट करें
+View: Split Editor	व्यू: एडिटर स्प्लिट करें
+View: Toggle Minimap	व्यू: मिनीमैप दिखाएँ/छिपाएँ
+View: Toggle Sticky Scroll	व्यू: स्टिकी स्क्रॉल चालू/बंद करें
+Vim keys in the editor: Esc for Normal mode, i to type, : for commands	एडिटर में Vim कुंजियाँ: Normal मोड के लिए Esc, टाइप करने के लिए i, कमांड के लिए :
+Vim mode	Vim मोड
+Vim: Toggle Vim Mode	Vim: Vim मोड चालू/बंद करें
+Welcome to QStar	QStar में आपका स्वागत है
+Welcome Tour	स्वागत टूर
+Where to find the rest of the settings.	बाक़ी सेटिंग्स कहाँ मिलेंगी।
+Who changed the current line, and when	मौजूदा लाइन किसने और कब बदली
+Who last changed the current line, and when	मौजूदा लाइन आख़िरी बार किसने और कब बदली
+Window	विंडो
+Word wrap	वर्ड रैप
+Work inside a project's container, with its tools	किसी प्रोजेक्ट के कंटेनर के अंदर, उसके टूल के साथ काम करें
+Workspace: Add Folder to Workspace…	वर्कस्पेस: वर्कस्पेस में फ़ोल्डर जोड़ें…
+Workspace: Remove Folder from Workspace…	वर्कस्पेस: वर्कस्पेस से फ़ोल्डर हटाएँ…
+Wrap long lines to the window	लंबी लाइनों को विंडो की चौड़ाई पर रैप करें
+Wrap long lines to the window  ⌥Z	लंबी लाइनों को विंडो की चौड़ाई पर रैप करें  ⌥Z
+Write code faster	कोड तेज़ी से लिखें
+You can take this tour again from Help → Welcome Tour.	आप यह टूर मदद → स्वागत टूर से फिर से देख सकते हैं।
+You have QStar {}. Looks shortly after launch and every 6 hours.	आपके पास QStar {} है। शुरू होने के थोड़ी देर बाद और हर 6 घंटे में जाँचता है।
+You're all set	सब तैयार है
+Your key stays on this computer and is never synced; questions go only to the provider you pick.	आपकी कुंजी इसी कंप्यूटर पर रहती है और कभी सिंक नहीं होती; सवाल सिर्फ़ आपके चुने प्रोवाइडर के पास जाते हैं।
+Your key stays on this Mac and is never synced; questions go only to the provider you pick.	आपकी कुंजी इसी Mac पर रहती है और कभी सिंक नहीं होती; सवाल सिर्फ़ आपके चुने प्रोवाइडर के पास जाते हैं।
+Your key stays on this PC and is never synced; questions go only to the provider you pick.	आपकी कुंजी इसी PC पर रहती है और कभी सिंक नहीं होती; सवाल सिर्फ़ आपके चुने प्रोवाइडर के पास जाते हैं।
+Your own theme	आपकी अपनी थीम
+Your provider, your key	आपका प्रोवाइडर, आपकी कुंजी
+Zen Mode	ज़ेन मोड
+Zoom In	ज़ूम इन करें
+Zoom Out	ज़ूम आउट करें
+{} of {}	{} में से {}

@@ -126,6 +126,8 @@ pub struct Palette {
     root: Option<PathBuf>,
     files: Vec<String>,
     commands: Vec<CommandEntry>,
+    /// Each command's name in the interface language.
+    names: Vec<SharedString>,
     symbols: Vec<Symbol>,
     tasks: Option<Vec<ProjectTask>>,
     prompt: Option<Prompt>,
@@ -150,11 +152,11 @@ impl Palette {
         cx: &mut Context<Self>,
     ) -> Self {
         let placeholder = if tasks.is_some() {
-            "Run a task"
+            crate::i18n::tr("Run a task")
         } else if root.is_some() {
-            "Go to file  ·  > commands  ·  @ symbols  ·  : line"
+            crate::i18n::tr("Go to file  ·  > commands  ·  @ symbols  ·  : line")
         } else {
-            "> commands  ·  @ symbols  ·  : go to line"
+            crate::i18n::tr("> commands  ·  @ symbols  ·  : go to line")
         };
         let input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -172,6 +174,7 @@ impl Palette {
             input,
             root,
             files,
+            names: commands.iter().map(|c| SharedString::from(crate::i18n::tr(&c.label).to_string())).collect(),
             commands,
             symbols,
             tasks,
@@ -227,8 +230,8 @@ impl Palette {
             Some(Item::Command { ix }) => {
                 let entry = &self.commands[*ix];
                 match &entry.keys {
-                    Some(k) => format!("{}, {}", entry.label, spoken_keys(k)),
-                    None => entry.label.to_string(),
+                    Some(k) => format!("{}, {}", self.names[*ix], spoken_keys(k)),
+                    None => self.names[*ix].to_string(),
                 }
             }
             Some(Item::Line { line, col }) => format!("Go to line {line}, column {col}"),
@@ -239,6 +242,19 @@ impl Palette {
             Some(Item::Task { ix }) => self.tasks.as_ref().and_then(|t| t.get(*ix)).map(|t| t.label.clone()).unwrap_or_default(),
             Some(Item::Typed) => format!("Use \u{201c}{}\u{201d}", typed.trim()),
             None => String::new(),
+        }
+    }
+
+    /// The commands' names as shown, in the interface language.
+    pub fn command_names(&self) -> Vec<String> {
+        self.names.iter().map(|n| n.to_string()).collect()
+    }
+
+    /// What the first row shows, for commands.
+    pub fn first_label(&self) -> Option<String> {
+        match self.items.first() {
+            Some(Item::Command { ix }) => Some(self.names[*ix].to_string()),
+            _ => None,
         }
     }
 
@@ -295,7 +311,11 @@ impl Palette {
                 .commands
                 .iter()
                 .enumerate()
-                .map(|(ix, c)| (ix, c.label.to_string()))
+                // Typing the English name finds a command in any language.
+                .map(|(ix, c)| {
+                    let name = &self.names[ix];
+                    (ix, if name.as_ref() == c.label.as_ref() { name.to_string() } else { format!("{name} {}", c.label) })
+                })
                 .collect();
             if rest.trim().is_empty() {
                 self.items = labels.into_iter().map(|(ix, _)| Item::Command { ix }).collect();
@@ -398,13 +418,13 @@ impl Render for Palette {
                 p.empty_hint.clone().into()
             }
         } else if self.tasks.is_some() {
-            "No tasks found in this folder (package.json, Cargo.toml, Makefile, justfile, go.mod…)".into()
+            crate::i18n::tr("No tasks found in this folder (package.json, Cargo.toml, Makefile, justfile, go.mod…)").into()
         } else if q.starts_with(':') {
-            "Type a line number, e.g. :42 or :42:8".into()
+            crate::i18n::tr("Type a line number, e.g. :42 or :42:8").into()
         } else if q.starts_with('@') {
-            "No symbols in this file".into()
+            crate::i18n::tr("No symbols in this file").into()
         } else {
-            "No matches".into()
+            crate::i18n::tr("No matches").into()
         };
 
         v_flex()
@@ -495,7 +515,7 @@ impl Render for Palette {
                                     Item::Command { ix: cix } => {
                                         let entry = &this.commands[*cix];
                                         row.justify_between()
-                                            .child(entry.label.clone())
+                                            .child(this.names[*cix].clone())
                                             .child(
                                                 h_flex().gap_1().children(
                                                     entry

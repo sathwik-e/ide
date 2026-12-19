@@ -1,0 +1,470 @@
+# QStar interface text: English, a tab, then the translation. Machine-translated; not yet reviewed by a native speaker.
+23 themes including two high-contrast ones, glass or solid windows, and a theme editor of your own.	23 款主题（含两款高对比度主题）、玻璃或不透明窗口，以及属于你自己的主题编辑器。
+> commands  ·  @ symbols  ·  : go to line	> 命令  ·  @ 符号  ·  : 转到行
+A call's parameters as you type, the current one in bold	输入时显示调用的参数，当前参数加粗
+A fast, native code editor for the Mac. This takes about two minutes.	一款快速的原生 Mac 代码编辑器。大约需要两分钟。
+A fast, native code editor. This takes about two minutes.	一款快速的原生代码编辑器。大约需要两分钟。
+Accent color	强调色
+Add commands written in any language. Command palette → Extensions: Create New Extension, or install one from a git URL.	添加用任何语言编写的命令。命令面板 → 扩展：新建扩展，或从 git URL 安装。
+Add more folders to one window; search and Go to File cover them all	在一个窗口中添加更多文件夹；搜索和转到文件会涵盖所有文件夹
+AI Assistant	AI 助手
+AI assistant	AI 助手
+AI suggestions as you type	输入时的 AI 建议
+AI: Set Up Assistant (Claude, ChatGPT, Gemini)	AI：设置助手（Claude、ChatGPT、Gemini）
+AI: Toggle Inline Suggestions	AI：切换行内建议
+Also used by the terminal	终端也使用此字体
+Any file, by typing part of its name	输入文件名的一部分即可找到任意文件
+Any folder your computers keep in sync; QStar keeps its settings in a QStar folder inside it	任何在你的电脑之间保持同步的文件夹；QStar 会把设置保存在其中的 QStar 文件夹里
+Ask about your code	询问关于代码的问题
+Assistant	助手
+Auto close tag	自动闭合标签
+Auto rename tag	自动重命名标签
+Auto save	自动保存
+Back	返回
+Batteries included	功能齐全
+Bookmarks	书签
+Bookmarks: Clear in File	书签：清除文件中的书签
+Bookmarks: Next	书签：下一个
+Bookmarks: Previous	书签：上一个
+Bookmarks: Toggle	书签：切换
+Bracket pair colors	括号配对着色
+Branches, history, stash	分支、历史、储藏
+Breadcrumbs	导航路径
+Breakpoints and stepping for Python, JS/TS, Rust, C++, Go, Java and C#	为 Python、JS/TS、Rust、C++、Go、Java 和 C# 提供断点和单步调试
+Browser	浏览器
+Built-in	内置
+Built-in browser	内置浏览器
+Buttons, links and highlights	按钮、链接和高亮
+Changes beside each line	每行旁边显示更改
+ChatGPT	ChatGPT
+Check for updates automatically	自动检查更新
+Check for Updates…	检查更新…
+Choose a theme. It applies right away, and you can change it whenever you like.	选择一款主题。它会立即生效，你随时可以更换。
+Choose…	选择…
+Claude	Claude
+Claude, ChatGPT or Gemini, with an API key from that provider's site.	Claude、ChatGPT 或 Gemini，使用该提供商网站上的 API 密钥。
+Clear	透明
+Clear terminal before running	运行前清空终端
+Close Folder	关闭文件夹
+Close Split	关闭拆分
+Close Tab	关闭标签页
+Code colors	代码颜色
+Code Runner	代码运行器
+Color brackets by nesting depth; flag unmatched ones	按嵌套深度为括号着色；标出未配对的括号
+Color each indentation level	为每一级缩进着色
+Color highlight	颜色高亮
+Colored type tags, or classic file-icon artwork	彩色类型标签，或经典文件图标
+Command Palette	命令面板
+Command palette	命令面板
+Commands	命令
+Complete file paths inside strings	补全字符串中的文件路径
+Completions and live errors	补全和实时错误
+Copy	拷贝
+Custom theme	自定义主题
+Customize everything	随心定制
+Cut	剪切
+Dark	深色
+Debug: Attach to Process…	调试：附加到进程…
+Debug: Pause	调试：暂停
+Debug: Remove All Breakpoints	调试：删除所有断点
+Debug: Restart	调试：重新启动
+Debug: Show Panel	调试：显示面板
+Debug: Start / Continue	调试：启动 / 继续
+Debug: Step Into	调试：单步进入
+Debug: Step Out	调试：单步跳出
+Debug: Step Over	调试：单步跳过
+Debug: Stop	调试：停止
+Debug: Toggle Breakpoint	调试：切换断点
+Debugger	调试器
+Default browser	默认浏览器
+Default tab size	默认制表符宽度
+Delete Line	删除行
+Dev Containers	Dev Containers
+Dev Containers: Rebuild Container	Dev Containers：重新构建容器
+Dev Containers: Reopen in Container	Dev Containers：在容器中重新打开
+Dev Containers: Stop Container	Dev Containers：停止容器
+Document previews	文档预览
+Downloads and installs new versions in the background (checksum verified). They take effect when QStar restarts.	在后台下载并安装新版本（已校验校验和）。QStar 重新启动后生效。
+Drop theme .json files here; they appear in the gallery	把主题 .json 文件拖到这里；它们会出现在主题库中
+Duplicate Line	复制行
+Each uses its own API key	每个提供商使用自己的 API 密钥
+Edit	编辑
+Edit one project together over an encrypted link	通过加密链接一起编辑同一个项目
+Edit settings.json	编辑 settings.json
+Editor	编辑器
+Editor font	编辑器字体
+Editor font size	编辑器字号
+EditorConfig	EditorConfig
+Emmet	Emmet
+Emmet: Expand Abbreviation	Emmet：展开缩写
+Enable AI assistant	启用 AI 助手
+Error Lens	行内错误
+Every command, searchable	所有命令，均可搜索
+Every error and warning in one list	所有错误和警告集中在一个列表中
+Every option with a switch: editor, terminal, formatting, auto save, Live Server and more.	每个选项都有开关：编辑器、终端、格式化、自动保存、Live Server 等。
+Every place a name is used, across the project	整个项目中使用某个名称的每一处
+Expand abbreviations like ul>li*3 or m10 in HTML, JSX and CSS	在 HTML、JSX 和 CSS 中展开 ul>li*3 或 m10 这样的缩写
+Explain a file, track down a bug, or draft a test, in a panel beside the editor.	在编辑器旁的面板中解释文件、追查错误或起草测试。
+Explorer	资源管理器
+Extensions	扩展
+Extensions: Create New Extension…	扩展：新建扩展…
+Extensions: Enable / Disable…	扩展：启用 / 停用…
+Extensions: Install from Git URL…	扩展：从 Git URL 安装…
+Extensions: Open Extensions Folder	扩展：打开扩展文件夹
+Extensions: Reload	扩展：重新加载
+Extensions: Run Extension Command…	扩展：运行扩展命令…
+Extensions: Uninstall…	扩展：卸载…
+File	文件
+File badges	文件徽标
+Find All References	查找所有引用
+Find all references	查找所有引用
+Find any command	找到任意命令
+Find in Files	在文件中查找
+Find in files	在文件中查找
+Find your way around	快速定位
+Fixes for the error under the cursor, like a missing import	针对光标处错误的修复，例如缺少的 import
+Follow .editorconfig indentation and whitespace rules	遵循 .editorconfig 的缩进和空白规则
+Font size	字号
+For Rust, Python, JS/TS, Go, C/C++, Swift and more	支持 Rust、Python、JS/TS、Go、C/C++、Swift 等
+Format Document	格式化文档
+Format document	格式化文档
+Format on save	保存时格式化
+Format Selection	格式化所选内容
+Free memory of saved tabs you haven't viewed for a while; they reopen instantly	释放一段时间未查看的已保存标签页的内存；它们会立即重新打开
+From a one-line script to a whole website, without leaving the editor.	从一行脚本到整个网站，无需离开编辑器。
+Frosted	磨砂
+Full	完整
+Full colors every kind of token; Minimal only comments, strings and constants	完整会为每种标记着色；极简只为注释、字符串和常量着色
+Functions and headings; the breadcrumbs show where you are	函数和标题；导航路径显示你所在的位置
+Gemini	Gemini
+Get anywhere in a project with a few keys.	几下按键就能到达项目中的任何位置。
+Git blame	Git blame
+Git gutter	Git 边栏标记
+Git, teamwork and remote	Git、团队协作与远程
+Git: Abort Merge / Rebase	Git：中止合并 / 变基
+Git: Apply Stash…	Git：应用储藏…
+Git: Continue Rebase / Cherry-Pick	Git：继续变基 / 拣选
+Git: Create Branch…	Git：创建分支…
+Git: Drop Stash…	Git：丢弃储藏…
+Git: Fetch	Git：抓取
+Git: Merge Branch into Current…	Git：将分支合并到当前分支…
+Git: Next Merge Conflict	Git：下一个合并冲突
+Git: Pop Stash…	Git：弹出储藏…
+Git: Revert Change	Git：还原更改
+Git: Show Next Change	Git：显示下一处更改
+Git: Show Previous Change	Git：显示上一处更改
+Git: Stash Changes…	Git：储藏更改…
+Git: Switch Branch…	Git：切换分支…
+Git: View File History	Git：查看文件历史
+Git: View History	Git：查看历史
+GitHub pull requests and issues	GitHub 拉取请求和议题
+GitHub: Create Issue…	GitHub：创建议题…
+GitHub: Create Pull Request…	GitHub：创建拉取请求…
+GitHub: Issues…	GitHub：议题…
+GitHub: Open Repository in Browser	GitHub：在浏览器中打开仓库
+GitHub: Pull Requests…	GitHub：拉取请求…
+Glass	玻璃
+Glass strength	玻璃强度
+Go Live / Stop Live Server	Go Live / 停止 Live Server
+Go to Definition	转到定义
+Go to definition	转到定义
+Go to File	转到文件
+Go to file	转到文件
+Go to Implementation	转到实现
+Go to Line	转到行
+Go to symbol	转到符号
+Go to Symbol in File	转到文件中的符号
+Go to Symbol in Workspace…	转到工作区中的符号…
+Go to Type Definition	转到类型定义
+Grey code at the cursor as you type; Tab accepts, Esc dismisses. Sends the code around the cursor when you pause.	输入时在光标处显示灰色代码；按 Tab 接受，按 Esc 忽略。在你停顿时发送光标附近的代码。
+Help	帮助
+Help → Keyboard Shortcuts, or ⌘K ⌘S. Change any of them in keybindings.json, or turn on Vim mode in Settings.	帮助 → 键盘快捷键，或 ⌘K ⌘S。可以在 keybindings.json 中更改任意快捷键，或在设置中打开 Vim 模式。
+Help: Welcome Tour	帮助：欢迎导览
+Highlight symbol uses	高亮符号的使用位置
+Highlight TODO, FIXME, BUG, HACK and NOTE; list them in the TODOs panel	高亮 TODO、FIXME、BUG、HACK 和 NOTE；并在 TODOs 面板中列出
+How code looks in the editor.	代码在编辑器中的外观。
+How much of your desktop shows through	能透出多少桌面
+HTTP Client	HTTP 客户端
+HTTP client	HTTP 客户端
+iCloud Drive, unless you choose another synced folder	iCloud Drive，除非你选择其他同步文件夹
+Icons	图标
+Inlay hints	内嵌提示
+Inline suggestions	行内建议
+Insert final newline	在末尾插入换行
+Insert the closing tag when you type >	输入 > 时插入闭合标签
+Inspector	检查器
+Install 'qstar' Command in PATH	在 PATH 中安装 'qstar' 命令
+Install updates automatically	自动安装更新
+Interface size	界面大小
+Jump to where a name is made, or ⌘-click it	跳转到名称的定义处，或 ⌘-点按它
+Keep settings and themes the same on every computer through a synced folder (Dropbox, Nextcloud, Syncthing…). API keys never leave this computer.	通过同步文件夹（Dropbox、Nextcloud、Syncthing…）让每台电脑上的设置和主题保持一致。API 密钥永远不会离开这台电脑。
+Keep settings and themes the same on every computer through iCloud Drive or a synced folder you choose. API keys never leave this computer.	通过 iCloud Drive 或你选择的同步文件夹让每台电脑上的设置和主题保持一致。API 密钥永远不会离开这台电脑。
+Keep the lines that open the current function, class or block at the top	把开启当前函数、类或代码块的行固定在顶部
+Keep your change, the incoming one or both with ⌘.	用 ⌘. 保留你的更改、传入的更改或两者
+Keyboard Shortcuts	键盘快捷键
+Keyboard shortcuts	键盘快捷键
+Language	语言
+Language and accessibility	语言与辅助功能
+Light	浅色
+Line numbers	行号
+Live Server	Live Server
+Live Server: Go Live / Stop	Live Server：Go Live / 停止
+Live Server: Open in Default Browser	Live Server：在默认浏览器中打开
+Live Share	Live Share
+Live Share: Copy Invite Link	Live Share：拷贝邀请链接
+Live Share: End / Leave Session	Live Share：结束 / 离开会话
+Live Share: Join Session…	Live Share：加入会话…
+Live Share: Share This Folder	Live Share：共享此文件夹
+Looks the way you like	随你喜欢的样子
+Make the code yours	打造属于你的代码
+Mark added, changed and deleted lines	标记新增、修改和删除的行
+Mark lines and jump between them	标记行并在它们之间跳转
+Mark the other uses of the name under the cursor	标记光标处名称的其他使用位置
+Markdown Preview	Markdown 预览
+Markdown: Open Preview	Markdown：打开预览
+Menus, commands, Settings and the tour	菜单、命令、设置和导览
+Menus, panels and buttons	菜单、面板和按钮
+Merge conflicts	合并冲突
+Minimal	极简
+Minimal colors only comments, strings and constants	极简只为注释、字符串和常量着色
+Minimap	缩略图
+Minutes without viewing a tab	未查看标签页的分钟数
+Move Line Down	向下移动行
+Move Line Up	向上移动行
+Multi-folder workspaces	多文件夹工作区
+Multiple cursors	多光标
+Native and fast	原生且快速
+New File	新建文件
+New files; existing files keep their own indentation	仅对新文件生效；现有文件保留自身的缩进
+New Terminal	新建终端
+New Window	新建窗口
+Next	下一步
+Next Bookmark	下一个书签
+No matches	没有匹配项
+Notebook: Clear All Outputs	Notebook：清除所有输出
+Notebook: Interrupt	Notebook：中断
+Notebook: Restart Kernel	Notebook：重启内核
+Notebook: Run All Cells	Notebook：运行所有单元格
+Nothing sent until you ask	在你提问之前不会发送任何内容
+npm scripts, cargo, make, just and go tasks, found for you	自动为你找到 npm 脚本以及 cargo、make、just 和 go 任务
+Off	关
+Off unless you turn it on. When it's on, ⌘I opens it beside your code.	默认关闭，除非你打开它。打开后，按 ⌘I 会在代码旁边打开它。
+Offer snippets as completions: QStar's and your own (Snippets: Configure User Snippets)	在补全中提供代码片段：QStar 自带的和你自己的（代码片段：配置用户代码片段）
+On	开
+On save	保存时
+Open a .uproject for completions, build and launch	打开 .uproject 以获得补全、构建和启动
+Open a folder on a server and work at local speed	打开服务器上的文件夹，以本地速度工作
+Open any file	打开任意文件
+Open File or Folder…	打开文件或文件夹…
+Open File…	打开文件…
+Open Folder…	打开文件夹…
+Open Live Page in Default Browser	在默认浏览器中打开实时页面
+Open pages in	打开页面的位置
+Open recent folder	打开最近的文件夹
+Open Settings now	现在打开设置
+Open themes folder	打开主题文件夹
+Opens instantly and stays responsive on big projects.	瞬间打开，大型项目中也保持流畅。
+Open…	打开…
+Optional grey completions from your AI assistant; Tab accepts	来自 AI 助手的可选灰色补全；按 Tab 接受
+Optional. Claude, ChatGPT or Gemini with your own key  ⌘I	可选。使用你自己的密钥调用 Claude、ChatGPT 或 Gemini  ⌘I
+Optional: ask Claude, ChatGPT or Gemini about your code, using your own API key.	可选：使用你自己的 API 密钥，向 Claude、ChatGPT 或 Gemini 询问你的代码。
+Overrides the theme's accent	覆盖主题的强调色
+Paint #hex, rgb() and hsl() colors in their own color	用颜色本身显示 #hex、rgb() 和 hsl() 颜色
+Parameter hints	参数提示
+Paste	粘贴
+Paste it here:	粘贴到这里：
+Path IntelliSense	Path IntelliSense
+PDF, Word, Excel, PowerPoint, OpenDocument, images and notebooks	PDF、Word、Excel、PowerPoint、OpenDocument、图片和笔记本
+Pick a look	选择外观
+Points	磅
+Preferences: Keyboard Shortcuts (keybindings.json)	首选项：键盘快捷键（keybindings.json）
+Press ⌘I and ask about the file you're working on.	按 ⌘I，询问你正在处理的文件。
+Prettier and native formatters	Prettier 和原生格式化工具
+Prettier, or your language's own formatter	Prettier，或你所用语言自带的格式化工具
+Preview pages at phone and tablet sizes; Markdown with ⇧⌘V	以手机和平板尺寸预览页面；用 ⇧⌘V 预览 Markdown
+Previous Bookmark	上一个书签
+Problems	问题
+Provider	提供商
+Python, JavaScript, Rust, Go, C, C++ and many more	Python、JavaScript、Rust、Go、C、C++ 等众多语言
+QStar keeps itself up to date: new versions install in the background.	QStar 会自动保持最新：新版本在后台安装。
+QStar's built-in browser (with device previews) or your default browser	QStar 的内置浏览器（带设备预览）或你的默认浏览器
+Quick fix	快速修复
+Quick Fix…	快速修复…
+Quick Open	快速打开
+Quit QStar	退出 QStar
+Rainbow indent guides	彩虹缩进参考线
+Read, check out and open them without leaving the editor	无需离开编辑器即可阅读、检出和创建
+Real terminals in tabs, right under your code	真正的终端，以标签页形式就在代码下方
+Redo	重做
+Remote SSH	Remote SSH
+Remote-SSH: Connect to Host…	Remote-SSH：连接到主机…
+Remote-SSH: Pull Latest from Host	Remote-SSH：从主机拉取最新内容
+Remote-SSH: Push All Changes to Host	Remote-SSH：将所有更改推送到主机
+Remote: Disconnect (work locally)	远程：断开连接（在本地工作）
+Remove Duplicate Lines	删除重复行
+Rename it everywhere at once; one undo puts it back	一次性在所有位置重命名；撤销一次即可恢复
+Rename Symbol	重命名符号
+Rename symbol	重命名符号
+Rename the matching HTML/XML/JSX tag as you type	输入时同步重命名匹配的 HTML/XML/JSX 标签
+Reopen Closed Tab	重新打开已关闭的标签页
+Reset Zoom	重置缩放
+Restart Debugging	重新启动调试
+Restart Language Servers	重新启动语言服务器
+Reverse Lines	反转行
+Run	运行
+Run a task	运行任务
+Run File	运行文件
+Run Task…	运行任务…
+Run Test at Cursor	运行光标处的测试
+Run tests	运行测试
+Run Tests in File	运行文件中的测试
+Run the current file	运行当前文件
+Run, debug and preview	运行、调试和预览
+Same as computer	与电脑相同
+Save	保存
+Save All	全部保存
+Save before running	运行前保存
+Save key	保存密钥
+Save shortly after you stop typing	停止输入后不久自动保存
+Saves the file when you press ⌘R	按 ⌘R 时保存文件
+Search and replace across the whole project	在整个项目中查找和替换
+See what changed since the last commit; peek and revert	查看自上次提交以来的更改；预览并还原
+Select All	全选
+Select Next Occurrence	选择下一个匹配项
+Select the next match, or add a cursor above or below	选择下一个匹配项，或在上方或下方添加光标
+Send API requests and read the responses	发送 API 请求并查看响应
+Serves your site and reloads it every time you save	为你的网站提供服务，每次保存都会重新加载
+Settings	设置
+Settings  ⌘,	设置  ⌘,
+Settings and custom themes, through iCloud Drive or a synced folder you choose (Dropbox, Nextcloud, OneDrive, Google Drive, Syncthing). API keys stay on each computer.	通过 iCloud Drive 或你选择的同步文件夹（Dropbox、Nextcloud、OneDrive、Google Drive、Syncthing）同步设置和自定义主题。API 密钥保留在各自的电脑上。
+Settings Sync	设置同步
+Settings Sync: Choose Sync Folder…	设置同步：选择同步文件夹…
+Settings → Custom theme: start from any theme and pick each color, code colors included.	设置 → 自定义主题：从任意主题开始，逐一挑选每种颜色，包括代码颜色。
+Settings → Language changes the interface language. Screen readers can read every control, and two themes have high contrast.	设置 → 语言可以更改界面语言。屏幕阅读器能朗读每个控件，另有两款高对比度主题。
+settings.json	settings.json
+Settings: Edit settings.json	设置：编辑 settings.json
+Settings…	设置…
+Shell Command: Install 'qstar' Command in PATH	Shell 命令：在 PATH 中安装 'qstar' 命令
+Shell Command: Uninstall 'qstar' Command from PATH	Shell 命令：从 PATH 中卸载 'qstar' 命令
+Short words that grow into code; Emmet abbreviations in HTML and CSS	简短的词会展开成代码；在 HTML 和 CSS 中使用 Emmet 缩写
+Show Call Hierarchy (Incoming Calls)	显示调用层次结构（传入调用）
+Show errors and warnings at the end of their line	在行尾显示错误和警告
+Show Parameter Hints	显示参数提示
+Show the gutter	显示边栏
+Skip tour	跳过导览
+Sleep after	休眠时间
+Sleep inactive tabs	休眠不活跃的标签页
+Smart features come from the language servers already on your machine. Nothing to set up.	智能功能来自你电脑上已有的语言服务器。无需任何设置。
+Snippets	代码片段
+Snippets and Emmet	代码片段和 Emmet
+Snippets: Configure Snippets for Every Language	代码片段：为所有语言配置代码片段
+Snippets: Configure User Snippets	代码片段：配置用户代码片段
+Solid	不透明
+Sort Lines Ascending	按升序排列行
+Sort Lines Descending	按降序排列行
+Source Control	源代码管理
+Source control	源代码管理
+Split Editor	拆分编辑器
+Split editor	拆分编辑器
+Stage, commit, push and pull	暂存、提交、推送和拉取
+Start coding	开始编程
+Start Debugging / Continue	开始调试 / 继续
+Start each run with a clean screen	每次运行都从干净的屏幕开始
+Step Into	单步进入
+Step Out	单步跳出
+Step Over	单步跳过
+Sticky scroll	粘性滚动
+Stop Debugging	停止调试
+Switch, create and merge branches; read any commit	切换、创建和合并分支；查看任意提交
+Sync	同步
+Sync folder	同步文件夹
+Sync settings across your computers	在你的电脑之间同步设置
+Tags	标签
+Take the tour	开始导览
+Terminal	终端
+Terminal font size	终端字号
+Terminal, git, debugger, live preview and collaboration built in, plus an optional AI assistant.	内置终端、Git、调试器、实时预览和协作，另有可选的 AI 助手。
+Terminal: New	终端：新建
+Terminal: Split Terminal	终端：拆分终端
+Terminal: Toggle	终端：显示/隐藏
+The file's path and the function you're in, above the editor	在编辑器上方显示文件路径和你所在的函数
+The same settings as a file, for anything not in the window. Command palette → Settings: Edit settings.json.	以文件形式提供相同的设置，用于窗口中没有的选项。命令面板 → 设置：编辑 settings.json。
+The test at the cursor, or the file's: pytest, cargo, Go, Vitest, Jest	光标处的测试，或整个文件的测试：pytest、cargo、Go、Vitest、Jest
+The whole file in miniature beside the editor; click or drag it to scroll	在编辑器旁以缩略图显示整个文件；点按或拖移即可滚动
+Theme	主题
+Theme: Toggle Light / Dark	主题：切换浅色 / 深色
+Tinted	着色
+TODO highlight	TODO 高亮
+TODOs	TODOs
+TODOs: Show All	TODOs：显示全部
+Toggle Bookmark	切换书签
+Toggle Breakpoint	切换断点
+Toggle Comment	切换注释
+Toggle Inlay Hints	切换内嵌提示
+Toggle Light/Dark	切换浅色/深色
+Toggle Minimal Code Colors	切换极简代码颜色
+Toggle Rainbow Indent	切换彩虹缩进
+Toggle Sidebar	显示/隐藏侧边栏
+Toggle Terminal	显示/隐藏终端
+Toggle Word Wrap	切换自动换行
+Transform to camelCase	转换为 camelCase
+Transform to CONSTANT_CASE	转换为 CONSTANT_CASE
+Transform to kebab-case	转换为 kebab-case
+Transform to lowercase	转换为小写
+Transform to PascalCase	转换为 PascalCase
+Transform to snake_case	转换为 snake_case
+Transform to Title Case	转换为标题格式
+Transform to UPPERCASE	转换为大写
+Translucent glass or a solid background	半透明玻璃或不透明背景
+Translucent glass shows your desktop through; solid doesn't	半透明玻璃会透出桌面；不透明则不会
+Trim trailing whitespace	删除行尾空白
+Turn it on now, or later in Settings → Assistant or with “AI: Set Up Assistant” in the command palette.	现在就打开，或稍后在 设置 → 助手 中打开，也可以在命令面板中使用“AI：设置助手”。
+Two files side by side; more windows with ⇧⌘N	并排显示两个文件；用 ⇧⌘N 打开更多窗口
+Two shortcuts are all you need to remember.	只需记住两个快捷键。
+Types the language server infers, at the end of the line	在行尾显示语言服务器推断出的类型
+Typography	字体排版
+Undo	撤销
+Unreal Engine C++	Unreal Engine C++
+Updates	更新
+Use iCloud Drive	使用 iCloud Drive
+Used by the editor and terminal	编辑器和终端都使用此字体
+Version control and working with others are built in.	内置版本控制和协作功能。
+View	显示
+View: Close Split	显示：关闭拆分
+View: Decrease Interface Size	显示：缩小界面
+View: Focus Left Editor	显示：聚焦左侧编辑器
+View: Focus Right Editor	显示：聚焦右侧编辑器
+View: Increase Interface Size	显示：放大界面
+View: Move Tab to Other Side	显示：将标签页移到另一侧
+View: Reset Interface Size	显示：重置界面大小
+View: Split Editor	显示：拆分编辑器
+View: Toggle Minimap	显示：切换缩略图
+View: Toggle Sticky Scroll	显示：切换粘性滚动
+Vim keys in the editor: Esc for Normal mode, i to type, : for commands	编辑器中的 Vim 按键：Esc 进入普通模式，i 开始输入，: 输入命令
+Vim mode	Vim 模式
+Vim: Toggle Vim Mode	Vim：切换 Vim 模式
+Welcome to QStar	欢迎使用 QStar
+Welcome Tour	欢迎导览
+Where to find the rest of the settings.	在哪里找到其余的设置。
+Who changed the current line, and when	当前行由谁在何时更改
+Who last changed the current line, and when	当前行最后由谁在何时更改
+Window	窗口
+Word wrap	自动换行
+Work inside a project's container, with its tools	在项目的容器中使用其工具进行工作
+Workspace: Add Folder to Workspace…	工作区：将文件夹添加到工作区…
+Workspace: Remove Folder from Workspace…	工作区：从工作区移除文件夹…
+Wrap long lines to the window	按窗口宽度自动换行长行
+Wrap long lines to the window  ⌥Z	按窗口宽度自动换行长行  ⌥Z
+Write code faster	更快地编写代码
+You can take this tour again from Help → Welcome Tour.	你可以随时从 帮助 → 欢迎导览 再次查看本导览。
+You have QStar {}. Looks shortly after launch and every 6 hours.	你使用的是 QStar {}。启动后不久以及每 6 小时检查一次。
+You're all set	一切就绪
+Your key stays on this computer and is never synced; questions go only to the provider you pick.	你的密钥保存在这台电脑上，永远不会同步；问题只会发送给你选择的提供商。
+Your key stays on this Mac and is never synced; questions go only to the provider you pick.	你的密钥保存在这台 Mac 上，永远不会同步；问题只会发送给你选择的提供商。
+Your key stays on this PC and is never synced; questions go only to the provider you pick.	你的密钥保存在这台 PC 上，永远不会同步；问题只会发送给你选择的提供商。
+Your own theme	你自己的主题
+Your provider, your key	你的提供商，你的密钥
+Zen Mode	禅模式
+Zoom In	放大
+Zoom Out	缩小
+{} of {}	第 {} 步，共 {} 步

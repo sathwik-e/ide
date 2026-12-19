@@ -41,6 +41,9 @@ pub struct Settings {
     pub terminal_font_size: f32,
     /// Base text size of the interface (menus, panels, buttons), in points.
     pub ui_size: f32,
+    /// Interface language: "system" (the computer's, when QStar has it) or
+    /// a code like "es", "ja" or "pt-BR".
+    pub language: String,
     pub line_numbers: bool,
     /// "tags" (compact colored type tags) or "icons" (file icon artwork).
     pub file_icons: String,
@@ -204,6 +207,7 @@ impl Default for Settings {
             font_size: DEFAULT_FONT_SIZE,
             terminal_font_size: DEFAULT_FONT_SIZE,
             ui_size: DEFAULT_UI_SIZE,
+            language: "system".into(),
             line_numbers: true,
             file_icons: "tags".into(),
             tab_size: 4,

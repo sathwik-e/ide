@@ -7,6 +7,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState},
     h_flex,
+    menu::{DropdownMenu as _, PopupMenuItem},
     switch::Switch,
     v_flex,
 };
@@ -109,7 +110,7 @@ pub(crate) fn section(title: &'static str, cx: &App) -> Div {
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.foreground.opacity(0.9))
-            .child(title),
+            .child(crate::i18n::tr(title)),
     )
 }
 
@@ -146,6 +147,11 @@ fn font_preview(s: &Settings, cx: &App) -> Div {
 }
 
 pub(crate) fn row(label: &'static str, hint: &'static str, control: impl IntoElement, cx: &App) -> Div {
+    row_translated(label, crate::i18n::tr(hint), control, cx)
+}
+
+/// `row` for a hint that is already in the interface language (one with values filled in).
+pub(crate) fn row_translated(label: &'static str, hint: &'static str, control: impl IntoElement, cx: &App) -> Div {
     let theme = cx.theme();
     h_flex()
         .py_2p5()
@@ -156,10 +162,36 @@ pub(crate) fn row(label: &'static str, hint: &'static str, control: impl IntoEle
         .child(
             v_flex()
                 .gap_0p5()
-                .child(div().text_sm().text_color(theme.foreground).child(label))
+                .child(div().text_sm().text_color(theme.foreground).child(crate::i18n::tr(label)))
                 .child(div().text_xs().text_color(theme.muted_foreground).child(hint)),
         )
         .child(control)
+}
+
+/// The interface language: the computer's, or one QStar has words for.
+fn language_menu(s: &Settings) -> impl IntoElement {
+    let name = |code: &str| crate::i18n::LANGUAGES.iter().find(|(c, _)| *c == code).map(|(_, n)| *n).unwrap_or("English");
+    let label = if s.language.is_empty() || s.language == "system" {
+        format!("{} ({})", crate::i18n::tr("Same as computer"), name(crate::i18n::resolve("system")))
+    } else {
+        name(&s.language).to_string()
+    };
+    let current = s.language.clone();
+    Button::new("set-language").small().outline().label(label).dropdown_menu(move |menu, _, _| {
+        let mut menu = menu.item(
+            PopupMenuItem::new(crate::i18n::tr("Same as computer"))
+                .checked(current.is_empty() || current == "system")
+                .on_click(|_, _, cx| Settings::update(cx, |s| s.language = "system".into())),
+        );
+        for (code, native) in crate::i18n::LANGUAGES {
+            menu = menu.item(
+                PopupMenuItem::new(*native)
+                    .checked(current == *code)
+                    .on_click(move |_, _, cx| Settings::update(cx, |s| s.language = code.to_string())),
+            );
+        }
+        menu
+    })
 }
 
 pub(crate) fn toggle(id: &'static str, checked: bool, apply: fn(&mut Settings, bool)) -> Switch {
@@ -183,7 +215,7 @@ pub(crate) fn segmented<T: Copy + PartialEq + 'static>(
                     .small()
                     .outline()
                     .selected(current == value)
-                    .label(label)
+                    .label(crate::i18n::tr(label))
                     .on_click(move |_, _, cx| Settings::update(cx, |s| apply(s, value)))
             })
             .collect::<Vec<_>>(),
@@ -435,7 +467,7 @@ impl Render for SettingsView {
                     .px_10()
                     .py_8()
                     .gap_8()
-                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("Settings"))
+                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(crate::i18n::tr("Settings")))
                     .child(
                         section("Theme", cx)
                             .child(div().pb_3().child(cards))
@@ -474,6 +506,7 @@ impl Render for SettingsView {
                     .child(section("Custom theme", cx).child(editor))
                     .child(
                         section("Typography", cx)
+                            .child(row("Language", "Menus, commands, Settings and the tour", language_menu(&s), cx))
                             .child(row(
                                 "Interface size",
                                 "Menus, panels and buttons",
@@ -497,7 +530,7 @@ impl Render for SettingsView {
                     )
                     .child(
                         section("Editor", cx)
-                            .child(row("Word wrap", crate::util::keys("Wrap long lines to the window  ⌥Z"), toggle("set-wrap", s.soft_wrap, |s, v| s.soft_wrap = v), cx))
+                            .child(row("Word wrap", crate::util::keys(crate::i18n::tr("Wrap long lines to the window  ⌥Z")), toggle("set-wrap", s.soft_wrap, |s, v| s.soft_wrap = v), cx))
                             .child(row("Minimap", "The whole file in miniature beside the editor; click or drag it to scroll", toggle("set-minimap", s.minimap, |s, v| s.minimap = v), cx))
                             .child(row("Sticky scroll", "Keep the lines that open the current function, class or block at the top", toggle("set-sticky", s.sticky_scroll, |s, v| s.sticky_scroll = v), cx))
                             .child(row("Vim mode", "Vim keys in the editor: Esc for Normal mode, i to type, : for commands", toggle("set-vim", s.vim_mode, |s, v| s.vim_mode = v), cx))
@@ -572,7 +605,7 @@ impl Render for SettingsView {
                     )
                     .child(
                         section("Code Runner", cx)
-                            .child(row("Save before running", crate::util::keys("Saves the file when you press ⌘R"), toggle("set-run-save", s.runner_save_before_run, |s, v| s.runner_save_before_run = v), cx))
+                            .child(row("Save before running", crate::util::keys(crate::i18n::tr("Saves the file when you press ⌘R")), toggle("set-run-save", s.runner_save_before_run, |s, v| s.runner_save_before_run = v), cx))
                             .child(row("Clear terminal before running", "Start each run with a clean screen", toggle("set-run-clear", s.runner_clear_before_run, |s, v| s.runner_clear_before_run = v), cx)),
                     )
                     .child(
@@ -595,12 +628,12 @@ impl Render for SettingsView {
                                 h_flex()
                                     .gap_2()
                                     .when(crate::sync::chosen_folder().is_some() && cfg!(any(target_os = "macos", windows)), |d| {
-                                        d.child(Button::new("set-sync-icloud").small().ghost().label("Use iCloud Drive").on_click(|_, _, cx| crate::sync::use_folder(None, cx)))
+                                        d.child(Button::new("set-sync-icloud").small().ghost().label(crate::i18n::tr("Use iCloud Drive")).on_click(|_, _, cx| crate::sync::use_folder(None, cx)))
                                     })
                                     .child(
                                         Button::new("set-sync-folder")
                                             .small()
-                                            .label(crate::sync::chosen_folder().and_then(|d| d.file_name().map(|n| format!("{}…", n.to_string_lossy()))).unwrap_or_else(|| "Choose…".into()))
+                                            .label(crate::sync::chosen_folder().and_then(|d| d.file_name().map(|n| format!("{}…", n.to_string_lossy()))).unwrap_or_else(|| crate::i18n::tr("Choose…").into()))
                                             .on_click(|_, _, cx| crate::sync::choose_folder(cx)),
                                     ),
                                 cx,
@@ -611,9 +644,9 @@ impl Render for SettingsView {
                     )
                     .child(
                         section("Updates", cx)
-                            .child(row(
+                            .child(row_translated(
                                 "Check for updates automatically",
-                                concat!("You have QStar ", env!("CARGO_PKG_VERSION"), ". Looks shortly after launch and every 6 hours."),
+                                crate::util::intern(&crate::i18n::tr("You have QStar {}. Looks shortly after launch and every 6 hours.").replacen("{}", env!("CARGO_PKG_VERSION"), 1)),
                                 toggle("set-updates", s.check_for_updates, |s, v| s.check_for_updates = v),
                                 cx,
                             ))
@@ -630,7 +663,7 @@ impl Render for SettingsView {
                         section("Assistant", cx)
                             .child(row(
                                 "Enable AI assistant",
-                                crate::util::keys("Optional. Claude, ChatGPT or Gemini with your own key  ⌘I"),
+                                crate::util::keys(crate::i18n::tr("Optional. Claude, ChatGPT or Gemini with your own key  ⌘I")),
                                 toggle("set-ai", s.ai.enabled, |s, v| s.ai.enabled = v),
                                 cx,
                             ))
@@ -651,7 +684,7 @@ impl Render for SettingsView {
                                     .small()
                                     .ghost()
                                     .icon(Lucide::Braces)
-                                    .label("Edit settings.json")
+                                    .label(crate::i18n::tr("Edit settings.json"))
                                     .on_click(|_, window, cx| {
                                         window.dispatch_action(Box::new(crate::workspace::OpenSettingsJson), cx)
                                     }),
@@ -661,8 +694,8 @@ impl Render for SettingsView {
                                     .small()
                                     .ghost()
                                     .icon(Lucide::FolderOpen)
-                                    .label("Open themes folder")
-                                    .tooltip("Drop theme .json files here; they appear in the gallery")
+                                    .label(crate::i18n::tr("Open themes folder"))
+                                    .tooltip(crate::i18n::tr("Drop theme .json files here; they appear in the gallery"))
                                     .on_click(|_, _, cx| {
                                         let dir = themes::themes_dir();
                                         let _ = std::fs::create_dir_all(&dir);
