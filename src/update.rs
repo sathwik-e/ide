@@ -508,6 +508,13 @@ fn button(id: &'static str, label: &'static str, f: fn(&mut App)) -> impl Fn(&mu
 
 /// Check now (manual: say so even when there's nothing new).
 pub fn check(cx: &mut App, manual: bool) {
+    // The Store version updates through the Store (and may not update itself).
+    if crate::package::is_store() {
+        if manual {
+            let _ = open::that("ms-windows-store://downloadsandupdates");
+        }
+        return;
+    }
     if matches!(state(cx), State::Checking | State::Installing(_) | State::Ready(_)) {
         if manual && let State::Ready(r) = state(cx) {
             announce_ready(cx, &r);
@@ -704,7 +711,7 @@ fn relaunch_windows(exe: &Path) -> std::io::Result<std::process::Child> {
 /// Check shortly after launch and every few hours while QStar runs.
 pub fn start(cx: &mut App) {
     cx.set_global(Updater::default());
-    if std::env::args().any(|a| a.starts_with("--selftest") || a == "--bench-tabs") {
+    if crate::package::is_store() || std::env::args().any(|a| a.starts_with("--selftest") || a == "--bench-tabs") {
         return;
     }
     cx.spawn(async move |cx| {
