@@ -264,8 +264,12 @@ impl Render for StickyScroll {
         let lh = e.line_height().unwrap_or(px(16.));
         let gutter = e.gutter_width().unwrap_or(px(40.));
         let tab = 4;
+        let font_size = crate::settings::Settings::get(cx).font_size;
         gpui_kit::component::v_flex()
             .id("sticky")
+            // The same face and size as the code under it.
+            .font_family(theme.mono_font_family.clone())
+            .text_size(px(font_size))
             .absolute()
             .top_0()
             .left_0()

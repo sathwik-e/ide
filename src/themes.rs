@@ -174,7 +174,9 @@ pub fn build(pal: &Palette, glass_tint: f32, minimal: bool) -> Value {
     let hover = alpha(ov, if dark { 0.05 } else { 0.045 });
     let active = alpha(ov, if dark { 0.09 } else { 0.07 });
     let surface = alpha(ov, if dark { 0.06 } else { 0.04 });
-    let line = alpha(ov, if dark { 0.075 } else { 0.085 });
+    // High-contrast themes draw every edge plainly.
+    let hc = is_high_contrast(&pal.name);
+    let line = alpha(ov, if hc { 0.55 } else if dark { 0.075 } else { 0.085 });
     let tint = alpha(panel, glass_tint);
     let syn = |c: &str| json!({ "color": c });
     let italic = |c: &str| json!({ "color": c, "font_style": "italic" });
@@ -207,7 +209,7 @@ pub fn build(pal: &Palette, glass_tint: f32, minimal: bool) -> Value {
         "mono_font.size": 13,
         "radius": 6,
         "colors": {
-            "background": bg, "foreground": fg, "border": line, "window.border": alpha(ov, 0.12),
+            "background": bg, "foreground": fg, "border": line, "window.border": alpha(ov, if hc { 0.7 } else { 0.12 }),
             "ring": acc, "caret": acc, "overlay": if dark { "#00000066" } else { "#0000002e" },
             "selection.background": alpha(acc, 0.28),
             "accent.background": active, "accent.foreground": fg,
@@ -215,7 +217,7 @@ pub fn build(pal: &Palette, glass_tint: f32, minimal: bool) -> Value {
             "primary.active.background": mix(acc, "#000000", 0.1), "primary.foreground": on_acc,
             "secondary.background": surface, "secondary.hover.background": hover,
             "secondary.active.background": active, "secondary.foreground": mix(fg, bg, 0.08),
-            "muted.background": surface, "muted.foreground": muted, "input.border": alpha(ov, 0.11),
+            "muted.background": surface, "muted.foreground": muted, "input.border": alpha(ov, if hc { 0.7 } else { 0.11 }),
             "popover.background": if dark { mix(bg, fg, 0.05) } else { "#ffffff".into() },
             "popover.foreground": fg,
             "list.background": "#00000000", "list.hover.background": hover,
@@ -274,6 +276,15 @@ pub fn build(pal: &Palette, glass_tint: f32, minimal: bool) -> Value {
     })
 }
 
+pub fn is_high_contrast(name: &str) -> bool {
+    name.starts_with("High Contrast")
+}
+
+/// How opaque a theme's side bar is under the chosen glass strength.
+fn tint_for(name: &str, glass_tint: f32) -> f32 {
+    if is_high_contrast(name) { 1.0 } else { glass_tint }
+}
+
 pub fn themes_dir() -> std::path::PathBuf {
     Settings::dir().join("themes")
 }
@@ -284,6 +295,9 @@ pub fn register_all(settings: &Settings, cx: &mut App) {
     let mut palettes = builtin();
     palettes.push(settings.custom_theme.clone().renamed("Custom"));
     for pal in &palettes {
+        // High-contrast themes stay opaque: a desktop showing through the
+        // side bar would undo the contrast they promise.
+        let tint = tint_for(&pal.name, tint);
         match serde_json::from_value::<ThemeConfig>(build(pal, tint, settings.minimal_syntax())) {
             Ok(config) => ThemeRegistry::global_mut(cx).upsert_theme(config),
             Err(err) => log::warn!("theme {} failed to build: {err}", pal.name),
@@ -607,6 +621,19 @@ public:
         // The specifiers are quieter than the macro they sit in.
         let lightness = |name: &str| want(name).color.unwrap().l;
         assert!(lightness("attribute.specifier") < lightness("keyword.reflection"));
+    }
+
+    #[test]
+    fn high_contrast_themes_stay_opaque_under_glass() {
+        let clear = Settings { glass_strength: "clear".into(), ..Settings::default() }.glass_tint();
+        assert!(clear < 1.0);
+        assert_eq!(tint_for("High Contrast Dark", clear), 1.0);
+        assert_eq!(tint_for("High Contrast Light", clear), 1.0);
+        assert_eq!(tint_for("Orion", clear), clear);
+        let built = build(&palette_for("High Contrast Dark", &Settings::default()), tint_for("High Contrast Dark", clear), false);
+        assert_eq!(built["colors"]["sidebar.background"].as_str().map(|c| c.to_lowercase().ends_with("ff")), Some(true), "{built}");
+        // Edges are drawn plainly, not at a few percent.
+        assert_eq!(built["colors"]["border"].as_str(), Some("#ffffff8c"));
     }
 
     #[test]
