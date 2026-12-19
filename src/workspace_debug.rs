@@ -621,7 +621,7 @@ impl Workspace {
                 Adapter::Server { program, args } => {
                     let port = dap::free_port().ok_or("no free port")?;
                     let args: Vec<String> = args.iter().map(|a| a.replace("{port}", &port.to_string())).collect();
-                    let mut child = std::process::Command::new(program)
+                    let mut child = crate::util::cmd(program)
                         .args(&args)
                         .env("PATH", crate::util::login_path())
                         .stdin(std::process::Stdio::piped())
@@ -1302,6 +1302,8 @@ impl Workspace {
         let (log_tx, log_rx) = smol::channel::unbounded::<String>();
         self.debug.busy = Some(match missing {
             Missing::Debugpy => "Installing debugpy…".into(),
+            Missing::Delve => "Installing Delve…".into(),
+            Missing::Netcoredbg => "Downloading netcoredbg…".into(),
             _ => "Downloading js-debug…".into(),
         });
         cx.spawn(async move |this, cx| {
@@ -1321,6 +1323,8 @@ impl Workspace {
             match missing {
                 Missing::Debugpy => debug::install_debugpy(&log_tx),
                 Missing::JsDebug => debug::install_js_debug(&log_tx),
+                Missing::Delve => debug::install_delve(&log_tx),
+                Missing::Netcoredbg => debug::install_netcoredbg(&log_tx),
                 _ => Ok(()),
             }
         });

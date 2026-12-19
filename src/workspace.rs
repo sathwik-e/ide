@@ -53,6 +53,8 @@ mod minimap_glue;
 mod terms_glue;
 #[path = "workspace_notebook.rs"]
 mod notebook_glue;
+#[path = "workspace_dbgmore.rs"]
+mod dbgmore_glue;
 #[path = "workspace_code.rs"]
 mod code_glue;
 #[path = "workspace_plugins.rs"]
@@ -872,6 +874,10 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-git") {
                 this.git_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-csharp") {
+                this.csharp_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-notebook") {

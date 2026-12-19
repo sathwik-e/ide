@@ -6,11 +6,13 @@
 //! | Python              | debugpy                         | installed by QStar (venv) or your Python |
 //! | JavaScript / TypeScript | js-debug (`pwa-node`)       | installed by QStar (GitHub release) |
 //! | Rust, C, C++        | lldb-dap                        | Xcode Command Line Tools |
+//! | Go                  | Delve (`dlv dap`)               | installed by QStar (`go install`) or your PATH |
+//! | C#                  | netcoredbg                      | installed by QStar (GitHub release) or your PATH |
 
 use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 use serde_json::{Value, json};
@@ -41,6 +43,8 @@ pub enum BuildKind {
     Cargo { file: PathBuf },
     /// A single-file compile writing `output`.
     Single { output: PathBuf },
+    /// `dotnet build`: the program is the `… -> path.dll` it reports.
+    Dotnet,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +70,8 @@ pub struct Plan {
 pub enum Missing {
     Debugpy,
     JsDebug,
+    Delve,
+    Netcoredbg,
     Tool(&'static str, &'static str),
     Unsupported(String),
 }
@@ -75,19 +81,21 @@ impl Missing {
         match self {
             Missing::Debugpy => "Debugging Python needs debugpy. QStar can install it in its own folder (nothing changes in your Python).".into(),
             Missing::JsDebug => "Debugging JavaScript and TypeScript needs the js-debug adapter. QStar can download it from its GitHub releases (about 10 MB).".into(),
+            Missing::Delve => "Debugging Go needs Delve. QStar can install it with go install (into its own folder).".into(),
+            Missing::Netcoredbg => "Debugging C# needs netcoredbg. QStar can download it from its GitHub releases (about 4 MB).".into(),
             Missing::Tool(tool, hint) => format!("Debugging needs {tool}. {hint}"),
-            Missing::Unsupported(lang) => format!("QStar can't debug {lang} files yet. Debugging works for Python, JavaScript, TypeScript, Rust, C and C++."),
+            Missing::Unsupported(lang) => format!("QStar can't debug {lang} files yet. Debugging works for Python, JavaScript, TypeScript, Rust, C, C++, Go and C#."),
         }
     }
 
     pub fn installable(&self) -> bool {
-        matches!(self, Missing::Debugpy | Missing::JsDebug)
+        matches!(self, Missing::Debugpy | Missing::JsDebug | Missing::Delve | Missing::Netcoredbg)
     }
 }
 
 /// Languages with a debugger, by the editor's language name.
 pub fn supports(language: &str) -> bool {
-    matches!(language, "python" | "javascript" | "typescript" | "tsx" | "jsx" | "rust" | "c" | "cpp")
+    matches!(language, "python" | "javascript" | "typescript" | "tsx" | "jsx" | "rust" | "c" | "cpp" | "go" | "csharp")
 }
 
 pub fn adapters_dir() -> PathBuf {
@@ -96,6 +104,60 @@ pub fn adapters_dir() -> PathBuf {
 
 fn debugpy_venv() -> PathBuf {
     adapters_dir().join("debugpy")
+}
+
+fn exe(name: &str) -> String {
+    if cfg!(windows) { format!("{name}.exe") } else { name.to_string() }
+}
+
+/// Delve: QStar's own copy, then PATH, then Go's default bin folder.
+fn dlv() -> Option<PathBuf> {
+    let own = adapters_dir().join("delve").join(exe("dlv"));
+    if own.is_file() {
+        return Some(own);
+    }
+    find_tool("dlv").or_else(|| {
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
+        let p = PathBuf::from(home).join("go").join("bin").join(exe("dlv"));
+        p.is_file().then_some(p)
+    })
+}
+
+/// netcoredbg: QStar's own copy, then PATH.
+fn netcoredbg() -> Option<PathBuf> {
+    let own = adapters_dir().join("netcoredbg").join("netcoredbg").join(exe("netcoredbg"));
+    if own.is_file() { Some(own) } else { find_tool("netcoredbg") }
+}
+
+/// The nearest folder at or above `file` with a C# project, and the project.
+fn find_csproj(file: &Path, stop: Option<&Path>) -> Option<PathBuf> {
+    let mut dir = file.parent();
+    while let Some(d) = dir {
+        if crate::util::owned_by_me(d)
+            && let Ok(entries) = std::fs::read_dir(d)
+        {
+            let mut projects: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "csproj") && p.is_file()).collect();
+            projects.sort();
+            if let Some(p) = projects.into_iter().next() {
+                return Some(p);
+            }
+        }
+        if Some(d) == stop {
+            break;
+        }
+        dir = d.parent();
+    }
+    None
+}
+
+/// The assembly `dotnet build` reports (`  App -> /path/bin/Debug/net8.0/App.dll`).
+pub fn dotnet_output(stdout: &str) -> Option<PathBuf> {
+    stdout
+        .lines()
+        .filter_map(|l| l.split_once(" -> ").map(|(_, p)| p.trim()))
+        .filter(|p| p.ends_with(".dll"))
+        .last()
+        .map(PathBuf::from)
 }
 
 fn js_debug_server() -> PathBuf {
@@ -112,7 +174,7 @@ fn lldb_dap() -> Option<PathBuf> {
             if !cfg!(target_os = "macos") {
                 return find_tool("lldb-dap").or_else(linux_lldb_dap);
             }
-            Command::new("xcrun")
+            crate::util::cmd("xcrun")
                 .args(["-f", "lldb-dap"])
                 .stderr(Stdio::null())
                 .output()
@@ -185,7 +247,7 @@ fn project_python(root: &Path) -> Option<PathBuf> {
 }
 
 fn python_has_debugpy(python: &Path) -> bool {
-    Command::new(python)
+    crate::util::cmd(python)
         .args(["-c", "import debugpy"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -214,7 +276,7 @@ fn find_up(file: &Path, name: &str, stop: Option<&Path>) -> Option<PathBuf> {
 /// Rust pretty-printers for lldb (Vec, String, Option… as values).
 fn rust_init_commands() -> Vec<String> {
     let Some(rustc) = find_tool("rustc") else { return Vec::new() };
-    let Ok(out) = Command::new(rustc).args(["--print", "sysroot"]).env("PATH", crate::util::login_path()).output() else {
+    let Ok(out) = crate::util::cmd(rustc).args(["--print", "sysroot"]).env("PATH", crate::util::login_path()).output() else {
         return Vec::new();
     };
     let etc = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()).join("lib/rustlib/etc");
@@ -408,6 +470,72 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
                 target: None,
             })
         }
+        "go" => {
+            let go_hint = if cfg!(windows) {
+                "Install it from go.dev or with winget install -e --id GoLang.Go."
+            } else if cfg!(target_os = "linux") {
+                "Install it from go.dev, or with: sudo apt install golang-go"
+            } else {
+                "Install it from go.dev or with Homebrew (brew install go)."
+            };
+            find_tool("go").ok_or(Missing::Tool("Go", go_hint))?;
+            let dlv = dlv().ok_or(Missing::Delve)?;
+            // In a module, debug the file's package; otherwise the file alone.
+            let module = find_up(file, "go.mod", None);
+            let program = if module.is_some() { dir.to_string_lossy().to_string() } else { path.clone() };
+            let cwd = module.filter(|m| root.is_none_or(|r| m.starts_with(r))).unwrap_or(cwd);
+            Ok(Plan {
+                name: "Delve",
+                adapter_id: "go",
+                adapter: Adapter::Server { program: dlv, args: vec!["dap".into(), "--listen=127.0.0.1:{port}".into()] },
+                config: json!({
+                    "name": "QStar: Go",
+                    "type": "go",
+                    "request": "launch",
+                    "mode": "debug",
+                    "program": program,
+                    "cwd": cwd,
+                    "stopOnEntry": false,
+                }),
+                build: None,
+                cwd,
+                request: "launch",
+                target: None,
+            })
+        }
+        "csharp" => {
+            let dotnet_hint = if cfg!(windows) {
+                "Install the .NET SDK: winget install -e --id Microsoft.DotNet.SDK.8"
+            } else if cfg!(target_os = "linux") {
+                "Install the .NET SDK: sudo apt install dotnet-sdk-8.0"
+            } else {
+                "Install the .NET SDK from dot.net or with Homebrew (brew install --cask dotnet-sdk)."
+            };
+            let dotnet = find_tool("dotnet").ok_or(Missing::Tool(".NET SDK", dotnet_hint))?;
+            let project = find_csproj(file, root).ok_or(Missing::Tool("a C# project", "Debugging C# needs a .csproj in the file's folder or above it (dotnet new console makes one)."))?;
+            let netcoredbg = netcoredbg().ok_or(Missing::Netcoredbg)?;
+            let project_dir = project.parent().map(Path::to_path_buf).unwrap_or(dir.clone());
+            let args = vec!["build".into(), project.to_string_lossy().to_string(), "-c".into(), "Debug".into(), "-nologo".into(), "-v:m".into()];
+            Ok(Plan {
+                name: ".NET",
+                adapter_id: "coreclr",
+                adapter: Adapter::Stdio { program: netcoredbg, args: vec!["--interpreter=vscode".into()] },
+                config: json!({
+                    "name": "QStar: .NET",
+                    "type": "coreclr",
+                    "request": "launch",
+                    "program": "",
+                    "args": [],
+                    "cwd": project_dir,
+                    "stopAtEntry": false,
+                    "console": "internalConsole",
+                }),
+                build: Some(Build { program: dotnet, args, cwd: project_dir.clone(), kind: BuildKind::Dotnet }),
+                cwd: project_dir,
+                request: "launch",
+                target: None,
+            })
+        }
         other => Err(Missing::Unsupported(if other.is_empty() { "these".into() } else { other.to_string() })),
     }
 }
@@ -482,10 +610,17 @@ pub fn run_build(build: &Build, log: &smol::channel::Sender<String>) -> Result<P
         let _ = std::fs::create_dir_all(dir);
     }
     let _ = log.try_send(format!("$ {} {}", build.program.file_name().unwrap_or_default().to_string_lossy(), build.args.join(" ")));
-    let mut child = Command::new(&build.program)
+    let mut command = crate::util::cmd(&build.program);
+    if matches!(build.kind, BuildKind::Dotnet) {
+        // .NET's first run would make an HTTPS certificate (a keychain
+        // prompt nobody sees) and print a welcome banner.
+        command.env("DOTNET_GENERATE_ASPNET_CERTIFICATE", "false").env("DOTNET_NOLOGO", "1").env("DOTNET_CLI_TELEMETRY_OPTOUT", "1");
+    }
+    let mut child = command
         .args(&build.args)
         .current_dir(&build.cwd)
         .env("PATH", crate::util::login_path())
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -502,11 +637,19 @@ pub fn run_build(build: &Build, log: &smol::channel::Sender<String>) -> Result<P
     let mut stdout = String::new();
     if let Some(out) = child.stdout.take() {
         for line in BufReader::new(out).lines().map_while(Result::ok) {
-            if matches!(build.kind, BuildKind::Cargo { .. }) {
-                stdout.push_str(&line);
-                stdout.push('\n');
-            } else {
-                let _ = log.try_send(line);
+            match build.kind {
+                BuildKind::Cargo { .. } => {
+                    stdout.push_str(&line);
+                    stdout.push('\n');
+                }
+                BuildKind::Dotnet => {
+                    stdout.push_str(&line);
+                    stdout.push('\n');
+                    let _ = log.try_send(line);
+                }
+                BuildKind::Single { .. } => {
+                    let _ = log.try_send(line);
+                }
             }
         }
     }
@@ -519,6 +662,7 @@ pub fn run_build(build: &Build, log: &smol::channel::Sender<String>) -> Result<P
         BuildKind::Single { output } => Ok(output.clone()),
         BuildKind::Cargo { file } => cargo_executable(&stdout, file)
             .ok_or_else(|| "The build produced no program to run (is this a library? Open the file with main).".to_string()),
+        BuildKind::Dotnet => dotnet_output(&stdout).ok_or_else(|| "The build didn't say which program it made.".to_string()),
     }
 }
 
@@ -530,7 +674,7 @@ pub fn install_debugpy(log: &smol::channel::Sender<String>) -> Result<(), String
     std::fs::create_dir_all(adapters_dir()).map_err(|e| e.to_string())?;
     let run = |program: &Path, args: &[&str]| -> Result<(), String> {
         let _ = log.try_send(format!("$ {} {}", program.display(), args.join(" ")));
-        let out = Command::new(program)
+        let out = crate::util::cmd(program)
             .args(args)
             .env("PATH", crate::util::login_path())
             .output()
@@ -597,7 +741,7 @@ pub fn install_js_debug(log: &smol::channel::Sender<String>) -> Result<(), Strin
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
     let _ = log.try_send("Unpacking…".into());
-    let status = Command::new("/usr/bin/tar")
+    let status = crate::util::cmd("/usr/bin/tar")
         .arg("-xzf")
         .arg(&archive)
         .arg("-C")
@@ -616,9 +760,118 @@ pub fn install_js_debug(log: &smol::channel::Sender<String>) -> Result<(), Strin
     Ok(())
 }
 
+/// Install Delve with `go install` into QStar's own folder.
+pub fn install_delve(log: &smol::channel::Sender<String>) -> Result<(), String> {
+    let go = find_tool("go").ok_or("Go isn't installed.")?;
+    let bin = adapters_dir().join("delve");
+    std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
+    let _ = log.try_send("$ go install github.com/go-delve/delve/cmd/dlv@latest".into());
+    let out = crate::util::cmd(go)
+        .args(["install", "github.com/go-delve/delve/cmd/dlv@latest"])
+        .env("GOBIN", &bin)
+        .env("PATH", crate::util::login_path())
+        .output()
+        .map_err(|e| e.to_string())?;
+    for line in String::from_utf8_lossy(&out.stdout).lines().chain(String::from_utf8_lossy(&out.stderr).lines()) {
+        let _ = log.try_send(line.to_string());
+    }
+    if !out.status.success() || !bin.join(exe("dlv")).is_file() {
+        return Err("Delve didn't install.".into());
+    }
+    let _ = log.try_send("Installed Delve.".into());
+    Ok(())
+}
+
+/// The netcoredbg download for this computer.
+fn netcoredbg_asset() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Some("netcoredbg-osx-arm64.zip"),
+        ("macos", _) => Some("netcoredbg-osx-amd64.tar.gz"),
+        ("linux", "aarch64") => Some("netcoredbg-linux-arm64.tar.gz"),
+        ("linux", _) => Some("netcoredbg-linux-amd64.tar.gz"),
+        ("windows", _) => Some("netcoredbg-win64.zip"),
+        _ => None,
+    }
+}
+
+/// Download netcoredbg's latest release and unpack it.
+pub fn install_netcoredbg(log: &smol::channel::Sender<String>) -> Result<(), String> {
+    let want = netcoredbg_asset().ok_or("netcoredbg has no download for this computer.")?;
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(120))).build().into();
+    let _ = log.try_send("Looking up the latest netcoredbg release…".into());
+    let release: Value = agent
+        .get("https://api.github.com/repos/Samsung/netcoredbg/releases/latest")
+        .header("User-Agent", "QStar")
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| format!("couldn't reach GitHub: {e}"))?
+        .body_mut()
+        .read_json()
+        .map_err(|e| e.to_string())?;
+    let asset = release["assets"]
+        .as_array()
+        .and_then(|a| a.iter().find(|x| x["name"].as_str() == Some(want)))
+        .ok_or_else(|| format!("The latest release has no {want}."))?;
+    let url = asset["browser_download_url"].as_str().ok_or("No download link.")?;
+    let _ = log.try_send(format!("Downloading {want}…"));
+    let mut body = agent.get(url).header("User-Agent", "QStar").call().map_err(|e| format!("download failed: {e}"))?.into_body();
+    let bytes = body.with_config().limit(100 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())?;
+    let dir = adapters_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let archive = dir.join(if want.ends_with(".zip") { "netcoredbg-download.zip" } else { "netcoredbg-download.tar.gz" });
+    std::fs::write(&archive, &bytes).map_err(|e| e.to_string())?;
+    let staging = dir.join("netcoredbg.new");
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+    let _ = log.try_send("Unpacking…".into());
+    // bsdtar (macOS, Windows) reads zips too; Linux gets a .tar.gz.
+    let tar = if cfg!(windows) { "tar" } else { "/usr/bin/tar" };
+    let status = crate::util::cmd(tar).arg("-xf").arg(&archive).arg("-C").arg(&staging).status().map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&archive);
+    if !status.success() || !staging.join("netcoredbg").join(exe("netcoredbg")).is_file() {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err("The download didn't contain netcoredbg.".into());
+    }
+    let target = dir.join("netcoredbg");
+    let _ = std::fs::remove_dir_all(&target);
+    std::fs::rename(&staging, &target).map_err(|e| e.to_string())?;
+    let _ = log.try_send(format!("Installed netcoredbg {}.", release["tag_name"].as_str().unwrap_or_default()));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[core::prelude::v1::test]
+    fn finds_the_dotnet_assembly() {
+        let out = "  Determining projects to restore...\n  All projects are up-to-date for restore.\n  App -> /p/bin/Debug/net8.0/App.dll\n";
+        assert_eq!(dotnet_output(out), Some(PathBuf::from("/p/bin/Debug/net8.0/App.dll")));
+        assert_eq!(dotnet_output("Build FAILED."), None);
+    }
+
+    #[core::prelude::v1::test]
+    fn plans_go_and_csharp() {
+        let dir = std::env::temp_dir().join(format!("qstar-dbgplan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>").unwrap();
+        let file = dir.join("src").join("Program.cs");
+        assert_eq!(find_csproj(&file, Some(&dir)), Some(dir.join("App.csproj")));
+        match plan(&file, "csharp", Some(&dir)) {
+            Ok(p) => {
+                assert_eq!(p.adapter_id, "coreclr");
+                assert!(matches!(p.build, Some(Build { kind: BuildKind::Dotnet, .. })));
+            }
+            Err(m) => assert!(matches!(m, Missing::Netcoredbg | Missing::Tool(".NET SDK", _)), "{m:?}"),
+        }
+        match plan(&dir.join("main.go"), "go", Some(&dir)) {
+            Ok(p) => assert_eq!(p.config["program"], json!(dir.join("main.go"))),
+            Err(m) => assert!(matches!(m, Missing::Delve | Missing::Tool("Go", _)), "{m:?}"),
+        }
+        assert!(supports("go") && supports("csharp"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     /// Windows: Python is found as `python` (not the Store stand-in), and a
     /// virtualenv's interpreter is `Scripts\python.exe`.
@@ -630,7 +883,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("qstar-venv-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let venv = dir.join(".venv");
-        let ok = Command::new(&python).args(["-m", "venv"]).arg(&venv).status().unwrap().success();
+        let ok = crate::util::cmd(&python).args(["-m", "venv"]).arg(&venv).status().unwrap().success();
         assert!(ok);
         assert!(venv_python(&venv).is_file());
         assert_eq!(project_python(&dir), Some(venv_python(&venv)));
