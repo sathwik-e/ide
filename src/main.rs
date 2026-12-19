@@ -16,6 +16,7 @@ mod keybindings;
 mod vim;
 mod minimap;
 mod notebook;
+mod github;
 mod explorer;
 mod ext;
 mod formatter;

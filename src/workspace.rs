@@ -55,6 +55,8 @@ mod terms_glue;
 mod notebook_glue;
 #[path = "workspace_dbgmore.rs"]
 mod dbgmore_glue;
+#[path = "workspace_github.rs"]
+mod github_glue;
 #[path = "workspace_code.rs"]
 mod code_glue;
 #[path = "workspace_plugins.rs"]
@@ -535,6 +537,7 @@ pub struct Workspace {
     collab: collab_glue::CollabState,
     vim: vim_glue::VimState,
     notebooks: notebook_glue::NotebookState,
+    gh: github_glue::GitHubState,
     /// Minimap and sticky scroll views, by buffer id.
     chrome: std::cell::RefCell<HashMap<u64, (Entity<crate::minimap::Minimap>, Entity<crate::minimap::StickyScroll>)>>,
     _index_task: Option<Task<()>>,
@@ -801,6 +804,7 @@ impl Workspace {
             collab: collab_glue::CollabState::default(),
             vim: vim_glue::VimState::default(),
             notebooks: notebook_glue::NotebookState::default(),
+            gh: github_glue::GitHubState::default(),
             chrome: Default::default(),
             last_head: None,
             session,
@@ -874,6 +878,10 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-git") {
                 this.git_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-github") {
+                this.github_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-csharp") {
@@ -2683,6 +2691,7 @@ impl Workspace {
         c.extend(vim_glue::commands());
         c.extend(minimap_glue::commands());
         c.extend(notebook_glue::commands());
+        c.extend(github_glue::commands());
         c.extend(split_glue::commands());
         c.extend(debug_glue::commands());
         c.extend(plugins_glue::commands());
@@ -4181,6 +4190,9 @@ impl Workspace {
                     .into_any_element(),
             );
         }
+        if let Some(busy) = &self.gh.busy {
+            right.push(item("sb-github").text_color(theme.muted_foreground).child(busy.clone()).into_any_element());
+        }
         if let Some(mode) = self.vim_status(cx) {
             right.push(item("sb-vim").text_color(theme.primary).font_weight(FontWeight::SEMIBOLD).child(mode).into_any_element());
         }
@@ -4474,6 +4486,7 @@ impl Render for Workspace {
         let root = self.vim_actions(root, cx);
         let root = self.minimap_actions(root, cx);
         let root = self.notebook_actions(root, cx);
+        let root = self.github_actions(root, cx);
         let root = root
             .on_action(cx.listener(|this, _: &RunTestAtCursor, window, cx| this.run_tests(false, window, cx)))
             .on_action(cx.listener(|this, _: &RunTestsInFile, window, cx| this.run_tests(true, window, cx)));

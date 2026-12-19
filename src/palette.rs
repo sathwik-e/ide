@@ -167,6 +167,11 @@ impl Palette {
         self.prompt.as_ref().map(|p| p.placeholder.clone()).unwrap_or_default()
     }
 
+    /// The choices of a prompt (for self-tests).
+    pub fn prompt_labels(&self) -> Vec<String> {
+        self.tasks.as_ref().map(|t| t.iter().map(|i| i.label.clone()).collect()).unwrap_or_default()
+    }
+
     pub fn input(&self) -> Entity<InputState> {
         self.input.clone()
     }
