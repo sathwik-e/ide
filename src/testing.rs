@@ -165,7 +165,7 @@ pub fn find(text: &str, language: &str, path: &Path) -> Vec<Test> {
 
 /// The innermost test around 1-based `line`.
 pub fn at(tests: &[Test], line: u32) -> Option<&Test> {
-    tests.iter().filter(|t| t.line <= line && line <= t.end).last()
+    tests.iter().rev().find(|t| t.line <= line && line <= t.end)
 }
 
 fn regex_escape(s: &str) -> String {
@@ -274,7 +274,12 @@ pub fn plan(path: &Path, root: &Path, text: &str, language: &str, test: Option<&
             let node_test = text.contains("node:test");
             let dir = if node_test { parent.to_path_buf() } else { nearest(parent, root, &["package.json"]).ok_or("No package.json above this file")? };
             let rel = rel_to(&dir);
-            let pattern = test.map(|t| format!("^{}$", regex_escape(&t.name)));
+            // A describe block runs every test inside it: their full names
+            // start with its name and a space.
+            let pattern = test.map(|t| {
+                let group = tests.iter().any(|o| o.name.starts_with(&format!("{} ", t.name)));
+                if group { format!("^{} ", regex_escape(&t.name)) } else { format!("^{}$", regex_escape(&t.name)) }
+            });
             let command = if node_test {
                 let file = rel_to(parent);
                 match &pattern {
@@ -308,9 +313,18 @@ pub fn plan(path: &Path, root: &Path, text: &str, language: &str, test: Option<&
 }
 
 /// `src/store/cart.rs` → `store::cart`; `src/lib.rs`, `src/main.rs` → ``;
-/// `src/store/mod.rs` → `store`.
+/// `src/store/mod.rs` → `store`. A binary's own file (`src/bin/tool.rs`,
+/// `src/bin/tool/main.rs`) is its crate root, so → ``.
 fn rust_module(rel: &str) -> String {
     let Some(inner) = rel.strip_prefix("src/") else { return String::new() };
+    if let Some(bin) = inner.strip_prefix("bin/") {
+        let parts: Vec<&str> = bin.trim_end_matches(".rs").split('/').collect();
+        return match parts.as_slice() {
+            [_] | [_, "main"] => String::new(),
+            [_, rest @ ..] => rest.iter().filter(|p| **p != "mod").copied().collect::<Vec<_>>().join("::"),
+            [] => String::new(),
+        };
+    }
     let inner = inner.trim_end_matches(".rs");
     let mut parts: Vec<&str> = inner.split('/').collect();
     if matches!(parts.last(), Some(&"mod")) {
@@ -372,6 +386,8 @@ mod tests {
         let one = plan(&p, &base, rs, "rust", t.first(), sh).unwrap();
         assert_eq!((one.dir.clone(), one.command.as_str(), one.label.as_str()), (base.join("app"), "cargo test store::cart::tests::adds -- --exact", "adds"));
         assert_eq!(plan(&p, &base, rs, "rust", None, sh).unwrap().command, "cargo test store::cart::");
+        let bin = base.join("app/src/bin/tool.rs");
+        assert_eq!(plan(&bin, &base, rs, "rust", find(rs, "rust", &bin).first(), sh).unwrap().command, "cargo test tests::adds -- --exact");
         let it = base.join("app/tests/api.rs");
         let top = "#[test]\nfn adds() {}\n";
         let t = find(top, "rust", &it);
@@ -393,6 +409,11 @@ mod tests {
         let t = find(js, "typescript", &p);
         let one = plan(&p, &base, js, "typescript", t.first(), sh).unwrap();
         assert_eq!((one.dir.clone(), one.command.as_str()), (base.join("web"), r"npx vitest run src/cart.test.ts -t '^adds \(2\) items$'"));
+
+        let js = "describe('cart', () => {\n  it('adds', () => {});\n});\n";
+        let t = find(js, "typescript", &p);
+        assert_eq!(plan(&p, &base, js, "typescript", t.first(), sh).unwrap().command, "npx vitest run src/cart.test.ts -t '^cart '");
+        assert_eq!(plan(&p, &base, js, "typescript", t.get(1), sh).unwrap().command, "npx vitest run src/cart.test.ts -t '^cart adds$'");
 
         assert!(plan(&base.join("notes.txt"), &base, "", "text", None, sh).is_err());
         let _ = std::fs::remove_dir_all(&base);
