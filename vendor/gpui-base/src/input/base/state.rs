@@ -3796,6 +3796,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.last_layout.as_ref().map(|l| l.line_height)
     }
 
+    /// Width of the line-number gutter in the last layout; `None` before
+    /// first layout.
+    pub fn gutter_width(&self) -> Option<gpui::Pixels> {
+        self.last_layout.as_ref().map(|l| l.line_number_width)
+    }
+
     /// Returns the active selection as a byte range into the text.
     ///
     /// With multiple cursors, this reads only the active selection.

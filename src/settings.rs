@@ -48,6 +48,10 @@ pub struct Settings {
     pub soft_wrap: bool,
     /// Vim keys in the code editor (Normal, Insert and Visual modes).
     pub vim_mode: bool,
+    /// The whole file in miniature beside the editor.
+    pub minimap: bool,
+    /// The lines that open the scopes around the top of the view, pinned there.
+    pub sticky_scroll: bool,
     pub format_on_save: bool,
     pub auto_save: bool,
     pub trim_trailing_whitespace: bool,
@@ -205,6 +209,8 @@ impl Default for Settings {
             tab_size: 4,
             soft_wrap: false,
             vim_mode: false,
+            minimap: true,
+            sticky_scroll: true,
             format_on_save: false,
             auto_save: false,
             trim_trailing_whitespace: true,

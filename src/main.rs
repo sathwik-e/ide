@@ -14,6 +14,7 @@ mod editing;
 mod emmet;
 mod keybindings;
 mod vim;
+mod minimap;
 mod explorer;
 mod ext;
 mod formatter;

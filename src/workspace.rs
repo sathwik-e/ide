@@ -47,6 +47,8 @@ mod snippets_glue;
 mod nav_glue;
 #[path = "workspace_vim.rs"]
 mod vim_glue;
+#[path = "workspace_minimap.rs"]
+mod minimap_glue;
 #[path = "workspace_code.rs"]
 mod code_glue;
 #[path = "workspace_plugins.rs"]
@@ -522,6 +524,8 @@ pub struct Workspace {
     /// Live collaboration session (see `collab_glue`).
     collab: collab_glue::CollabState,
     vim: vim_glue::VimState,
+    /// Minimap and sticky scroll views, by buffer id.
+    chrome: std::cell::RefCell<HashMap<u64, (Entity<crate::minimap::Minimap>, Entity<crate::minimap::StickyScroll>)>>,
     _index_task: Option<Task<()>>,
     _layout_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -784,6 +788,7 @@ impl Workspace {
             unreal: unreal_glue::UnrealState::default(),
             collab: collab_glue::CollabState::default(),
             vim: vim_glue::VimState::default(),
+            chrome: Default::default(),
             last_head: None,
             session,
             _layout_save: None,
@@ -855,6 +860,10 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-git") {
                 this.git_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-minimap") {
+                this.minimap_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-vim") {
@@ -2579,6 +2588,7 @@ impl Workspace {
         c.extend(snippets_glue::commands());
         c.extend(nav_glue::commands());
         c.extend(vim_glue::commands());
+        c.extend(minimap_glue::commands());
         c.extend(split_glue::commands());
         c.extend(debug_glue::commands());
         c.extend(plugins_glue::commands());
@@ -3289,6 +3299,7 @@ impl Workspace {
                 .font_family(theme.mono_font_family.clone())
                 .text_size(px(font_size))
                 .into_any_element(),
+
             BufferKind::Settings(view) => view.clone().into_any_element(),
             BufferKind::Sleeping(_) => div().into_any_element(),
             BufferKind::Doc(view, kind) => {
@@ -3434,7 +3445,26 @@ impl Workspace {
                     .into_any_element()
             }
         };
-        content
+        let BufferKind::Text(editor) = &buffer.kind else { return content };
+        let settings = Settings::get(cx);
+        let (map, sticky) = (settings.minimap, settings.sticky_scroll);
+        if !(map || sticky) {
+            return content;
+        }
+        let id = buffer.id;
+        let (minimap, pinned) = {
+            let mut chrome = self.chrome.borrow_mut();
+            chrome.retain(|k, _| self.buffers.iter().any(|b| b.id == *k && matches!(b.kind, BufferKind::Text(_))));
+            let entry = chrome.entry(id).or_insert_with(|| {
+                (cx.new(|cx| crate::minimap::Minimap::new(editor.clone(), cx)), cx.new(|cx| crate::minimap::StickyScroll::new(editor.clone(), cx)))
+            });
+            entry.clone()
+        };
+        h_flex()
+            .size_full()
+            .child(div().relative().flex_1().min_w_0().h_full().child(content).when(sticky, |d| d.child(pinned)))
+            .when(map, |d| d.child(minimap))
+            .into_any_element()
     }
 
     fn render_terminal_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -4336,6 +4366,7 @@ impl Render for Workspace {
         let root = self.snippets_actions(root, cx);
         let root = self.nav_actions(root, cx);
         let root = self.vim_actions(root, cx);
+        let root = self.minimap_actions(root, cx);
         let root = root
             .on_action(cx.listener(|this, _: &RunTestAtCursor, window, cx| this.run_tests(false, window, cx)))
             .on_action(cx.listener(|this, _: &RunTestsInFile, window, cx| this.run_tests(true, window, cx)));
