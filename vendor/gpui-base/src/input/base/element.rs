@@ -1276,13 +1276,28 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             // Apply the final horizontal offset to every caret after cursor-follow and
             // deferred scrolling have been resolved, regardless of selection order.
             let cursor_x = bounds.left() + cursor_pos.x + line_number_width;
+            // QStar patch: a block caret spans the character under it (half a
+            // line's height wide at a line's end, where there is none).
+            let caret_width = if state.block_cursor && !state.masked {
+                let next = state.text.clip_offset((cursor + 1).min(state.text.len()), sum_tree::Bias::Right);
+                let on_line = next > cursor
+                    && state.text.offset_to_point(next).row == cursor_row
+                    && !state.text.slice(cursor..next).to_string().starts_with('\n');
+                let next_pos = on_line.then(|| caret_for(cursor_row, next, false));
+                match next_pos {
+                    Some(p) if p.y == cursor_pos.y && p.x > cursor_pos.x => p.x - cursor_pos.x,
+                    _ => line_height * 0.5,
+                }
+            } else {
+                CURSOR_WIDTH
+            };
             cursor_infos.push(CursorRenderInfo {
                 bounds: Bounds::new(
                     point(
                         cursor_x,
                         bounds.top() + cursor_pos.y + ((line_height - cursor_height) / 2.),
                     ),
-                    size(CURSOR_WIDTH, cursor_height),
+                    size(caret_width, cursor_height),
                 ),
                 is_active,
             });
@@ -4202,7 +4217,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (focus_handle, show_cursor, disabled, editor_style, editor_paddings) = {
+        let (focus_handle, show_cursor, disabled, editor_style, editor_paddings, block_cursor) = {
             let state = self.state.read(cx);
             (
                 state.focus_handle.clone(),
@@ -4210,6 +4225,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 state.disabled,
                 state.editor_style.clone(),
                 state.editor_paddings,
+                state.block_cursor,
             )
         };
         let focused = focus_handle.is_focused(window);
@@ -4489,9 +4505,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             // Paint blinking cursors (shared blink state for all carets)
             if focused && show_cursor {
                 for cursor_info in prepaint.cursor_infos_with_scroll() {
+                    // A block shows the character through it.
+                    let color = if block_cursor { editor_style.caret.opacity(0.55) } else { editor_style.caret };
                     window.paint_quad(fill(
                         snap_caret_to_device_pixels(cursor_info.bounds, window.scale_factor()),
-                        editor_style.caret,
+                        color,
                     ));
                 }
             }

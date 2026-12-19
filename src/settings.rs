@@ -46,6 +46,8 @@ pub struct Settings {
     pub file_icons: String,
     pub tab_size: usize,
     pub soft_wrap: bool,
+    /// Vim keys in the code editor (Normal, Insert and Visual modes).
+    pub vim_mode: bool,
     pub format_on_save: bool,
     pub auto_save: bool,
     pub trim_trailing_whitespace: bool,
@@ -202,6 +204,7 @@ impl Default for Settings {
             file_icons: "tags".into(),
             tab_size: 4,
             soft_wrap: false,
+            vim_mode: false,
             format_on_save: false,
             auto_save: false,
             trim_trailing_whitespace: true,

@@ -13,6 +13,7 @@ mod debug;
 mod editing;
 mod emmet;
 mod keybindings;
+mod vim;
 mod explorer;
 mod ext;
 mod formatter;

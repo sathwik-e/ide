@@ -45,6 +45,8 @@ mod tests_glue;
 mod snippets_glue;
 #[path = "workspace_nav.rs"]
 mod nav_glue;
+#[path = "workspace_vim.rs"]
+mod vim_glue;
 #[path = "workspace_code.rs"]
 mod code_glue;
 #[path = "workspace_plugins.rs"]
@@ -519,6 +521,7 @@ pub struct Workspace {
     unreal: unreal_glue::UnrealState,
     /// Live collaboration session (see `collab_glue`).
     collab: collab_glue::CollabState,
+    vim: vim_glue::VimState,
     _index_task: Option<Task<()>>,
     _layout_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -780,6 +783,7 @@ impl Workspace {
             remote: remote_glue::RemoteState::default(),
             unreal: unreal_glue::UnrealState::default(),
             collab: collab_glue::CollabState::default(),
+            vim: vim_glue::VimState::default(),
             last_head: None,
             session,
             _layout_save: None,
@@ -795,6 +799,7 @@ impl Workspace {
             if !cx.has_global::<crate::keybindings::UserKeys>() {
                 this.keybindings_load(false, window, cx);
             }
+            this.vim_start(window, cx);
             // First launch: introduce QStar (once, in the first window only).
             // (Never during self-tests and benchmarks, which drive the window.)
             let scripted = std::env::args().any(|a| a.starts_with("--selftest") || a.starts_with("--bench"));
@@ -850,6 +855,11 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-git") {
                 this.git_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-vim") {
+                this.vim_start(window, cx);
+                this.vim_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-keys") {
@@ -991,6 +1001,8 @@ impl Workspace {
 
     fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = Settings::get(cx).clone();
+        // Vim mode turned on or off (from Settings or settings.json).
+        self.vim_sync_caret(cx);
         if settings.breadcrumbs != self.crumbs.is_some() {
             self.refresh_crumbs(cx);
         }
@@ -1723,6 +1735,7 @@ impl Workspace {
         }
         self.buffers[ix].last_shown = std::time::Instant::now();
         self.active = Some(ix);
+        self.vim_sync_caret(cx);
         let pane = if self.split { self.buffers[ix].pane } else { 0 };
         self.focused_pane = pane;
         self.pane_active[pane] = Some(self.buffers[ix].id);
@@ -2565,6 +2578,7 @@ impl Workspace {
         c.extend(git_glue::commands());
         c.extend(snippets_glue::commands());
         c.extend(nav_glue::commands());
+        c.extend(vim_glue::commands());
         c.extend(split_glue::commands());
         c.extend(debug_glue::commands());
         c.extend(plugins_glue::commands());
@@ -4031,6 +4045,9 @@ impl Workspace {
                     .into_any_element(),
             );
         }
+        if let Some(mode) = self.vim_status(cx) {
+            right.push(item("sb-vim").text_color(theme.primary).font_weight(FontWeight::SEMIBOLD).child(mode).into_any_element());
+        }
         if let Some(ix) = self.active {
             let b = &self.buffers[ix];
             if let Some(editor) = b.editor() {
@@ -4318,6 +4335,7 @@ impl Render for Workspace {
         let root = self.git_actions(root, cx);
         let root = self.snippets_actions(root, cx);
         let root = self.nav_actions(root, cx);
+        let root = self.vim_actions(root, cx);
         let root = root
             .on_action(cx.listener(|this, _: &RunTestAtCursor, window, cx| this.run_tests(false, window, cx)))
             .on_action(cx.listener(|this, _: &RunTestsInFile, window, cx| this.run_tests(true, window, cx)));

@@ -525,6 +525,9 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) show_whitespaces: bool,
     /// This flag tells the renderer to prefer the end of the current visual line.
     pub(crate) cursor_line_end_affinity: bool,
+    /// QStar patch: draw the caret as a block over the character (Vim's
+    /// Normal mode) instead of a thin bar.
+    pub(crate) block_cursor: bool,
     pub(super) pattern: Option<regex::Regex>,
     pub(super) validate: Option<Box<dyn Fn(&str, &mut App) -> bool + 'static>>,
     /// The step strategy for [`super::NumberInput`] to increment/decrement.
@@ -1084,6 +1087,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             _subscriptions,
             _pending_update: false,
             cursor_line_end_affinity: false,
+            block_cursor: false,
             auto_scroll: AutoScroll::default(),
         }
     }
@@ -3799,6 +3803,19 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// The range is empty (`start == end`) when no text is selected; in
     /// that case the offset equals `cursor()`. Byte offsets are measured
     /// in the underlying rope's byte units.
+    /// QStar patch: a block caret over the character, as Vim draws it in
+    /// Normal mode.
+    pub fn set_block_cursor(&mut self, block: bool, cx: &mut Context<Self>) {
+        if self.block_cursor != block {
+            self.block_cursor = block;
+            cx.notify();
+        }
+    }
+
+    pub fn block_cursor(&self) -> bool {
+        self.block_cursor
+    }
+
     pub fn selected_range(&self) -> std::ops::Range<usize> {
         (*self.selections.active()).into()
     }

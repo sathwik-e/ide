@@ -498,6 +498,7 @@ impl Render for SettingsView {
                     .child(
                         section("Editor", cx)
                             .child(row("Word wrap", crate::util::keys("Wrap long lines to the window  ⌥Z"), toggle("set-wrap", s.soft_wrap, |s, v| s.soft_wrap = v), cx))
+                            .child(row("Vim mode", "Vim keys in the editor: Esc for Normal mode, i to type, : for commands", toggle("set-vim", s.vim_mode, |s, v| s.vim_mode = v), cx))
                             .child(row("Rainbow indent guides", "Color each indentation level", toggle("set-rainbow", s.rainbow_indent, |s, v| s.rainbow_indent = v), cx))
                             .child(row("Breadcrumbs", "The file's path and the function you're in, above the editor", toggle("set-breadcrumbs", s.breadcrumbs, |s, v| s.breadcrumbs = v), cx))
                             .child(row("Line numbers", "Show the gutter", toggle("set-lines", s.line_numbers, |s, v| s.line_numbers = v), cx))
