@@ -41,6 +41,10 @@ mod prompt_glue;
 mod git_glue;
 #[path = "workspace_tests.rs"]
 mod tests_glue;
+#[path = "workspace_snippets.rs"]
+mod snippets_glue;
+#[path = "workspace_nav.rs"]
+mod nav_glue;
 #[path = "workspace_code.rs"]
 mod code_glue;
 #[path = "workspace_plugins.rs"]
@@ -153,6 +157,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(ext_glue::key_bindings());
     cx.bind_keys(peek_glue::key_bindings());
     cx.bind_keys(code_glue::key_bindings());
+    cx.bind_keys(nav_glue::key_bindings());
     cx.bind_keys(split_glue::key_bindings());
     cx.bind_keys(debug_glue::key_bindings());
     cx.bind_keys([
@@ -841,6 +846,15 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-git") {
                 this.git_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-nav") {
+                this.ext_start(cx);
+                this.nav_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-snippets") {
+                this.snippets_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-code") {
@@ -1898,6 +1912,7 @@ impl Workspace {
                 self.dbg_saved(id, cx);
                 self.remote_on_saved(path, cx);
                 self.collab_on_saved(path);
+                self.snippets_saved(path, cx);
                 self.plugins_hook(id, "save", window, cx);
                 if path == Settings::path() {
                     let settings = Settings::load();
@@ -2525,6 +2540,8 @@ impl Workspace {
         c.extend(peek_glue::commands());
         c.extend(code_glue::commands());
         c.extend(git_glue::commands());
+        c.extend(snippets_glue::commands());
+        c.extend(nav_glue::commands());
         c.extend(split_glue::commands());
         c.extend(debug_glue::commands());
         c.extend(plugins_glue::commands());
@@ -4272,6 +4289,8 @@ impl Render for Workspace {
         let root = self.peek_actions(root, cx);
         let root = self.code_actions(root, cx);
         let root = self.git_actions(root, cx);
+        let root = self.snippets_actions(root, cx);
+        let root = self.nav_actions(root, cx);
         let root = root
             .on_action(cx.listener(|this, _: &RunTestAtCursor, window, cx| this.run_tests(false, window, cx)))
             .on_action(cx.listener(|this, _: &RunTestsInFile, window, cx| this.run_tests(true, window, cx)));

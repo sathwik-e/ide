@@ -420,13 +420,15 @@ impl LspClient {
                         "configuration": true,
                         "workspaceFolders": true,
                         "applyEdit": true,
-                        "workspaceEdit": { "documentChanges": true }
+                        "workspaceEdit": { "documentChanges": true },
+                        "symbol": {},
+                        "inlayHint": { "refreshSupport": false }
                     },
                     "textDocument": {
                         "synchronization": { "didSave": true, "dynamicRegistration": false },
                         "completion": {
                             "completionItem": {
-                                "snippetSupport": false,
+                                "snippetSupport": true,
                                 "documentationFormat": ["markdown", "plaintext"],
                                 "insertReplaceSupport": true
                             },
@@ -434,7 +436,13 @@ impl LspClient {
                         },
                         "hover": { "contentFormat": ["markdown", "plaintext"] },
                         "definition": { "linkSupport": true },
+                        "implementation": { "linkSupport": true },
+                        "typeDefinition": { "linkSupport": true },
                         "references": {},
+                        "documentHighlight": {},
+                        "rangeFormatting": {},
+                        "callHierarchy": {},
+                        "inlayHint": {},
                         "signatureHelp": {
                             "signatureInformation": {
                                 "documentationFormat": ["markdown", "plaintext"],

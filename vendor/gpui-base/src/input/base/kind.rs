@@ -275,6 +275,20 @@ pub trait InputModeKind: sealed::Sealed + Sized + 'static {
         false
     }
 
+    /// QStar patch: Tab / Shift-Tab inside a snippet. True when it moved.
+    fn snippet_jump(
+        _state: &mut InputBaseState<Self>,
+        _forward: bool,
+        _cx: &mut gpui::Context<InputBaseState<Self>>,
+    ) -> bool {
+        false
+    }
+
+    /// QStar patch: stop filling in a snippet. True when one was active.
+    fn end_snippet(_state: &mut InputBaseState<Self>, _cx: &mut gpui::Context<InputBaseState<Self>>) -> bool {
+        false
+    }
+
     /// Whether a hover popover is showing (Escape dismisses it first).
     fn has_hover(_state: &InputBaseState<Self>) -> bool {
         false
@@ -435,6 +449,10 @@ pub struct EditorExtras {
     pub(crate) hover_popover: Option<HoverPopoverState>,
     pub(crate) hover_definition: HoverDefinition,
     pub(crate) context_menu_task: Task<anyhow::Result<()>>,
+    /// QStar patch: the snippet whose places Tab is moving between.
+    pub(crate) snippet: Option<super::snippet::SnippetSession>,
+    /// QStar patch: answers snippet variables for completion snippets.
+    pub(crate) snippet_variables: Option<std::rc::Rc<dyn Fn(&str) -> Option<String>>>,
 }
 
 impl Default for EditorExtras {
@@ -454,6 +472,8 @@ impl Default for EditorExtras {
             hover_popover: None,
             hover_definition: HoverDefinition::default(),
             context_menu_task: Task::ready(Ok(())),
+            snippet: None,
+            snippet_variables: None,
         }
     }
 }

@@ -2605,6 +2605,10 @@ impl<M: InputModeKind> InputBaseState<M> {
         // Escape also dismisses a request whose popup has not arrived yet.
         M::hide_context_menu(self, cx);
 
+        // QStar patch: Escape leaves a snippet being filled in (and, below,
+        // collapses the cursors on a repeated place in the same press).
+        let left_snippet = M::end_snippet(self, cx);
+
         // Collapse extra cursors back to the active one first.
         if !self.selections.is_single() {
             self.undo_manager.break_transaction_coalescing();
@@ -2623,6 +2627,10 @@ impl<M: InputModeKind> InputBaseState<M> {
         // A hover (or signature help shown in one) goes before the rest.
         if M::has_hover(self) {
             M::clear_hover_state(self, cx);
+            return;
+        }
+
+        if left_snippet {
             return;
         }
 
@@ -3594,6 +3602,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     fn replay_history(&mut self, undo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        M::end_snippet(self, cx);
         if !self.is_editable() {
             return;
         }

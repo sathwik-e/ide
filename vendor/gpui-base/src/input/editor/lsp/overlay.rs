@@ -186,14 +186,72 @@ impl InputBaseState<EditorMode> {
                 }
             }
         } else if let Some(insert_text) = item.insert_text.as_ref() {
+            // QStar patch: insertText replaces the word typed so far, like the
+            // label does (it used to be added after it: "pri" + "print").
             new_text.clone_from(insert_text);
-            range = range.end..range.end;
         }
+
+        // QStar patch: extra edits that come with the item, such as the
+        // import a completion needs. They never overlap the main edit;
+        // applying them from the end of the file backwards keeps every
+        // offset valid, and each edit moves the snippet's places along.
+        let mut extra: Vec<(Range<usize>, String)> = item
+            .additional_text_edits
+            .iter()
+            .flatten()
+            .map(|edit| {
+                (
+                    self.text.position_to_offset(&edit.range.start)
+                        ..self.text.position_to_offset(&edit.range.end),
+                    edit.new_text.clone(),
+                )
+            })
+            .filter(|(r, _)| r.end <= range.start || r.start >= range.end)
+            .collect();
+        extra.sort_by(|a, b| b.0.start.cmp(&a.0.start));
+        let (after, before): (Vec<_>, Vec<_>) = extra.into_iter().partition(|(r, _)| r.start >= range.end);
+
         self.completion_inserting = true;
-        let range = self.range_to_utf16(&range);
-        self.replace_text_in_range_silent(Some(range), &new_text, window, cx);
+        for (r, text) in after {
+            let r = self.range_to_utf16(&r);
+            self.replace_text_in_range_silent(Some(r), &text, window, cx);
+        }
+        let is_snippet = item.insert_text_format == Some(lsp_types::InsertTextFormat::SNIPPET);
+        if is_snippet {
+            let vars = self.extras.snippet_variables.clone();
+            let var = move |name: &str| vars.as_ref().and_then(|f| f(name));
+            self.insert_snippet(range, &new_text, &var, window, cx);
+        } else {
+            let range = self.range_to_utf16(&range);
+            self.replace_text_in_range_silent(Some(range), &new_text, window, cx);
+        }
+        if !before.is_empty() {
+            // Edits above the cursor push it down; keep it (and every snippet
+            // place) where the inserted text is.
+            let cursor = self.cursor();
+            let mut moved = 0isize;
+            for (r, text) in before {
+                if r.end <= cursor {
+                    moved += text.len() as isize - (r.end - r.start) as isize;
+                }
+                let r = self.range_to_utf16(&r);
+                self.replace_text_in_range_silent(Some(r), &text, window, cx);
+            }
+            if !self.in_snippet() {
+                let cursor = (cursor as isize + moved).max(0) as usize;
+                self.set_selected_range(cursor..cursor, cx);
+            } else {
+                self.reselect_snippet_stop(cx);
+            }
+        }
         self.completion_inserting = false;
         self.focus(window, cx);
+    }
+
+    /// QStar patch: answers snippet variables (`TM_FILENAME`, `CLIPBOARD`…)
+    /// for snippets that come from completions.
+    pub fn set_snippet_variables(&mut self, f: impl Fn(&str) -> Option<String> + 'static) {
+        self.extras.snippet_variables = Some(std::rc::Rc::new(f));
     }
 
     #[doc(hidden)]

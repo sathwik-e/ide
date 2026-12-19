@@ -474,6 +474,12 @@ impl Render for SettingsView {
                     .child(section("Custom theme", cx).child(editor))
                     .child(
                         section("Typography", cx)
+                            .child(row(
+                                "Interface size",
+                                "Menus, panels and buttons",
+                                stepper("ui-size", crate::settings::ui_size(&s), 13., 22., |s, v| s.ui_size = v, cx),
+                                cx,
+                            ))
                             .child(row("Editor font", "Used by the editor and terminal", fonts, cx))
                             .child(row(
                                 "Editor font size",
@@ -555,7 +561,11 @@ impl Render for SettingsView {
                             .child(row("Auto rename tag", "Rename the matching HTML/XML/JSX tag as you type", toggle("set-x-rename", s.extensions.auto_rename_tag, |s, v| s.extensions.auto_rename_tag = v), cx))
                             .child(row("Auto close tag", "Insert the closing tag when you type >", toggle("set-x-close", s.extensions.auto_close_tag, |s, v| s.extensions.auto_close_tag = v), cx))
                             .child(row("Path IntelliSense", "Complete file paths inside strings", toggle("set-x-paths", s.extensions.path_intellisense, |s, v| s.extensions.path_intellisense = v), cx))
-                            .child(row("EditorConfig", "Follow .editorconfig indentation and whitespace rules", toggle("set-x-ec", s.extensions.editorconfig, |s, v| s.extensions.editorconfig = v), cx)),
+                            .child(row("EditorConfig", "Follow .editorconfig indentation and whitespace rules", toggle("set-x-ec", s.extensions.editorconfig, |s, v| s.extensions.editorconfig = v), cx))
+                            .child(row("Snippets", "Offer snippets as completions: QStar's and your own (Snippets: Configure User Snippets)", toggle("set-x-snip", s.extensions.snippets, |s, v| s.extensions.snippets = v), cx))
+                            .child(row("Emmet", "Expand abbreviations like ul>li*3 or m10 in HTML, JSX and CSS", toggle("set-x-emmet", s.extensions.emmet, |s, v| s.extensions.emmet = v), cx))
+                            .child(row("Inlay hints", "Types the language server infers, at the end of the line", toggle("set-x-hints", s.extensions.inlay_hints, |s, v| s.extensions.inlay_hints = v), cx))
+                            .child(row("Highlight symbol uses", "Mark the other uses of the name under the cursor", toggle("set-x-symhl", s.extensions.symbol_highlight, |s, v| s.extensions.symbol_highlight = v), cx)),
                     )
                     .child(
                         section("Code Runner", cx)
@@ -601,12 +611,21 @@ impl Render for SettingsView {
                             }),
                     )
                     .child(
-                        section("Assistant", cx).child(row(
-                            "Enable AI assistant",
-                            crate::util::keys("Optional. Claude, ChatGPT or Gemini with your own key  ⌘I"),
-                            toggle("set-ai", s.ai.enabled, |s, v| s.ai.enabled = v),
-                            cx,
-                        )),
+                        section("Assistant", cx)
+                            .child(row(
+                                "Enable AI assistant",
+                                crate::util::keys("Optional. Claude, ChatGPT or Gemini with your own key  ⌘I"),
+                                toggle("set-ai", s.ai.enabled, |s, v| s.ai.enabled = v),
+                                cx,
+                            ))
+                            .when(s.ai.enabled, |d| {
+                                d.child(row(
+                                    "Inline suggestions",
+                                    "Grey code at the cursor as you type; Tab accepts, Esc dismisses. Sends the code around the cursor when you pause.",
+                                    toggle("set-ai-inline", s.ai.inline_suggestions, |s, v| s.ai.inline_suggestions = v),
+                                    cx,
+                                ))
+                            }),
                     )
                     .child(
                         h_flex()

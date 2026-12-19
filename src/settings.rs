@@ -11,6 +11,17 @@ use serde_json::{Map, Value};
 /// The editor and terminal font size until it's changed (Reset Zoom goes back to it).
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
 
+/// The size of menus, panels, buttons and labels until it's changed: the
+/// interface's base text size in points (gpui-component's own default is 16).
+pub const DEFAULT_UI_SIZE: f32 = 17.0;
+
+/// The interface size to use: the setting, or the default when the file holds
+/// something unusable (a hand-edited 0, NaN or 400 shouldn't wreck the window).
+pub fn ui_size(settings: &Settings) -> f32 {
+    let size = settings.ui_size;
+    if size.is_finite() { size.clamp(12., 24.) } else { DEFAULT_UI_SIZE }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -28,6 +39,8 @@ pub struct Settings {
     pub editor_font: String,
     pub font_size: f32,
     pub terminal_font_size: f32,
+    /// Base text size of the interface (menus, panels, buttons), in points.
+    pub ui_size: f32,
     pub line_numbers: bool,
     /// "tags" (compact colored type tags) or "icons" (file icon artwork).
     pub file_icons: String,
@@ -106,6 +119,14 @@ pub struct Extensions {
     pub path_intellisense: bool,
     /// Follow .editorconfig files.
     pub editorconfig: bool,
+    /// Offer snippets (QStar's and your own) as completions.
+    pub snippets: bool,
+    /// Expand Emmet abbreviations in HTML, JSX and CSS.
+    pub emmet: bool,
+    /// Types the language server infers, shown at the end of the line.
+    pub inlay_hints: bool,
+    /// Highlight the other uses of the symbol under the cursor.
+    pub symbol_highlight: bool,
     /// Keys this version doesn't know (written by a newer QStar, or synced from
     /// a Mac running one), kept so that saving doesn't drop them.
     #[serde(flatten)]
@@ -125,6 +146,10 @@ impl Default for Extensions {
             auto_close_tag: true,
             path_intellisense: true,
             editorconfig: true,
+            snippets: true,
+            emmet: true,
+            inlay_hints: true,
+            symbol_highlight: true,
             other: Map::new(),
         }
     }
@@ -139,6 +164,11 @@ pub struct AiSettings {
     pub anthropic: ProviderSettings,
     pub openai: ProviderSettings,
     pub gemini: ProviderSettings,
+    /// Grey suggestions at the cursor as you type (Tab accepts). Off until
+    /// turned on: each pause in typing sends the code around the cursor.
+    pub inline_suggestions: bool,
+    /// Model for inline suggestions; empty uses the provider's chat model.
+    pub inline_model: String,
     /// Keys this version doesn't know (written by a newer QStar, or synced from
     /// a Mac running one), kept so that saving doesn't drop them.
     #[serde(flatten)]
@@ -167,6 +197,7 @@ impl Default for Settings {
             editor_font: "JetBrains Mono".into(),
             font_size: DEFAULT_FONT_SIZE,
             terminal_font_size: DEFAULT_FONT_SIZE,
+            ui_size: DEFAULT_UI_SIZE,
             line_numbers: true,
             file_icons: "tags".into(),
             tab_size: 4,
@@ -206,6 +237,8 @@ impl Default for AiSettings {
     fn default() -> Self {
         Self {
             enabled: false,
+            inline_suggestions: false,
+            inline_model: String::new(),
             provider: "anthropic".into(),
             anthropic: ProviderSettings {
                 api_key: String::new(),

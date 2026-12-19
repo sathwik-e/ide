@@ -30,7 +30,7 @@ use gpui_kit::component::input::{
     OverviewRulerDecoration, OverviewRulerDecorationCollection, OverviewRulerLane, Rope, RopeExt as _,
     TextDecoration, TextDecorationCollection,
 };
-use gpui_kit::{App, Context, Entity, FontWeight, HighlightStyle, Hsla, Task, Window, hsla};
+use gpui_kit::{App, AppContext as _, Context, Entity, FontWeight, HighlightStyle, Hsla, Task, Window, hsla};
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit, TextEdit,
 };
@@ -46,6 +46,14 @@ pub struct BufferExt {
     pub git: GutterDecorationCollection,
     pub bookmarks: GutterDecorationCollection,
     pub ruler: OverviewRulerDecorationCollection,
+    /// Other uses of the symbol under the cursor.
+    pub highlights: gpui_kit::component::input::RangeDecorationCollection,
+    /// Where the highlights were asked for (cursor offset and text length).
+    pub highlight_at: Option<(usize, usize)>,
+    pub highlight_gen: u64,
+    /// Inlay hints by line: (0-based line, text).
+    pub hints: Vec<(u32, String)>,
+    pub hints_gen: u64,
     /// Text before the latest edit, for Auto Rename Tag (markup files only).
     pub last_text: Option<String>,
     pub pair: Option<tags::Pair>,
@@ -81,6 +89,11 @@ impl BufferExt {
                 git: e.create_gutter_decorations_collection(Vec::new(), cx),
                 bookmarks: e.create_gutter_decorations_collection(Vec::new(), cx),
                 ruler: e.create_overview_ruler_decorations_collection(Vec::new(), cx),
+                highlights: e.create_range_decorations_collection(Vec::new(), cx),
+                highlight_at: None,
+                highlight_gen: 0,
+                hints: Vec::new(),
+                hints_gen: 0,
                 last_text: None,
                 pair: None,
                 refresh_gen: 0,
@@ -300,6 +313,35 @@ pub struct Completions {
     pub file: PathBuf,
     pub root: Option<PathBuf>,
     pub paths: bool,
+    /// Snippets for the file's language (the user's and QStar's).
+    pub snippets: Rc<Vec<crate::snippets::Def>>,
+    /// Whether (and how) Emmet abbreviations expand in this file.
+    pub emmet: crate::snippets::Emmet,
+    /// Ghost-text suggestions from the AI assistant, when they're on.
+    pub inline: Option<Rc<crate::ai_inline::InlineSuggestions>>,
+}
+
+/// The server's items in its intended order, with snippets around them:
+/// a snippet whose prefix is exactly the typed word first, others last.
+fn merge(server: CompletionResponse, ours: Vec<CompletionItem>) -> CompletionResponse {
+    let (incomplete, mut items) = match server {
+        CompletionResponse::Array(items) => (false, items),
+        CompletionResponse::List(list) => (list.is_incomplete, list.items),
+    };
+    if ours.is_empty() {
+        return CompletionResponse::List(lsp_types::CompletionList { is_incomplete: incomplete, items });
+    }
+    items.sort_by(|a, b| {
+        let ka = a.sort_text.as_deref().unwrap_or(&a.label);
+        let kb = b.sort_text.as_deref().unwrap_or(&b.label);
+        ka.cmp(kb)
+    });
+    let (first, last): (Vec<_>, Vec<_>) = ours.into_iter().partition(|i| i.sort_text.as_deref().is_some_and(|s| s.starts_with('!')));
+    let mut out = first;
+    out.extend(items);
+    out.extend(last);
+    // Snippets come back every keystroke, so ask again as the word grows.
+    CompletionResponse::List(lsp_types::CompletionList { is_incomplete: true, items: out })
 }
 
 impl Completions {
@@ -344,15 +386,47 @@ impl CompletionProvider for Completions {
         if let Some(items) = self.path_items(rope, offset) {
             return Task::ready(Ok(CompletionResponse::Array(items)));
         }
+        let ours = crate::snippets::completions(&self.snippets, self.emmet, rope, offset);
         match &self.lsp {
-            Some(lsp) => lsp.completions(rope, offset, trigger, window, cx),
-            None => Task::ready(Ok(CompletionResponse::Array(Vec::new()))),
+            Some(lsp) => {
+                let task = lsp.completions(rope, offset, trigger, window, cx);
+                cx.background_spawn(async move {
+                    let server = task.await.unwrap_or(CompletionResponse::Array(Vec::new()));
+                    Ok(merge(server, ours))
+                })
+            }
+            None => Task::ready(Ok(merge(CompletionResponse::Array(Vec::new()), ours))),
         }
+    }
+
+    fn inline_completion(
+        &self,
+        rope: &Rope,
+        offset: usize,
+        trigger: lsp_types::InlineCompletionContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<lsp_types::InlineCompletionResponse>> {
+        match &self.inline {
+            Some(inline) => inline.suggest(rope, offset, trigger, window, cx),
+            None => Task::ready(Ok(lsp_types::InlineCompletionResponse::Array(Vec::new()))),
+        }
+    }
+
+    fn inline_completion_debounce(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(450)
     }
 
     fn is_completion_trigger(&self, offset: usize, new_text: &str, cx: &mut App) -> bool {
         if let Some(lsp) = &self.lsp
             && lsp.is_completion_trigger(offset, new_text, cx)
+        {
+            return true;
+        }
+        let last = new_text.chars().last();
+        if (!self.snippets.is_empty() && last.is_some_and(|c| c.is_alphanumeric() || c == '_'))
+            || (self.emmet != crate::snippets::Emmet::Off
+                && last.is_some_and(|c| c.is_alphanumeric() || matches!(c, '.' | '#' | '>' | '+' | '*' | '!' | ']' | '}' | '^' | ')')))
         {
             return true;
         }
@@ -371,4 +445,121 @@ pub fn set_completions(editor: &Entity<EditorState>, provider: Completions, cx: 
         e.lsp_mut().completion_provider = Some(provider);
         cx.notify();
     });
+}
+
+
+/// The whole-word uses of the identifier at `offset` (for highlighting
+/// without a language server). Nothing when the cursor isn't on a word.
+pub fn word_occurrences(text: &str, offset: usize) -> Vec<Range<usize>> {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut offset = offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    let start = text[..offset].char_indices().rev().take_while(|(_, c)| is_word(*c)).last().map_or(offset, |(i, _)| i);
+    let end = text[offset..].char_indices().find(|(_, c)| !is_word(*c)).map_or(text.len(), |(i, _)| offset + i);
+    if start == end || text.len() > MAX_SCAN_BYTES {
+        return Vec::new();
+    }
+    let word = &text[start..end];
+    // Keywords and one-letter names would light up everywhere.
+    if word.chars().count() < 2 || word.chars().all(|c| c.is_ascii_digit()) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = text[from..].find(word) {
+        let a = from + i;
+        let b = a + word.len();
+        let before_ok = text[..a].chars().next_back().is_none_or(|c| !is_word(c));
+        let after_ok = text[b..].chars().next().is_none_or(|c| !is_word(c));
+        if before_ok && after_ok {
+            out.push(a..b);
+            if out.len() > 2000 {
+                break;
+            }
+        }
+        from = b;
+    }
+    out
+}
+
+/// Inlay hints as end-of-line notes: the type hints (`total: i32`) of each
+/// line, in order. Parameter-name hints are left out: away from their
+/// arguments they'd only be noise.
+pub fn inlay_hint_lines(text: &str, value: &serde_json::Value) -> Vec<(u32, String)> {
+    let mut by_line: std::collections::BTreeMap<u32, Vec<(u32, String)>> = Default::default();
+    for hint in value.as_array().into_iter().flatten() {
+        // 2 = parameter.
+        if hint.get("kind").and_then(|k| k.as_u64()) == Some(2) {
+            continue;
+        }
+        let label = match hint.get("label") {
+            Some(serde_json::Value::String(s)) => s.clone(),
+            Some(serde_json::Value::Array(parts)) => parts.iter().filter_map(|p| p.get("value").and_then(|v| v.as_str())).collect(),
+            _ => continue,
+        };
+        let label = label.trim().to_string();
+        if label.is_empty() || label.len() > 80 {
+            continue;
+        }
+        let Ok(pos) = serde_json::from_value::<lsp_types::Position>(hint.get("position").cloned().unwrap_or_default()) else { continue };
+        let offset = crate::lsp::to_offset(text, pos);
+        // The name the hint belongs to: the identifier right before it.
+        let name: String = text[..offset]
+            .chars()
+            .rev()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let shown = if label.starts_with(':') && !name.is_empty() {
+            format!("{name}{label}")
+        } else if label.starts_with(':') {
+            label.trim_start_matches(':').trim().to_string()
+        } else {
+            label
+        };
+        by_line.entry(pos.line).or_default().push((pos.character, shown));
+    }
+    by_line
+        .into_iter()
+        .map(|(line, mut hints)| {
+            hints.sort_by_key(|(c, _)| *c);
+            (line, hints.into_iter().map(|(_, h)| h).collect::<Vec<_>>().join("  "))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[core::prelude::v1::test]
+    fn type_hints_by_line() {
+        let text = "let total = 1;\nlet (a, b) = f();\ng(x);\n";
+        let hints = json!([
+            {"position": {"line": 0, "character": 9}, "label": ": i32", "kind": 1},
+            {"position": {"line": 1, "character": 9}, "label": [{"value": ": "}, {"value": "String"}], "kind": 1},
+            {"position": {"line": 1, "character": 6}, "label": ": u8", "kind": 1},
+            {"position": {"line": 2, "character": 2}, "label": "value:", "kind": 2},
+        ]);
+        assert_eq!(
+            inlay_hint_lines(text, &hints),
+            vec![(0, "total: i32".to_string()), (1, "a: u8  b: String".to_string())]
+        );
+    }
+
+    #[core::prelude::v1::test]
+    fn same_word_uses() {
+        let text = "let count = 1;\ncount += counter;\n// count\n";
+        let r = word_occurrences(text, 6);
+        assert_eq!(r.len(), 3);
+        assert!(r.iter().all(|r| &text[r.clone()] == "count"));
+        assert!(word_occurrences(text, 3).len() == 1); // "let" once
+        assert!(word_occurrences("a = a + a", 0).is_empty()); // one letter
+        assert!(word_occurrences("x  ", 2).is_empty());
+    }
 }

@@ -136,6 +136,7 @@ impl InputModeKind for EditorMode {
         state.extras.gutter_decorations.clear();
         state.extras.overview_ruler_decorations.clear();
         state.extras.line_annotations.clear();
+        state.extras.snippet = None;
     }
 
     fn editing_syntax_context(state: &InputBaseState<Self>, offset: usize) -> super::SyntaxContext {
@@ -147,6 +148,11 @@ impl InputModeKind for EditorMode {
         range: &std::ops::Range<usize>,
         new_len: usize,
     ) {
+        if let Some(session) = state.extras.snippet.as_mut() {
+            if !session.adjust(range, new_len) {
+                state.extras.snippet = None;
+            }
+        }
         state.extras.decorations.adjust_for_edit(range, new_len);
         state
             .extras
@@ -184,6 +190,18 @@ impl InputModeKind for EditorMode {
 
     fn has_inline_completion(state: &InputBaseState<Self>) -> bool {
         state.has_inline_completion()
+    }
+
+    fn snippet_jump(
+        state: &mut InputBaseState<Self>,
+        forward: bool,
+        cx: &mut gpui::Context<InputBaseState<Self>>,
+    ) -> bool {
+        state.snippet_jump(forward, cx)
+    }
+
+    fn end_snippet(state: &mut InputBaseState<Self>, cx: &mut gpui::Context<InputBaseState<Self>>) -> bool {
+        state.end_snippet(cx)
     }
 
     fn has_hover(state: &InputBaseState<Self>) -> bool {

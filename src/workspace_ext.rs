@@ -7,7 +7,7 @@ use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::component::{
     ActiveTheme as _, h_flex,
-    input::{EditorState, GutterDecoration, LineAnnotation, RopeExt as _},
+    input::{EditorState, GutterDecoration, LineAnnotation, RangeDecoration, RangeDecorationStyle, RopeExt as _},
     v_flex,
 };
 use gpui_kit::*;
@@ -164,11 +164,27 @@ impl Workspace {
         let paths = Settings::get(cx).extensions.path_intellisense;
         let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
         let (Some(editor), Some(path)) = (b.editor().cloned(), b.path.clone()) else { return };
+        let language = b.language.clone();
+        let snippets = Rc::new(if Settings::get(cx).extensions.snippets { crate::snippets::for_language(&language) } else { Vec::new() });
+        let emmet = if Settings::get(cx).extensions.emmet {
+            crate::snippets::Emmet::for_file(&language, &path)
+        } else {
+            crate::snippets::Emmet::Off
+        };
+        let inline = Some(crate::ai_inline::InlineSuggestions::new(path.clone(), language));
+        // Snippet variables such as $TM_FILENAME in snippets from the server.
+        let (vpath, vroot) = (path.clone(), root.clone());
+        editor.update(cx, |e, _| {
+            e.set_snippet_variables(move |name| crate::snippets::variable(name, Some(&vpath), vroot.as_deref()));
+        });
         let provider = ext::Completions {
             lsp: b.doc.clone().map(|d| Rc::new(lsp::Provider(d))),
             file: path,
             root,
             paths,
+            snippets,
+            emmet,
+            inline,
         };
         ext::set_completions(&editor, provider, cx);
     }
@@ -413,6 +429,112 @@ impl Workspace {
             state.errors = errors;
         }
         self.ext_annotate(id, cx);
+        // New diagnostics mean the server has looked at the latest text.
+        self.ext_inlay_hints(id, cx);
+    }
+
+    /// Ask the buffer's language server for inlay hints and show the type
+    /// hints at the end of their lines.
+    pub(super) fn ext_inlay_hints(&mut self, id: u64, cx: &mut Context<Self>) {
+        let enabled = Settings::get(cx).extensions.inlay_hints;
+        let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
+        let (Some(editor), doc) = (b.editor().cloned(), b.doc.clone()) else { return };
+        let Some(state) = self.ext.get_mut(&id) else { return };
+        state.hints_gen += 1;
+        let generation = state.hints_gen;
+        let Some(doc) = doc.filter(|_| enabled) else {
+            if !state.hints.is_empty() {
+                state.hints.clear();
+                self.ext_annotate(id, cx);
+            }
+            return;
+        };
+        let text = editor.read(cx).value().to_string();
+        doc.sync(&text);
+        let end = lsp::to_position(&text, text.len());
+        let params = serde_json::json!({
+            "textDocument": {"uri": doc.uri},
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": end.line, "character": end.character}},
+        });
+        let client = doc.client.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(value) = client.request("textDocument/inlayHint", params).await else { return };
+            let _ = this.update(cx, |this, cx| {
+                let Some(state) = this.ext.get_mut(&id) else { return };
+                if state.hints_gen != generation {
+                    return;
+                }
+                // Only for the text they were computed for.
+                if editor.read(cx).value().to_string() != text {
+                    return;
+                }
+                state.hints = ext::inlay_hint_lines(&text, &value);
+                this.ext_annotate(id, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Highlight the other uses of the symbol at `offset`: the language
+    /// server's answer when there is one, else the same whole word.
+    fn ext_symbol_highlight(&mut self, id: u64, offset: usize, cx: &mut Context<Self>) {
+        let enabled = Settings::get(cx).extensions.symbol_highlight;
+        let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
+        let (Some(editor), doc) = (b.editor().cloned(), b.doc.clone()) else { return };
+        let Some(state) = self.ext.get_mut(&id) else { return };
+        state.highlight_gen += 1;
+        let generation = state.highlight_gen;
+        let collection = state.highlights.clone();
+        if !enabled || !editor.read(cx).selected_range().is_empty() {
+            collection.clear(cx);
+            return;
+        }
+        let text = editor.read(cx).value().to_string();
+        let color = cx.theme().primary.opacity(0.16);
+        let paint = move |ranges: Vec<std::ops::Range<usize>>, cx: &mut App| {
+            // One use alone isn't worth marking.
+            if ranges.len() < 2 {
+                collection.clear(cx);
+                return;
+            }
+            let decorations = ranges
+                .into_iter()
+                .map(|r| RangeDecoration::new(r).with_style(RangeDecorationStyle::Fill).with_color(color))
+                .collect();
+            collection.set(decorations, cx);
+        };
+        let Some(doc) = doc else {
+            paint(ext::word_occurrences(&text, offset), cx);
+            return;
+        };
+        let params = doc.at(&text, offset);
+        let client = doc.client.clone();
+        cx.spawn(async move |this, cx| {
+            let result = client.request("textDocument/documentHighlight", params).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.ext.get(&id).is_none_or(|s| s.highlight_gen != generation) {
+                    return;
+                }
+                if editor.read(cx).value().to_string() != text {
+                    return;
+                }
+                let ranges = match result {
+                    Ok(value) if value.is_array() => value
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|h| {
+                            let r: lsp_types::Range = serde_json::from_value(h.get("range")?.clone()).ok()?;
+                            Some(lsp::to_offset(&text, r.start)..lsp::to_offset(&text, r.end))
+                        })
+                        .collect(),
+                    // No answer (or the server doesn't do it): same word.
+                    _ => ext::word_occurrences(&text, offset),
+                };
+                paint(ranges, cx);
+            });
+        })
+        .detach();
     }
 
     /// Push the combined end-of-line notes (Error Lens + blame) to the editor.
@@ -420,16 +542,38 @@ impl Workspace {
         let Some(editor) = self.buffers.iter().find(|b| b.id == id).and_then(|b| b.editor().cloned()) else { return };
         let Some(state) = self.ext.get(&id) else { return };
         let mut notes: Vec<LineAnnotation> = state.errors.clone();
-        if let Some((line, label)) = &state.blame {
-            let text = editor.read(cx).text().clone();
-            let row = *line as usize;
-            if row < text.lines_len() {
-                let has_error = notes.iter().any(|n| text.offset_to_point(n.offset()).row == row);
-                if !has_error {
-                    let color = cx.theme().muted_foreground.opacity(0.75);
-                    notes.push(LineAnnotation::new(text.line_start_offset(row), label.clone(), color));
-                }
+        let text = editor.read(cx).text().clone();
+        let error_rows: std::collections::HashSet<usize> = notes.iter().map(|n| text.offset_to_point(n.offset()).row).collect();
+        let blame = state.blame.as_ref().filter(|(_, l)| !l.is_empty()).map(|(line, l)| (*line as usize, l.clone()));
+        // Inlay hints and the blame note share a line's note; errors win.
+        let mut rows: std::collections::BTreeMap<usize, Vec<String>> = Default::default();
+        for (line, hint) in &state.hints {
+            rows.entry(*line as usize).or_default().push(hint.clone());
+        }
+        let hint_color = cx.theme().muted_foreground.opacity(0.85);
+        let blame_color = cx.theme().muted_foreground.opacity(0.75);
+        let mut blamed = false;
+        for (row, hints) in rows {
+            if row >= text.lines_len() || error_rows.contains(&row) {
+                continue;
             }
+            let mut label = hints.join("  ");
+            let mut color = hint_color;
+            if let Some((brow, b)) = &blame
+                && *brow == row
+            {
+                label = format!("{label}    {b}");
+                color = blame_color;
+                blamed = true;
+            }
+            notes.push(LineAnnotation::new(text.line_start_offset(row), label, color));
+        }
+        if let Some((row, label)) = blame
+            && !blamed
+            && row < text.lines_len()
+            && !error_rows.contains(&row)
+        {
+            notes.push(LineAnnotation::new(text.line_start_offset(row), label, blame_color));
         }
         editor.update(cx, |e, cx| e.set_line_annotations(notes, cx));
     }
@@ -439,9 +583,27 @@ impl Workspace {
     pub(super) fn ext_start(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let mut last: Option<(u64, u32)> = None;
+            let mut last_spot: Option<(u64, usize, usize)> = None;
             loop {
                 smol::Timer::after(Duration::from_millis(300)).await;
                 let ok = this.update(cx, |this, cx| {
+                    // Symbol highlights follow the cursor once it rests.
+                    let spot = this.active.and_then(|ix| this.buffers.get(ix)).and_then(|b| {
+                        let e = b.editor()?.read(cx);
+                        Some((b.id, e.cursor(), e.text().len()))
+                    });
+                    if spot != last_spot {
+                        if let Some((id, offset, len)) = spot {
+                            let asked = this.ext.get(&id).and_then(|s| s.highlight_at);
+                            if asked != Some((offset, len)) {
+                                if let Some(state) = this.ext.get_mut(&id) {
+                                    state.highlight_at = Some((offset, len));
+                                }
+                                this.ext_symbol_highlight(id, offset, cx);
+                            }
+                        }
+                        last_spot = spot;
+                    }
                     let now = this.ext_cursor_line(cx);
                     if now != last {
                         // The cursor moved: drop the old note right away.
@@ -978,7 +1140,15 @@ impl Workspace {
                 .update(cx, |this, cx| {
                     let rope = editor.read(cx).text().clone();
                     let offset = editor.read(cx).cursor();
-                    let provider = ext::Completions { lsp: None, file: html.clone(), root: this.root(cx), paths: true };
+                    let provider = ext::Completions {
+                        lsp: None,
+                        file: html.clone(),
+                        root: this.root(cx),
+                        paths: true,
+                        snippets: Rc::new(Vec::new()),
+                        emmet: crate::snippets::Emmet::Off,
+                        inline: None,
+                    };
                     provider.path_items(&rope, offset).unwrap_or_default()
                 })
                 .unwrap();

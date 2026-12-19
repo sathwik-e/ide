@@ -68,6 +68,8 @@ mod rope_ext;
 mod scrollbar_presentation;
 #[path = "editor/search.rs"]
 mod search;
+#[path = "editor/snippet.rs"]
+mod snippet;
 #[path = "base/selection.rs"]
 mod selection;
 #[path = "base/state.rs"]
@@ -132,5 +134,6 @@ pub use native::{NativeMenu, NativeMenuItem};
 pub use rope_ext::{InputEdit, Point, RopeExt, RopeLines};
 pub use ropey::Rope;
 pub use search::{SearchMatcher, SearchSession};
+pub use snippet::Snippet;
 pub use state::*;
 pub use textarea::{Textarea, TextareaState};

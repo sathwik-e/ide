@@ -4,12 +4,14 @@
 //! QStar — a fast, native code editor in Rust.
 
 mod ai;
+mod ai_inline;
 mod assets;
 mod browser;
 mod cli;
 mod dap;
 mod debug;
 mod editing;
+mod emmet;
 mod explorer;
 mod ext;
 mod formatter;
@@ -32,6 +34,7 @@ mod runner;
 mod search;
 mod settings;
 mod settings_view;
+mod snippets;
 mod symbols;
 mod sync;
 mod update;
@@ -82,11 +85,13 @@ pub fn apply_theme(settings: &Settings, cx: &mut App) {
         .cloned();
     let accent = parse_hex(&settings.accent);
     let font: SharedString = settings.editor_font.clone().into();
+    let ui_size = settings::ui_size(settings);
     Theme::update(cx, move |theme| {
         if let Some(config) = config {
             theme.apply_config(&config);
         }
         theme.mono_font_family = font;
+        theme.font_size = px(ui_size);
         if let Some(a) = accent {
             let dark = theme.is_dark();
             let hover = if dark { a.blend(white().opacity(0.12)) } else { a.blend(black().opacity(0.08)) };

@@ -38,7 +38,7 @@ pub fn commands() -> Vec<(&'static str, Option<&'static str>, Box<dyn Action>)> 
 struct CodeNotice;
 
 /// The identifier around byte `offset` (letters, digits, `_` and `$`).
-fn word_at(text: &str, offset: usize) -> Option<std::ops::Range<usize>> {
+pub(super) fn word_at(text: &str, offset: usize) -> Option<std::ops::Range<usize>> {
     let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     let mut offset = offset.min(text.len());
     while !text.is_char_boundary(offset) {
@@ -165,7 +165,7 @@ impl Workspace {
 
     /// The active tab's language-server document, editor, text and cursor;
     /// tells the person when the file has no language server.
-    fn code_target(
+    pub(super) fn code_target(
         &self,
         what: &str,
         window: &mut Window,
@@ -190,7 +190,7 @@ impl Workspace {
         Some((doc, editor, text, offset))
     }
 
-    fn code_error(&self, title: &str, err: impl std::fmt::Display, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn code_error(&self, title: &str, err: impl std::fmt::Display, window: &mut Window, cx: &mut Context<Self>) {
         window.push_notification(Notification::error(err.to_string()).title(title.to_string()).id::<CodeNotice>(), cx);
     }
 
@@ -223,7 +223,7 @@ impl Workspace {
         }
     }
 
-    fn show_references(&mut self, name: &str, mut locations: Vec<Location>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_references(&mut self, name: &str, mut locations: Vec<Location>, window: &mut Window, cx: &mut Context<Self>) {
         let quoted = if name.is_empty() { "this".to_string() } else { format!("\u{201c}{name}\u{201d}") };
         if locations.is_empty() {
             window.push_notification(

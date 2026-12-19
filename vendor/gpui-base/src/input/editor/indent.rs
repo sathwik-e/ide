@@ -240,6 +240,11 @@ impl<M: InputModeKind> InputBaseState<M> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // QStar patch: inside a snippet Tab goes to its next place.
+        if M::snippet_jump(self, true, cx) {
+            M::clear_inline_completion(self, cx);
+            return;
+        }
         // First, try to accept inline completion if present
         if M::accept_inline_completion(self, window, cx) {
             return;
@@ -257,6 +262,9 @@ impl<M: InputModeKind> InputBaseState<M> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if M::snippet_jump(self, false, cx) {
+            return;
+        }
         self.outdent(false, window, cx);
     }
 

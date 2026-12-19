@@ -442,7 +442,7 @@ fn system_prompt(context: Option<&EditorContext>) -> String {
     s
 }
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
         .build()
@@ -470,7 +470,7 @@ fn read_sse(
     Ok(())
 }
 
-fn api_error(status: u16, body: ureq::Body) -> String {
+pub(crate) fn api_error(status: u16, body: ureq::Body) -> String {
     let text = body
         .into_with_config()
         .limit(64 * 1024)
