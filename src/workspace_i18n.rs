@@ -27,6 +27,32 @@ impl Workspace {
                 frames(150).await;
                 let _ = this.update_in(cx, |_, window, _| window.refresh());
             }
+            // The keyboard shortcuts sheet (⌘K ⌘S).
+            let _ = this.update_in(cx, |w, window, cx| w.show_shortcuts(window, cx));
+            for _ in 0..3 {
+                frames(150).await;
+                let _ = this.update_in(cx, |_, window, _| window.refresh());
+            }
+            let _ = this.update_in(cx, |_, window, cx| window.close_dialog(cx));
+            // Not palette commands; the AI one is only there while the assistant is on.
+            let not_commands = ["Add Cursor Above / Below", "Find / Replace", "Next Tab", "Command Palette", "AI Assistant"];
+            let (rows, unknown) = this
+                .update(cx, |w, cx| {
+                    let commands: Vec<String> = w.commands(cx).iter().map(|c| c.label.to_string()).collect();
+                    let rows: usize = w.shortcut_rows(cx).iter().map(|(_, r)| r.len()).sum();
+                    let unknown: Vec<&str> = Workspace::SHORTCUT_SHEET
+                        .iter()
+                        .flat_map(|(_, r)| r.iter().map(|(l, _)| *l))
+                        .filter(|l| !not_commands.contains(l) && !commands.iter().any(|c| c == l))
+                        .collect();
+                    (rows, unknown)
+                })
+                .unwrap_or_default();
+            let all: usize = Workspace::SHORTCUT_SHEET.iter().map(|(_, r)| r.len()).sum();
+            report.push((
+                rows == all && unknown.is_empty(),
+                format!("the shortcuts sheet shows all {all} rows ({rows}) and names palette commands (not found: {unknown:?})"),
+            ));
             let tour = this.update_in(cx, |_, window, cx| crate::tour::Tour::open(cx.entity().downgrade(), window, cx)).ok();
             if let Some(tour) = &tour {
                 for step in 0..10 {

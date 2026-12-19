@@ -175,6 +175,13 @@ impl Workspace {
 
             let shown = this.update(cx, |w, cx| palette_key(w, cx)).ok().flatten();
             report.push((shown.as_deref() == Some("cmd-shift-9"), format!("the palette shows the new shortcut ({shown:?})")));
+            let sheet = this
+                .update(cx, |w, cx| {
+                    w.shortcut_rows(cx).into_iter().flat_map(|(_, r)| r).find(|(l, _)| *l == "Toggle Comment").map(|(_, k)| k)
+                })
+                .ok()
+                .flatten();
+            report.push((sheet.as_deref() == Some("cmd-shift-9"), format!("the keyboard shortcuts sheet shows it too ({sheet:?})")));
             key(cx, "cmd-shift-9");
             let commented = until(&this, cx, 3, |w, cx| text(w, cx) == "# x = 1\n").await;
             let t = this.update(cx, |w, cx| text(w, cx)).unwrap_or_default();

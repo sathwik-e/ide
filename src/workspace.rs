@@ -1515,31 +1515,85 @@ impl Workspace {
         }
     }
 
+    /// The keyboard shortcuts sheet: groups of (command, its built-in keys).
+    /// Commands are named as in the palette, so the sheet is translated with
+    /// it and shows keys changed in keybindings.json.
+    pub(super) const SHORTCUT_SHEET: &'static [(&'static str, &'static [(&'static str, &'static str)])] = &[
+        ("Files", &[("Go to File", "cmd-p"), ("Go to Symbol in File", "cmd-shift-o"), ("Go to Line", "ctrl-g"), ("New File", "cmd-n"), ("Open File or Folder…", "cmd-o"), ("Save", "cmd-s"), ("Close Tab", "cmd-w"), ("Reopen Closed Tab", "cmd-shift-t")]),
+        ("Editing", &[("Toggle Comment", "cmd-/"), ("Move Line Up", "alt-up"), ("Move Line Down", "alt-down"), ("Duplicate Line", "shift-alt-down"), ("Delete Line", "cmd-shift-k"), ("Select Next Occurrence", "cmd-d"), ("Add Cursor Above / Below", "cmd-alt-up cmd-alt-down"), ("Find / Replace", "cmd-f cmd-alt-f"), ("Format Document", "shift-alt-f")]),
+        ("Code", &[("Go to Definition", "f12"), ("Go to Implementation", "cmd-f12"), ("Find All References", "shift-f12"), ("Rename Symbol", "f2"), ("Quick Fix…", "cmd-."), ("Show Parameter Hints", "cmd-shift-space"), ("Go to Symbol in Workspace…", "cmd-t"), ("Show Call Hierarchy (Incoming Calls)", "shift-alt-h"), ("Format Selection", "cmd-k cmd-f")]),
+        ("Workspace", &[("Command Palette", "cmd-shift-p"), ("Find in Files", "cmd-shift-f"), ("Source Control", "ctrl-shift-g"), ("Problems", "cmd-shift-m"), ("Toggle Sidebar", "cmd-b"), ("Terminal: Toggle", "cmd-j"), ("Zen Mode", "cmd-k z"), ("Zoom In", "cmd-="), ("Zoom Out", "cmd--"), ("Reset Zoom", "cmd-0")]),
+        ("Run & Tools", &[("Run File", "cmd-r"), ("Run Test at Cursor", if cfg!(target_os = "macos") { "cmd-alt-t" } else { "ctrl-alt-shift-t" }), ("Run Task…", "cmd-alt-r"), ("Live Server: Go Live / Stop", "alt-l"), ("Browser", "cmd-shift-b"), ("HTTP Client", "cmd-alt-h"), ("Markdown: Open Preview", "cmd-shift-v"), ("AI Assistant", "cmd-i"), ("Settings", "cmd-,")]),
+        ("Debug", &[("Debug: Start / Continue", "f5"), ("Debug: Toggle Breakpoint", "f9"), ("Debug: Step Over", "f10"), ("Debug: Step Into", "f11"), ("Debug: Step Out", "shift-f11"), ("Debug: Pause", "f6"), ("Debug: Stop", "shift-f5"), ("Debug: Restart", "cmd-shift-f5")]),
+        ("Windows & Views", &[("New Window", "cmd-shift-n"), ("View: Split Editor", "cmd-\\"), ("View: Focus Left Editor", "cmd-1"), ("View: Focus Right Editor", "cmd-2"), ("View: Close Split", "cmd-k cmd-\\"), ("Next Tab", "ctrl-tab"), ("Git: Show Next Change", "alt-f5"), ("Git: Show Previous Change", "shift-alt-f5"), ("Terminal: Split Terminal", "cmd-\\")]),
+    ];
+
+    /// The sheet's rows as they show now: (group, [(name, keys)]). A shortcut
+    /// from keybindings.json wins over the palette's, which wins over the
+    /// built-in one; a command whose shortcut was taken away is left out.
+    pub(super) fn shortcut_rows(&self, cx: &App) -> Vec<(&'static str, Vec<(&'static str, String)>)> {
+        let commands = self.commands(cx);
+        Self::SHORTCUT_SHEET
+            .iter()
+            .map(|(group, rows)| {
+                let rows = rows
+                    .iter()
+                    .filter_map(|(label, builtin)| {
+                        let keys = match crate::keybindings::UserKeys::for_label(cx, label) {
+                            Some(user) => user?,
+                            None => commands
+                                .iter()
+                                .find(|c| c.label.as_ref() == *label)
+                                .and_then(|c| c.keys.as_ref().map(|k| k.to_string()))
+                                .unwrap_or_else(|| builtin.to_string()),
+                        };
+                        Some((*label, keys))
+                    })
+                    .collect();
+                (*group, rows)
+            })
+            .collect()
+    }
+
     fn show_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        const GROUPS: &[(&str, &[(&str, &str)])] = &[
-            ("Files", &[("⌘P", "Go to file"), ("⇧⌘O", "Go to symbol"), ("⌃G", "Go to line"), ("⌘N", "New file"), ("⌘O", "Open folder"), ("⌘S", "Save"), ("⌘W", "Close tab"), ("⇧⌘T", "Reopen closed tab")]),
-            ("Editing", &[("⌘/", "Toggle comment"), ("⌥↑ ⌥↓", "Move line"), ("⇧⌥↑ ⇧⌥↓", "Duplicate line"), ("⇧⌘K", "Delete line"), ("⌘D", "Select next occurrence"), ("⌥⌘↑ ⌥⌘↓", "Add cursor"), ("⌘F / ⌥⌘F", "Find / Replace"), ("⇧⌥F", "Format document")]),
-            ("Code", &[("F12", "Go to definition"), ("⇧F12", "Find all references"), ("F2", "Rename symbol"), ("⌘.", "Quick fix"), ("⇧⌘Space", "Parameter hints")]),
-            ("Workspace", &[("⇧⌘P", "Commands"), ("⇧⌘F", "Find in files"), ("⌃⇧G", "Source control"), ("⇧⌘M", "Problems"), ("⌘B", "Sidebar"), ("⌘J", "Terminal"), ("⌘K Z", "Zen mode"), ("⌘= ⌘- ⌘0", "Zoom")]),
-            ("Run & Tools", &[("⌘R", "Run file"), ("⌥⌘T", "Run test at cursor"), ("⌥⌘R", "Run task"), ("⌥L", "Live Server"), ("⇧⌘B", "Browser"), ("⌥⌘H", "HTTP client"), ("⇧⌘V", "Markdown preview"), ("⌘I", "AI assistant"), ("⌘,", "Settings")]),
-            ("Debug", &[("F5", "Start / continue"), ("F9", "Toggle breakpoint"), ("F10", "Step over"), ("F11", "Step into"), ("⇧F11", "Step out"), ("F6", "Pause"), ("⇧F5", "Stop"), ("⇧⌘F5", "Restart")]),
-            ("Windows & Views", &[("⇧⌘N", "New window"), ("⌘\\", "Split editor"), ("⌘1 ⌘2", "Focus left / right"), ("⌘K ⌘\\", "Close split"), ("⌃Tab", "Next tab"), ("⌥F5", "Next git change"), ("⇧⌥F5", "Previous git change")]),
-        ];
-        window.open_dialog(cx, |dialog, _, cx| {
+        use crate::i18n::tr;
+        let groups = self.shortcut_rows(cx);
+        // Three columns, grouped so they come out about the same height.
+        const COLUMNS: [&[usize]; 3] = [&[0, 1], &[2, 3], &[4, 5, 6]];
+        window.open_dialog(cx, move |dialog, window, cx| {
             let theme = cx.theme().clone();
-            dialog.title("Keyboard Shortcuts").w(px(720.)).child(
-                div().grid().grid_cols(2).gap_x_8().gap_y_4().children(GROUPS.iter().map(|(title, rows)| {
-                    v_flex()
-                        .gap_1()
-                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(*title))
-                        .children(rows.iter().map(|(keys, label)| {
-                            h_flex()
-                                .justify_between()
-                                .text_sm()
-                                .child(div().child(*label))
-                                .child(div().text_color(theme.muted_foreground).child(crate::util::keys(keys)))
-                        }))
-                })),
+            let viewport = window.viewport_size();
+            let group = |ix: usize| {
+                let (title, rows) = &groups[ix];
+                v_flex()
+                    .gap_1()
+                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(tr(title)))
+                    .children(rows.iter().map(|(label, keys)| {
+                        h_flex()
+                            .justify_between()
+                            .gap_4()
+                            .text_sm()
+                            .child(div().min_w_0().truncate().child(tr(label)))
+                            .child(
+                                h_flex().flex_none().gap_1().children(
+                                    keys.split_whitespace()
+                                        .map(crate::util::shortcut_in)
+                                        .filter_map(|k| Keystroke::parse(crate::util::intern(&k)).ok())
+                                        .map(gpui_kit::component::kbd::Kbd::new),
+                                ),
+                            )
+                    }))
+            };
+            dialog.title(tr("Keyboard Shortcuts")).w((viewport.width - px(64.)).min(px(1080.))).child(
+                div()
+                    .id("shortcuts-sheet")
+                    .max_h((viewport.height - px(220.)).max(px(240.)))
+                    .overflow_y_scroll()
+                    .child(
+                        h_flex().items_start().gap_8().children(COLUMNS.iter().map(|ixs| {
+                            v_flex().flex_1().min_w_0().gap_5().children(ixs.iter().filter(|ix| **ix < groups.len()).map(|ix| group(*ix)))
+                        })),
+                    ),
             )
             .child(
                 h_flex()
@@ -1547,8 +1601,8 @@ impl Workspace {
                     .justify_between()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("Add, change or remove shortcuts in keybindings.json.")
-                    .child(Button::new("shortcuts-customize").small().label("Customize…").on_click(|_, window, cx| {
+                    .child(tr("Add, change or remove shortcuts in keybindings.json."))
+                    .child(Button::new("shortcuts-customize").small().label(tr("Customize…")).on_click(|_, window, cx| {
                         window.close_dialog(cx);
                         window.dispatch_action(Box::new(snippets_glue::OpenKeybindings), cx);
                     })),
@@ -2682,6 +2736,10 @@ impl Workspace {
             ("Terminal: Split Terminal", Some("cmd-\\"), Box::new(SplitTerminal)),
             ("Find in Files", Some("cmd-shift-f"), Box::new(FindInFiles)),
             ("Go to Line", Some("ctrl-g"), Box::new(GoToLine)),
+            ("Go to File", Some("cmd-p"), Box::new(QuickOpen)),
+            ("Move Line Up", Some("alt-up"), Box::new(MoveLineUp)),
+            ("Move Line Down", Some("alt-down"), Box::new(MoveLineDown)),
+            ("Select Next Occurrence", Some("cmd-d"), Box::new(SelectNextOccurrence)),
             ("Open File or Folder…", Some("cmd-o"), Box::new(OpenFolder)),
             ("Open File…", None, Box::new(OpenFile)),
             ("New File", Some("cmd-n"), Box::new(NewFile)),
@@ -3643,7 +3701,7 @@ impl Workspace {
                 .cursor_pointer()
                 .when(active, |d| d.text_color(theme.foreground))
                 .when(!active, |d| d.text_color(theme.muted_foreground).hover(|d| d.text_color(theme.foreground)))
-                .child(label)
+                .child(crate::i18n::tr(label))
         };
         v_flex()
             .size_full()
