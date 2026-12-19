@@ -17,6 +17,7 @@ mod vim;
 mod minimap;
 mod notebook;
 mod github;
+mod java_debug;
 mod explorer;
 mod ext;
 mod formatter;

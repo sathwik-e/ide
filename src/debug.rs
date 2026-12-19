@@ -26,6 +26,9 @@ pub enum Adapter {
     Stdio { program: PathBuf, args: Vec<String> },
     /// A server listening on a port; `{port}` in `args` is replaced.
     Server { program: PathBuf, args: Vec<String> },
+    /// Java: a jdtls QStar starts (with `java`) on `project`, whose
+    /// java-debug plugin opens the adapter for `file`'s main class.
+    Jdtls { java: PathBuf, project: PathBuf, file: PathBuf },
 }
 
 /// Something to compile before debugging; its output is the program.
@@ -72,6 +75,7 @@ pub enum Missing {
     JsDebug,
     Delve,
     Netcoredbg,
+    Jdtls,
     Tool(&'static str, &'static str),
     Unsupported(String),
 }
@@ -83,19 +87,21 @@ impl Missing {
             Missing::JsDebug => "Debugging JavaScript and TypeScript needs the js-debug adapter. QStar can download it from its GitHub releases (about 10 MB).".into(),
             Missing::Delve => "Debugging Go needs Delve. QStar can install it with go install (into its own folder).".into(),
             Missing::Netcoredbg => "Debugging C# needs netcoredbg. QStar can download it from its GitHub releases (about 4 MB).".into(),
+            Missing::Jdtls => "Debugging Java needs the Eclipse Java language server and Microsoft's java-debug plugin. QStar can download them into its own folder (about 50 MB).".into(),
+            Missing::Tool(tool, hint) if tool.starts_with("JDK") => hint.to_string(),
             Missing::Tool(tool, hint) => format!("Debugging needs {tool}. {hint}"),
-            Missing::Unsupported(lang) => format!("QStar can't debug {lang} files yet. Debugging works for Python, JavaScript, TypeScript, Rust, C, C++, Go and C#."),
+            Missing::Unsupported(lang) => format!("QStar can't debug {lang} files yet. Debugging works for Python, JavaScript, TypeScript, Rust, C, C++, Go, C# and Java."),
         }
     }
 
     pub fn installable(&self) -> bool {
-        matches!(self, Missing::Debugpy | Missing::JsDebug | Missing::Delve | Missing::Netcoredbg)
+        matches!(self, Missing::Debugpy | Missing::JsDebug | Missing::Delve | Missing::Netcoredbg | Missing::Jdtls)
     }
 }
 
 /// Languages with a debugger, by the editor's language name.
 pub fn supports(language: &str) -> bool {
-    matches!(language, "python" | "javascript" | "typescript" | "tsx" | "jsx" | "rust" | "c" | "cpp" | "go" | "csharp")
+    matches!(language, "python" | "javascript" | "typescript" | "tsx" | "jsx" | "rust" | "c" | "cpp" | "go" | "csharp" | "java")
 }
 
 pub fn adapters_dir() -> PathBuf {
@@ -532,6 +538,29 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
                 }),
                 build: Some(Build { program: dotnet, args, cwd: project_dir.clone(), kind: BuildKind::Dotnet }),
                 cwd: project_dir,
+                request: "launch",
+                target: None,
+            })
+        }
+        "java" => {
+            let java = crate::java_debug::find_java(crate::java_debug::MIN_JAVA).ok_or(Missing::Tool("JDK 25", crate::java_debug::jdk_hint()))?;
+            crate::java_debug::launcher().ok_or(Missing::Jdtls)?;
+            let project = crate::java_debug::project_root(file, root);
+            Ok(Plan {
+                name: "Java",
+                adapter_id: "java",
+                adapter: Adapter::Jdtls { java, project: project.clone(), file: file.to_path_buf() },
+                // mainClass, classPaths… come from jdtls when the session starts.
+                config: json!({
+                    "name": "QStar: Java",
+                    "type": "java",
+                    "request": "launch",
+                    "cwd": project,
+                    "console": "internalConsole",
+                    "stopOnEntry": false,
+                }),
+                build: None,
+                cwd: project,
                 request: "launch",
                 target: None,
             })

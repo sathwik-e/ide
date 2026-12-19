@@ -149,6 +149,9 @@ pub struct Session {
     pub vars: HashMap<i64, Vec<Var>>,
     open: HashSet<i64>,
     server: Option<std::process::Child>,
+    /// Java's language server, which hosts the debugger; stopped after the
+    /// adapters (when the session drops).
+    jdtls: Option<Arc<crate::lsp::LspClient>>,
     /// Held open so the adapter server exits if QStar goes away.
     server_stdin: Option<std::process::ChildStdin>,
     port: Option<u16>,
@@ -572,6 +575,7 @@ impl Workspace {
             open: HashSet::new(),
             server: None,
             server_stdin: None,
+            jdtls: None,
             port: None,
             stop_gen: 0,
         });
@@ -614,9 +618,20 @@ impl Workspace {
                 let program = debug::run_build(&build, &log_tx)?;
                 plan.config["program"] = json!(program);
             }
+            let mut jdtls = None;
             let (client, server, port) = match &plan.adapter {
                 Adapter::Stdio { program, args } => {
                     (dap::Client::spawn(client_id, program, args, Some(&plan.cwd), events_tx.clone(), log_tx.clone()).map_err(|e| e.to_string())?, None, None)
+                }
+                Adapter::Jdtls { java, project, file } => {
+                    let java_session = crate::java_debug::start(java, project, file, &log_tx)?;
+                    if let (Some(config), Some(extra)) = (plan.config.as_object_mut(), java_session.launch.as_object()) {
+                        config.extend(extra.clone());
+                    }
+                    let client = dap::Client::connect(client_id, java_session.port, events_tx.clone()).map_err(|e| e.to_string())?;
+                    let port = java_session.port;
+                    jdtls = Some(java_session.client);
+                    (client, None, Some(port))
                 }
                 Adapter::Server { program, args } => {
                     let port = dap::free_port().ok_or("no free port")?;
@@ -647,7 +662,7 @@ impl Workspace {
                     }
                 }
             };
-            Ok::<_, String>((plan, client, server, port))
+            Ok::<_, String>((plan, client, server, port, jdtls))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -656,8 +671,9 @@ impl Workspace {
                     return;
                 }
                 match result {
-                    Ok((plan, client, mut server, port)) => {
+                    Ok((plan, client, mut server, port, jdtls)) => {
                         let Some(s) = this.debug.session.as_mut() else { return };
+                        s.jdtls = jdtls;
                         s.plan = plan;
                         s.server_stdin = server.as_mut().and_then(|c| c.stdin.take());
                         s.server = server;
@@ -1304,6 +1320,7 @@ impl Workspace {
             Missing::Debugpy => "Installing debugpy…".into(),
             Missing::Delve => "Installing Delve…".into(),
             Missing::Netcoredbg => "Downloading netcoredbg…".into(),
+            Missing::Jdtls => "Downloading the Java language server…".into(),
             _ => "Downloading js-debug…".into(),
         });
         cx.spawn(async move |this, cx| {
@@ -1325,6 +1342,7 @@ impl Workspace {
                 Missing::JsDebug => debug::install_js_debug(&log_tx),
                 Missing::Delve => debug::install_delve(&log_tx),
                 Missing::Netcoredbg => debug::install_netcoredbg(&log_tx),
+                Missing::Jdtls => crate::java_debug::install(&log_tx),
                 _ => Ok(()),
             }
         });

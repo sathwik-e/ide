@@ -884,6 +884,10 @@ impl Workspace {
                 this.github_selftest(window, cx);
                 return;
             }
+            if restore && std::env::args().any(|a| a == "--selftest-java") {
+                this.java_selftest(window, cx);
+                return;
+            }
             if restore && std::env::args().any(|a| a == "--selftest-csharp") {
                 this.csharp_selftest(window, cx);
                 return;

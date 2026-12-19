@@ -282,6 +282,18 @@ impl LspClient {
         extra_args: &[String],
         events: smol::channel::Sender<ServerEvent>,
     ) -> Result<Arc<Self>> {
+        Self::start_with(spec, bin, root, extra_args, Value::Null, events)
+    }
+
+    /// [`Self::start`] with `initializationOptions` for the server.
+    pub fn start_with(
+        spec: &'static ServerSpec,
+        bin: &Path,
+        root: &Path,
+        extra_args: &[String],
+        init_options: Value,
+        events: smol::channel::Sender<ServerEvent>,
+    ) -> Result<Arc<Self>> {
         let mut child = crate::util::cmd(bin)
             .args(spec.args)
             .args(extra_args)
@@ -406,9 +418,7 @@ impl LspClient {
             })?;
 
         let root_uri = path_to_uri(root);
-        let init = client.request_blocking(
-            "initialize",
-            json!({
+        let mut params = json!({
                 "processId": std::process::id(),
                 "rootUri": root_uri,
                 "rootPath": root.to_string_lossy(),
@@ -466,9 +476,11 @@ impl LspClient {
                         "publishDiagnostics": { "relatedInformation": false }
                     }
                 }
-            }),
-            Duration::from_secs(30),
-        )?;
+            });
+        if !init_options.is_null() {
+            params["initializationOptions"] = init_options;
+        }
+        let init = client.request_blocking("initialize", params, Duration::from_secs(60))?;
         let _ = init;
         client.notify("initialized", json!({}))?;
         Ok(client)
@@ -489,7 +501,7 @@ impl LspClient {
         Ok(rx)
     }
 
-    fn request_blocking(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
+    pub fn request_blocking(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
         let rx = self.send_request(method, params)?;
         smol::block_on(async {
             smol::future::or(
