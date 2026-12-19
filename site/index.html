@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>QStar · a fast, quiet code editor written in Rust</title>
 <meta name="description" content="QStar is a native code editor written in Rust for macOS, Windows and Linux. Terminal, git, debugger, test runner, live preview, HTTP client and browser are built in.">
-<meta name="theme-color" content="#0b0c0f">
+<meta name="theme-color" content="#060709">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta property="og:type" content="website">
@@ -19,6 +19,7 @@
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+<canvas id="cosmos" aria-hidden="true"></canvas>
 
 <header class="nav">
   <div class="wrap nav-inner">
@@ -27,8 +28,9 @@
       <span>QStar</span>
     </a>
     <nav class="links" aria-label="Sections">
-      <a href="#inside">Inside</a>
+      <a href="#keys">Tour</a>
       <a href="#themes">Themes</a>
+      <a href="#inside">Features</a>
       <a href="#install">Install</a>
       <a href="https://github.com/sathwik-e/ide">GitHub</a>
     </nav>
@@ -41,92 +43,54 @@
 <section class="hero">
   <div class="wrap">
     <p class="eyebrow">everything from the cosmos</p>
-    <h1>A fast, quiet code editor,<br>written in Rust.</h1>
-    <p class="lede">The terminal, git, a debugger, a test runner, live preview, an HTTP client and a browser are already inside. Nothing to hunt for in a marketplace. AI stays off unless you turn it on with your own key.</p>
+    <h1>A fast, quiet code editor, <br>written in Rust.</h1>
+    <p class="lede">Everything you reach for is already inside. No extensions to hunt for, nothing to set up.</p>
     <div class="cta">
       <a class="btn" id="primary-download" href="https://github.com/sathwik-e/ide/releases/latest">Download QStar</a>
-      <a class="btn btn-ghost" href="#install">Other platforms and Homebrew</a>
+      <a class="btn btn-ghost" href="#install">All platforms</a>
     </div>
-    <p class="meta" id="release-meta">macOS 12+ · Windows 10 and 11 · Linux Mint 21+ and Ubuntu 22.04+</p>
+    <p class="meta" id="release-meta">Free · macOS · Windows · Linux</p>
   </div>
   <figure class="shot wrap-wide">
     <img src="/assets/img/editor.webp" width="2778" height="1736" alt="QStar editing a small Rust project: file list on the left, main.rs open with syntax colors, indent guides and an inline git blame line, and the program's output in the terminal below." fetchpriority="high">
   </figure>
 </section>
 
-<section id="inside" class="section">
+<section id="keys" class="section">
   <div class="wrap">
-    <div class="section-head">
-      <h2>Inside</h2>
-      <p>Each of these ships with the app and works the moment you open a folder. Shortcuts are for macOS.</p>
+    <h2 class="center">Four keys, and you know QStar.</h2>
+    <p class="sub center">Everything else is in the command palette.</p>
+    <div class="keys">
+      <article class="key">
+        <kbd class="big" data-pc="Ctrl P">⌘P</kbd>
+        <h3>Find anything</h3>
+        <p>Files, symbols, commands and line numbers, from one box.</p>
+      </article>
+      <article class="key">
+        <kbd class="big" data-pc="Ctrl R">⌘R</kbd>
+        <h3>Run anything</h3>
+        <p>About 80 languages, right in the terminal. Tests run with <kbd data-pc="Ctrl Alt Shift T">⌥⌘T</kbd>.</p>
+      </article>
+      <article class="key">
+        <kbd class="big">F5</kbd>
+        <h3>Debug</h3>
+        <p>Breakpoints, stepping and variables for Python, JavaScript, Rust and C++.</p>
+      </article>
+      <article class="key">
+        <kbd class="big" data-pc="Ctrl Shift G">⌃⇧G</kbd>
+        <h3>Ship it</h3>
+        <p>Stage, commit, switch branches and settle merge conflicts.</p>
+      </article>
     </div>
-
-    <div class="groups">
-      <div class="group">
-        <h3><span class="num">01</span> Write</h3>
-        <ul class="rows">
-          <li><div><b>Code intelligence</b><span>Completions, hover docs, live errors, find references and rename, using the language servers already on your machine.</span></div><kbd>F12</kbd></li>
-          <li><div><b>Quick fix</b><span>The server's fixes and refactorings for the line you're on.</span></div><kbd>⌘.</kbd></li>
-          <li><div><b>Multiple cursors</b><span>Select the next occurrence, or add a cursor above or below.</span></div><kbd>⌘D</kbd></li>
-          <li><div><b>Format</b><span>Prettier, plus native formatters for Rust, Python, Go, C/C++, Swift, Zig and Lua.</span></div><kbd>⇧⌥F</kbd></li>
-          <li><div><b>Go to symbol</b><span>Works instantly, with or without a language server. Breadcrumbs above the editor do the same.</span></div><kbd>⇧⌘O</kbd></li>
-          <li><div><b>Split editor</b><span>Two sides, tabs you can drag between them.</span></div><kbd>⌘\</kbd></li>
-          <li><div><b>Find in files</b><span>Across the project, respecting .gitignore.</span></div><kbd>⇧⌘F</kbd></li>
-        </ul>
-      </div>
-
-      <div class="group">
-        <h3><span class="num">02</span> Run</h3>
-        <ul class="rows">
-          <li><div><b>Run anything</b><span>About 80 languages, shebang scripts and project files, in the terminal so programs can read input.</span></div><kbd>⌘R</kbd></li>
-          <li><div><b>Run tests</b><span>The test at the cursor or the whole file: pytest, cargo test, go test, Vitest, Jest, node --test.</span></div><kbd>⌥⌘T</kbd></li>
-          <li><div><b>Debugger</b><span>Python, JavaScript and TypeScript, Rust, C and C++. Breakpoints, stepping, variables, a console.</span></div><kbd>F5</kbd></li>
-          <li><div><b>Terminal</b><span>A real terminal emulator with true color, tabs and scrollback.</span></div><kbd>⌘J</kbd></li>
-          <li><div><b>Live Server</b><span>Saving HTML or JS reloads the page; saving CSS swaps it in place.</span></div><kbd>⌥L</kbd></li>
-          <li><div><b>Browser</b><span>Desktop, iPhone, Pixel and iPad views, with the Web Inspector.</span></div><kbd>⇧⌘B</kbd></li>
-          <li><div><b>HTTP client</b><span>Methods, headers, JSON bodies, auth and history.</span></div><kbd>⌥⌘H</kbd></li>
-        </ul>
-      </div>
-
-      <div class="group">
-        <h3><span class="num">03</span> Work with others</h3>
-        <ul class="rows">
-          <li><div><b>Source control</b><span>Diffs, staging, commit, pull and push. Branches, history, stash and merge conflicts too.</span></div><kbd>⌃⇧G</kbd></li>
-          <li><div><b>Blame and gutter</b><span>Who changed a line and why, and what changed since the last commit.</span></div><kbd>⌥F5</kbd></li>
-          <li><div><b>Live Share</b><span>Send a link and edit the same files together in real time.</span></div></li>
-          <li><div><b>Remote SSH</b><span>Edit a folder on a server at local speed; terminals and Run execute there.</span></div></li>
-          <li><div><b>Dev Containers</b><span>Reopen a project inside its container, ports forwarded.</span></div></li>
-        </ul>
-      </div>
-
-      <div class="group">
-        <h3><span class="num">04</span> And also</h3>
-        <ul class="rows">
-          <li><div><b>Unreal Engine C++</b><span>Finds the engine, sets up clangd, builds and launches the editor, colors Unreal's macros.</span></div></li>
-          <li><div><b>Opens anything</b><span>PDF, images, audio and video, fonts, notebooks, CSV, Word and archives, in built-in viewers.</span></div><kbd>⌘O</kbd></li>
-          <li><div><b>Your own extensions</b><span>Write a tool in any language and it shows up in the palette and on keys.</span></div></li>
-          <li><div><b>Optional AI</b><span>Claude, ChatGPT or Gemini with your own key. Off by default; nothing is sent until you ask.</span></div><kbd>⌘I</kbd></li>
-          <li><div><b>Updates itself</b><span>Checks each release's SHA-256 before it replaces anything.</span></div></li>
-        </ul>
-      </div>
-    </div>
-
-    <div class="builtins">
-      <h3>Built in, not installed</h3>
-      <p>Native versions of the extensions people add first, each one a switch in Settings:</p>
-      <ul class="tags">
-        <li>Error Lens</li><li>Git blame</li><li>Git gutter</li><li>TODO highlight and tree</li><li>Color highlight</li><li>Bracket pair colors</li><li>Auto rename tag</li><li>Auto close tag</li><li>Path IntelliSense</li><li>Bookmarks</li><li>EditorConfig</li><li>Text tools</li>
-      </ul>
-    </div>
+    <p class="keys-note" id="keys-note">Shortcuts shown for macOS</p>
   </div>
 </section>
 
 <section id="themes" class="section">
   <div class="wrap split">
     <div class="split-text">
-      <h2>Looks the way you like</h2>
-      <p>21 built-in themes, from Orion to Cosmic Latte, and a theme editor with a color picker for every part of the window. Glass or solid windows, an accent color, your font and size, all applied as you click.</p>
-      <p>Prefer less color? <em>Minimal</em> code colors light up only comments, strings and constants.</p>
+      <h2>Make it yours.</h2>
+      <p>21 themes, a theme editor, glass or solid windows and your own accent color. Every change shows up as you click.</p>
     </div>
     <figure class="shot shot-themes">
       <img src="/assets/img/themes.webp" width="1564" height="1130" loading="lazy" alt="QStar's theme picker showing 21 theme previews, including Orion, Nebula, Aurora, Event Horizon, Quasar Light and Cosmic Latte, with accent color swatches below.">
@@ -134,56 +98,102 @@
   </div>
 </section>
 
-<section class="section native">
+<section class="section">
   <div class="wrap">
-    <div class="section-head">
-      <h2>Native, all the way down</h2>
-      <p>Built on GPUI, the GPU-accelerated UI framework from Zed. No browser engine draws the editor.</p>
-    </div>
     <dl class="facts">
-      <div><dt>Rust</dt><dd>The editor, terminal, browser and HTTP client are native parts of one app, not plugins.</dd></div>
-      <div><dt>GPU</dt><dd>Rendered through Metal on macOS, DirectX on Windows, Vulkan or OpenGL on Linux.</dd></div>
-      <div><dt>&lt;1 ms</dt><dd>Frames build in well under a millisecond, even on files over 10,000 lines.</dd></div>
-      <div><dt>5 min</dt><dd>Tabs you haven't looked at go to sleep and come back at the same cursor.</dd></div>
+      <div><dt>Rust</dt><dd>One native app, not a browser in disguise.</dd></div>
+      <div><dt>GPU</dt><dd>Drawn with Metal, DirectX or Vulkan.</dd></div>
+      <div><dt>&lt;1 ms</dt><dd>Per frame, even on 10,000-line files.</dd></div>
     </dl>
   </div>
 </section>
 
-<section id="install" class="section">
+<section id="inside" class="section">
   <div class="wrap">
-    <div class="section-head">
-      <h2>Install</h2>
-      <p id="install-version">Free. Apple silicon and Intel Macs, 64-bit Windows, and Linux on x86_64.</p>
-    </div>
+    <h2 class="center">Already inside.</h2>
+    <p class="sub center">No marketplace. Each of these works the moment you open a folder.</p>
+    <ul class="chips">
+      <li>Terminal</li><li>Debugger</li><li>Test runner</li><li>Code intelligence</li><li>Live Server</li><li>Browser with phone views</li><li>HTTP client</li><li>Markdown preview</li><li>Git and merge conflicts</li><li>Git blame</li><li>Live Share</li><li>Remote SSH</li><li>Dev Containers</li><li>Unreal Engine C++</li><li>Prettier</li><li>Error Lens</li><li>TODO tree</li><li>Bookmarks</li><li>PDF, image and video viewers</li><li>Your own extensions</li><li class="soft">AI, off until you want it</li>
+    </ul>
 
-    <div class="tabs" role="tablist" aria-label="Platform">
-      <button role="tab" id="tab-mac" aria-controls="panel-mac" aria-selected="true">macOS</button>
-      <button role="tab" id="tab-win" aria-controls="panel-win" aria-selected="false" tabindex="-1">Windows</button>
-      <button role="tab" id="tab-linux" aria-controls="panel-linux" aria-selected="false" tabindex="-1">Linux</button>
+    <details class="all">
+      <summary>See every feature and shortcut</summary>
+      <div class="groups">
+        <div class="group">
+          <h3>Write</h3>
+          <ul class="rows">
+            <li><div><b>Code intelligence</b><span>Completions, hover docs, live errors, references and rename, from the language servers on your machine.</span></div><kbd>F12</kbd></li>
+            <li><div><b>Quick fix</b><span>The server's fixes and refactorings for the line you're on.</span></div><kbd data-pc="Ctrl .">⌘.</kbd></li>
+            <li><div><b>Multiple cursors</b><span>Select the next occurrence, or add cursors above and below.</span></div><kbd data-pc="Ctrl D">⌘D</kbd></li>
+            <li><div><b>Format</b><span>Prettier, plus native formatters for Rust, Python, Go, C/C++, Swift, Zig and Lua.</span></div><kbd data-pc="Shift Alt F">⇧⌥F</kbd></li>
+            <li><div><b>Go to symbol</b><span>Instant, with or without a language server. Breadcrumbs sit above the editor.</span></div><kbd data-pc="Ctrl Shift O">⇧⌘O</kbd></li>
+            <li><div><b>Find in files</b><span>Across the project, respecting .gitignore.</span></div><kbd data-pc="Ctrl Shift F">⇧⌘F</kbd></li>
+          </ul>
+        </div>
+        <div class="group">
+          <h3>Run</h3>
+          <ul class="rows">
+            <li><div><b>Terminal</b><span>A real terminal with true color, tabs and scrollback.</span></div><kbd data-pc="Ctrl J">⌘J</kbd></li>
+            <li><div><b>Live Server</b><span>Saving HTML or JS reloads the page; CSS swaps in place.</span></div><kbd data-pc="Alt L">⌥L</kbd></li>
+            <li><div><b>Browser</b><span>Desktop, iPhone, Pixel and iPad views, with the Web Inspector.</span></div><kbd data-pc="Ctrl Shift B">⇧⌘B</kbd></li>
+            <li><div><b>HTTP client</b><span>Methods, headers, JSON bodies, auth and history.</span></div><kbd data-pc="Ctrl Alt H">⌥⌘H</kbd></li>
+            <li><div><b>Tasks</b><span>npm scripts, Cargo, Go, Make, just, docker compose and more.</span></div><kbd data-pc="Ctrl Alt R">⌥⌘R</kbd></li>
+          </ul>
+        </div>
+        <div class="group">
+          <h3>Together</h3>
+          <ul class="rows">
+            <li><div><b>Branches, history, stash</b><span>Switch or create branches, merge, browse history and stash from the palette.</span></div></li>
+            <li><div><b>Live Share</b><span>Send a link and edit the same files together in real time.</span></div></li>
+            <li><div><b>Remote SSH</b><span>Edit a server's folder at local speed; terminals and Run execute there.</span></div></li>
+            <li><div><b>Dev Containers</b><span>Reopen a project inside its container, ports forwarded.</span></div></li>
+          </ul>
+        </div>
+        <div class="group">
+          <h3>Also</h3>
+          <ul class="rows">
+            <li><div><b>Unreal Engine C++</b><span>Finds the engine, sets up clangd, builds and launches the editor.</span></div></li>
+            <li><div><b>Built-in extensions</b><span>Error Lens, Git blame and gutter, TODO tree, color and bracket highlights, auto rename and close tag, path completion, bookmarks, EditorConfig.</span></div></li>
+            <li><div><b>Optional AI</b><span>Claude, ChatGPT or Gemini with your own key. Nothing is sent until you ask.</span></div><kbd data-pc="Ctrl I">⌘I</kbd></li>
+            <li><div><b>Updates itself</b><span>Each release's SHA-256 is checked before anything is replaced.</span></div></li>
+          </ul>
+        </div>
+      </div>
+    </details>
+  </div>
+</section>
+
+<section id="install" class="section install">
+  <div class="wrap narrow">
+    <h2 class="center">Get QStar.</h2>
+    <p class="sub center" id="install-version">Free, for Mac, Windows and Linux.</p>
+
+    <div class="tabs-row">
+      <div class="tabs" role="tablist" aria-label="Platform">
+        <button role="tab" id="tab-mac" aria-controls="panel-mac" aria-selected="true">macOS</button>
+        <button role="tab" id="tab-win" aria-controls="panel-win" aria-selected="false" tabindex="-1">Windows</button>
+        <button role="tab" id="tab-linux" aria-controls="panel-linux" aria-selected="false" tabindex="-1">Linux</button>
+      </div>
     </div>
 
     <div class="panel" role="tabpanel" id="panel-mac" aria-labelledby="tab-mac">
-      <p>With <a href="https://brew.sh">Homebrew</a>, which also installs the <code>qstar</code> terminal command:</p>
       <div class="cmd"><pre><code>brew tap sathwik-e/qstar https://github.com/sathwik-e/ide
 brew trust --cask sathwik-e/qstar/qstar
 brew install --cask qstar</code></pre><button class="copy" type="button">Copy</button></div>
-      <p>Or download the universal app: <a class="dl" data-asset="macos-universal.zip" href="https://github.com/sathwik-e/ide/releases/latest">QStar for macOS (.zip)</a></p>
-      <p class="note">QStar isn't notarized by Apple, which needs a paid developer ID. Homebrew installs open normally. With the zip, macOS refuses the first launch: move QStar to Applications, try to open it once, then click <b>Open Anyway</b> in System Settings → Privacy &amp; Security.</p>
-      <p class="req">macOS 12 Monterey or later.</p>
+      <p>Or <a class="dl" data-asset="macos-universal.zip" href="https://github.com/sathwik-e/ide/releases/latest">download the app</a>. It isn't notarized by Apple, so the first time, click <b>Open Anyway</b> in System Settings → Privacy &amp; Security.</p>
+      <p class="req">macOS 12 or later · Apple silicon and Intel</p>
     </div>
 
     <div class="panel" role="tabpanel" id="panel-win" aria-labelledby="tab-win" hidden>
-      <p><a class="btn dl" data-asset="windows-x64-setup.exe" href="https://github.com/sathwik-e/ide/releases/latest">Download QStar Setup for Windows (.exe)</a></p>
-      <p>Setup installs for your account only, with no administrator prompt. It adds QStar to the Start Menu, installs the <code>qstar</code> command, and can add <b>Open with QStar</b> to the right-click menu. Prefer nothing installed? <a class="dl" data-asset="windows-x64.zip" href="https://github.com/sathwik-e/ide/releases/latest">The portable .zip</a> has the same QStar.exe.</p>
-      <p class="note">QStar.exe isn't code-signed, so the first time SmartScreen says "Windows protected your PC". Click <b>More info → Run anyway</b>.</p>
-      <p class="req">Windows 10 (1809 or later) or Windows 11, 64-bit.</p>
+      <p class="center-btn"><a class="btn dl" data-asset="windows-x64-setup.exe" href="https://github.com/sathwik-e/ide/releases/latest">Download QStar Setup</a></p>
+      <p>Installs just for you, no admin prompt. It isn't code-signed, so the first time, click <b>More info → Run anyway</b>. Prefer no installer? Get <a class="dl" data-asset="windows-x64.zip" href="https://github.com/sathwik-e/ide/releases/latest">the portable .zip</a>.</p>
+      <p class="req">Windows 10 (1809+) or 11 · 64-bit</p>
     </div>
 
     <div class="panel" role="tabpanel" id="panel-linux" aria-labelledby="tab-linux" hidden>
-      <p>One command installs QStar, and running it again updates it:</p>
       <div class="cmd"><pre><code>wget -qO- https://raw.githubusercontent.com/sathwik-e/ide/main/script/install.sh | bash</code></pre><button class="copy" type="button">Copy</button></div>
-      <p>It checks the download against its SHA-256, installs into your home folder, adds QStar to the app menu and adds the <code>qstar</code> command. It only asks for a password if a system library QStar needs is missing. Or get <a class="dl" data-asset="linux-x64.tar.gz" href="https://github.com/sathwik-e/ide/releases/latest">the .tar.gz</a>.</p>
-      <p class="req">Linux Mint 21 or later, Ubuntu 22.04 or later, x86_64.</p>
+      <p>Installs into your home folder and keeps itself up to date. Or get <a class="dl" data-asset="linux-x64.tar.gz" href="https://github.com/sathwik-e/ide/releases/latest">the .tar.gz</a>.</p>
+      <p class="req">Linux Mint 21+ · Ubuntu 22.04+ · x86_64</p>
     </div>
   </div>
 </section>
@@ -206,6 +216,7 @@ brew install --cask qstar</code></pre><button class="copy" type="button">Copy</b
   </div>
 </footer>
 
+<script src="/cosmos.js" defer></script>
 <script src="/main.js" defer></script>
 </body>
 </html>

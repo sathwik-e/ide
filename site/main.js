@@ -41,6 +41,15 @@
   var tabFor = { mac: "tab-mac", win: "tab-win", linux: "tab-linux" };
   if (tabFor[os]) select(document.getElementById(tabFor[os]), false);
 
+  // Shortcuts are written for the Mac; Windows and Linux use Ctrl, Alt, Shift.
+  if (os === "win" || os === "linux") {
+    document.querySelectorAll("kbd[data-pc]").forEach(function (k) {
+      k.textContent = k.getAttribute("data-pc").split(" ").join("+");
+    });
+    var note = document.getElementById("keys-note");
+    if (note) note.textContent = "Shortcuts shown for " + (os === "win" ? "Windows" : "Linux");
+  }
+
   // Copy buttons
   document.querySelectorAll(".copy").forEach(function (btn) {
     btn.addEventListener("click", function () {
