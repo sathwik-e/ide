@@ -51,7 +51,7 @@ fn device() -> String {
     } else if !crate::util::MAC {
         std::fs::read_to_string("/etc/hostname").ok().map(|n| n.trim().to_string())
     } else {
-        std::process::Command::new("/usr/sbin/scutil")
+        crate::util::cmd("/usr/sbin/scutil")
             .args(["--get", "ComputerName"])
             .output()
             .ok()
@@ -158,7 +158,7 @@ pub fn read_remote(dir: &Path) -> Option<Remote> {
     if !file.is_file() {
         let placeholder = dir.join(".settings.json.icloud");
         if placeholder.exists() {
-            let _ = std::process::Command::new("/usr/bin/brctl").arg("download").arg(&file).status();
+            let _ = crate::util::cmd("/usr/bin/brctl").arg("download").arg(&file).status();
         }
     }
     let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).ok()?).ok()?;

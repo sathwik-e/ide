@@ -10,7 +10,6 @@
 
 use std::{
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 
@@ -221,7 +220,7 @@ fn install_kind_for(app: &Path) -> Install {
 
 /// `CFBundleShortVersionString` of an app bundle.
 pub fn bundle_version(app: &Path) -> Option<String> {
-    let out = Command::new("/usr/libexec/PlistBuddy")
+    let out = crate::util::cmd("/usr/libexec/PlistBuddy")
         .args(["-c", "Print CFBundleShortVersionString"])
         .arg(app.join("Contents/Info.plist"))
         .output()
@@ -273,7 +272,7 @@ pub fn install_bundle(release: &Release, app: &Path) -> Result<(), String> {
         if sha256(&zip)? != expected {
             return Err("The download doesn't match the published checksum, so it wasn't installed.".into());
         }
-        let ok = Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(&zip).arg(&staging).status().is_ok_and(|s| s.success());
+        let ok = crate::util::cmd("/usr/bin/ditto").args(["-x", "-k"]).arg(&zip).arg(&staging).status().is_ok_and(|s| s.success());
         let new_app = staging.join("QStar.app");
         if !ok || !new_app.is_dir() {
             return Err("The download didn't contain QStar.app.".into());
@@ -281,7 +280,7 @@ pub fn install_bundle(release: &Release, app: &Path) -> Result<(), String> {
         if bundle_version(&new_app).as_deref() != Some(release.version.as_str()) {
             return Err(format!("The download isn't QStar {}.", release.version));
         }
-        let signed = Command::new("/usr/bin/codesign").args(["--verify", "--deep"]).arg(&new_app).status().is_ok_and(|s| s.success());
+        let signed = crate::util::cmd("/usr/bin/codesign").args(["--verify", "--deep"]).arg(&new_app).status().is_ok_and(|s| s.success());
         if !signed {
             return Err("The downloaded app's signature is broken, so it wasn't installed.".into());
         }
@@ -326,7 +325,7 @@ pub fn remove_replaced() {
 
 /// The version a QStar.exe reports.
 fn exe_version(exe: &Path) -> Option<String> {
-    let out = Command::new(exe).arg("--version").stdin(std::process::Stdio::null()).output().ok()?;
+    let out = crate::util::cmd(exe).arg("--version").stdin(std::process::Stdio::null()).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
@@ -347,7 +346,7 @@ fn note_installed_version(exe: &Path, version: &str) {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{C56906A2-AD7D-4008-B971-9F7E93DF22AD}_is1";
     let reg = || {
-        let mut c = Command::new("reg");
+        let mut c = crate::util::cmd("reg");
         c.creation_flags(CREATE_NO_WINDOW).stdin(std::process::Stdio::null());
         c
     };
@@ -380,7 +379,7 @@ fn install_exe_with(release: &Release, exe: &Path, version_of: impl Fn(&Path) ->
             .map(|root| PathBuf::from(root).join("System32").join("tar.exe"))
             .filter(|t| t.is_file())
             .unwrap_or_else(|| PathBuf::from("tar"));
-        let ok = Command::new(tar).arg("-xf").arg(&zip).arg("-C").arg(&staging).status().is_ok_and(|s| s.success());
+        let ok = crate::util::cmd(tar).arg("-xf").arg(&zip).arg("-C").arg(&staging).status().is_ok_and(|s| s.success());
         let new_exe = staging.join("QStar.exe");
         if !ok || !new_exe.is_file() {
             return Err("The download didn't contain QStar.exe.".into());
@@ -435,7 +434,7 @@ fn install_linux_with(release: &Release, dir: &Path, version_of: impl Fn(&Path) 
         if sha256(&tarball)? != expected {
             return Err("The download doesn't match the published checksum, so it wasn't installed.".into());
         }
-        let ok = Command::new("tar").arg("-xzf").arg(&tarball).arg("-C").arg(&staging).status().is_ok_and(|s| s.success());
+        let ok = crate::util::cmd("tar").arg("-xzf").arg(&tarball).arg("-C").arg(&staging).status().is_ok_and(|s| s.success());
         let new_dir = staging.join("qstar");
         if !ok || !new_dir.join("qstar").is_file() || !new_dir.join(LINUX_MARKER).is_file() {
             return Err("The download didn't contain QStar for Linux.".into());
@@ -461,7 +460,7 @@ fn install_linux_with(release: &Release, dir: &Path, version_of: impl Fn(&Path) 
 fn install_homebrew(release: &Release, brew: &Path) -> Result<(), String> {
     let prefix = brew.parent().map(|p| p.display().to_string()).unwrap_or_default();
     let run = |args: &[&str]| {
-        Command::new(brew)
+        crate::util::cmd(brew)
             .args(args)
             .env("PATH", format!("{prefix}:/usr/bin:/bin:/usr/sbin:/sbin"))
             .env("HOMEBREW_NO_AUTOREMOVE", "1")
@@ -652,7 +651,7 @@ pub fn restart(cx: &mut App) {
         // start it in its own session, apart from this one.
         let Some(dir) = running_linux_dir() else { return };
         let script = r#"i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done; kill -0 "$1" 2>/dev/null || exec setsid "$2" </dev/null >/dev/null 2>&1"#;
-        Command::new("/bin/sh")
+        crate::util::cmd("/bin/sh")
             .args(["-c", script, "qstar-relaunch", &std::process::id().to_string()])
             .arg(dir.join("qstar"))
             .stdin(std::process::Stdio::null())
@@ -663,7 +662,7 @@ pub fn restart(cx: &mut App) {
         let Some(app) = running_bundle() else { return };
         // Wait (up to a minute) for this process to exit, then open the app.
         let script = r#"i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done; kill -0 "$1" 2>/dev/null || /usr/bin/open "$2""#;
-        Command::new("/bin/sh")
+        crate::util::cmd("/bin/sh")
             .args(["-c", script, "qstar-relaunch", &std::process::id().to_string()])
             .arg(&app)
             .stdin(std::process::Stdio::null())
@@ -687,7 +686,7 @@ fn relaunch_windows(exe: &Path) -> std::io::Result<std::process::Child> {
         std::process::id(),
         crate::runner::Shell::PowerShell.quote(&exe.to_string_lossy())
     );
-    let mut cmd = Command::new("powershell.exe");
+    let mut cmd = crate::util::cmd("powershell.exe");
     cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -829,8 +828,8 @@ mod tests {
         )
         .unwrap();
         std::fs::write(app.join("Contents/MacOS/qstar"), "#!/bin/sh\necho qstar\n").unwrap();
-        Command::new("/bin/chmod").arg("755").arg(app.join("Contents/MacOS/qstar")).status().unwrap();
-        assert!(Command::new("/usr/bin/codesign").args(["--force", "--sign", "-"]).arg(&app).output().unwrap().status.success());
+        crate::util::cmd("/bin/chmod").arg("755").arg(app.join("Contents/MacOS/qstar")).status().unwrap();
+        assert!(crate::util::cmd("/usr/bin/codesign").args(["--force", "--sign", "-"]).arg(&app).output().unwrap().status.success());
         app
     }
 
@@ -859,7 +858,7 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     fn zipped(app: &Path, out: &Path) -> Vec<u8> {
-        assert!(Command::new("/usr/bin/ditto").args(["-c", "-k", "--keepParent"]).arg(app).arg(out).status().unwrap().success());
+        assert!(crate::util::cmd("/usr/bin/ditto").args(["-c", "-k", "--keepParent"]).arg(app).arg(out).status().unwrap().success());
         std::fs::read(out).unwrap()
     }
 
@@ -949,7 +948,7 @@ mod tests {
         std::fs::write(build.join(LINUX_MARKER), b"").unwrap();
         std::fs::write(build.join("qstar.png"), b"icon").unwrap();
         let tgz = dir.join("QStar-9.9.9-linux-x64.tar.gz");
-        assert!(Command::new("tar").arg("-czf").arg(&tgz).arg("-C").arg(dir.join("build")).arg("qstar").status().unwrap().success());
+        assert!(crate::util::cmd("tar").arg("-czf").arg(&tgz).arg("-C").arg(dir.join("build")).arg("qstar").status().unwrap().success());
         let sha = format!("{}  QStar-9.9.9-linux-x64.tar.gz\n", sha256(&tgz).unwrap());
         let base = serve(vec![("/tgz", std::fs::read(&tgz).unwrap()), ("/sha", sha.into_bytes()), ("/bad", format!("{}  x\n", "0".repeat(64)).into_bytes())]);
 
@@ -989,7 +988,7 @@ mod tests {
         std::fs::write(build.join("QStar.exe"), b"new program").unwrap();
         let zip_path = dir.join("QStar-9.9.9-windows-x64.zip");
         let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("tar.exe");
-        assert!(Command::new(&tar).arg("-a").arg("-cf").arg(&zip_path).arg("-C").arg(&build).arg("QStar.exe").status().unwrap().success());
+        assert!(crate::util::cmd(&tar).arg("-a").arg("-cf").arg(&zip_path).arg("-C").arg(&build).arg("QStar.exe").status().unwrap().success());
         let sha = format!("{}  QStar-9.9.9-windows-x64.zip\n", sha256(&zip_path).unwrap());
         let base = serve(vec![("/zip", std::fs::read(&zip_path).unwrap()), ("/sha", sha.into_bytes()), ("/bad", format!("{}  x\n", "0".repeat(64)).into_bytes())]);
 
@@ -998,7 +997,7 @@ mod tests {
         let exe = installed.join("QStar.exe");
         let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
         std::fs::copy(system.join("PING.EXE"), &exe).unwrap();
-        let mut running = Command::new(&exe).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut running = crate::util::cmd(&exe).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
         let version_of = |p: &Path| Some(if std::fs::read(p).ok()? == b"new program" { "9.9.9".to_string() } else { "0.1.0".to_string() });
 
         // A wrong checksum or version leaves the program alone.

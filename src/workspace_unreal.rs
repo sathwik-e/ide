@@ -567,7 +567,7 @@ impl Drop for EditorGuard {
 }
 
 fn alive(pid: u32) -> bool {
-    std::process::Command::new("kill").args(["-0", &pid.to_string()]).status().map(|s| s.success()).unwrap_or(false)
+    crate::util::cmd("kill").args(["-0", &pid.to_string()]).status().map(|s| s.success()).unwrap_or(false)
 }
 
 impl Workspace {
@@ -807,7 +807,7 @@ impl Workspace {
                 }
             });
             let headless = ["-nullrhi", "-nosplash", "-unattended", "-nosound", "-NoLiveCoding"].map(String::from);
-            let editor = std::process::Command::new(engine.editor(unreal::Host::THIS))
+            let editor = crate::util::cmd(engine.editor(unreal::Host::THIS))
                 .arg(&uproject)
                 .args(&headless)
                 .stdout(std::process::Stdio::null())
@@ -915,7 +915,7 @@ impl Workspace {
             report.push((opened.len() == 1 && opened[0].name == "UnrealEditor" && new_terminal, format!("Unreal: Launch Editor opens the editor on QGame.uproject from a terminal ({opened:?})")));
             wait(5000).await;
             for p in &opened {
-                let _ = std::process::Command::new("kill").arg(p.pid.to_string()).status();
+                let _ = crate::util::cmd("kill").arg(p.pid.to_string()).status();
             }
             for _ in 0..60 {
                 if opened.iter().all(|p| !alive(p.pid)) {
@@ -924,7 +924,7 @@ impl Workspace {
                 wait(500).await;
             }
             for p in opened.iter().filter(|p| alive(p.pid)) {
-                let _ = std::process::Command::new("kill").args(["-9", &p.pid.to_string()]).status();
+                let _ = crate::util::cmd("kill").args(["-9", &p.pid.to_string()]).status();
             }
 
             let (dispatched, result, took) = run(&this, cx, Box::new(GenerateProjectFiles), 600).await;

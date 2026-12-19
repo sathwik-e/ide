@@ -41,6 +41,16 @@ impl Workspace {
             let separate = !left.read_with(cx, |t, _| t.text()).contains("QSTAR_RIGHT_SIDE");
             report.push((ran && separate, "each side is its own shell".into()));
 
+            // Programs in the terminal get signals (Ctrl-C works).
+            // (A shell drops the rest of a line whose program Ctrl-C ended,
+            // so the marker is a command of its own.)
+            let _ = cx.update(|_, cx| left.update(cx, |t, _| t.run("sh -c 'kill -INT $$; echo SURV\"\"IVED'", false)));
+            smol::Timer::after(Duration::from_millis(800)).await;
+            let _ = cx.update(|_, cx| left.update(cx, |t, _| t.run("echo SIG\"\"DONE", false)));
+            let done = until(&this, cx, 10, |_, cx| left.read(cx).text().contains("SIGDONE")).await;
+            let survived = left.read_with(cx, |t, _| t.text()).contains("SURVIVED");
+            report.push((done && !survived, format!("programs in the terminal get signals: Ctrl-C works (done {done}, survived {survived})")));
+
             // Choosing the left one keeps both on screen.
             let _ = this.update(cx, |w, cx| {
                 w.active_terminal = 0;

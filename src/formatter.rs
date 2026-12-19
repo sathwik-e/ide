@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     io::Write,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
@@ -144,7 +144,7 @@ pub fn formatter_name(path: &Path) -> Option<String> {
 /// Format `text` as the file at `path`. Blocking: call from a background task.
 pub fn format(path: &Path, text: &str) -> Result<String, String> {
     let (bin, args) = formatter_for(path).ok_or("No formatter for this file type")?;
-    let mut child = Command::new(&bin)
+    let mut child = crate::util::cmd(&bin)
         .args(&args)
         .current_dir(path.parent().unwrap_or(Path::new(".")))
         .env("PATH", crate::util::login_path())

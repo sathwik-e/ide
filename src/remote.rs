@@ -261,7 +261,7 @@ fn ssh_line(args: Vec<String>) -> String {
 pub fn resolve(host: &str, port: Option<u16>, dir: &str) -> Result<String, String> {
     let dir = if dir.trim().is_empty() { "~" } else { dir.trim() };
     let script = format!("cd {} && pwd", quote_remote_path(dir));
-    let out = run(Command::new(ssh_bin()).args(ssh_args(host, port, true)).arg(script))?;
+    let out = run(crate::util::cmd(ssh_bin()).args(ssh_args(host, port, true)).arg(script))?;
     out.lines()
         .map(str::trim)
         .rfind(|l| l.starts_with('/'))
@@ -376,7 +376,7 @@ impl SshTarget {
         // that need no quoting either way.
         let rsync = crate::formatter::find_tool("rsync").filter(|_| self.simple_path());
         if let Some(rsync) = rsync {
-            let mut cmd = Command::new(rsync);
+            let mut cmd = crate::util::cmd(rsync);
             cmd.args(["-az", "--delete", "-e", &rsync_shell(self.port)]);
             for x in exclude {
                 cmd.arg(format!("--exclude={x}"));
@@ -392,7 +392,7 @@ impl SshTarget {
         // No rsync on one side: stream a tarball instead.
         let excludes: String = exclude.iter().map(|x| format!(" --exclude={}", sh_quote(x))).collect();
         let script = format!("tar -C {} -czf -{excludes} .", sh_quote(&self.remote_dir));
-        let mut ssh = Command::new(ssh_bin())
+        let mut ssh = crate::util::cmd(ssh_bin())
             .args(ssh_args(&self.host, self.port, true))
             .arg(script)
             .stdin(Stdio::null())
@@ -401,7 +401,7 @@ impl SshTarget {
             .spawn()
             .map_err(|e| e.to_string())?;
         let stdout = ssh.stdout.take().ok_or("no output from ssh")?;
-        let tar = Command::new("tar")
+        let tar = crate::util::cmd("tar")
             .args(["-xzf", "-", "-C"])
             .arg(&self.mirror)
             .stdin(stdout)
@@ -423,7 +423,7 @@ impl SshTarget {
         let data = std::fs::read(local).map_err(|e| e.to_string())?;
         // Through sh, whatever the login shell is (fish can't run it).
         let script = format!("sh -c {}", sh_quote(&upload_script(&remote, data.len())));
-        let mut child = Command::new(ssh_bin())
+        let mut child = crate::util::cmd(ssh_bin())
             .args(ssh_args(&self.host, self.port, true))
             .arg(script)
             .stdin(Stdio::piped())
@@ -444,7 +444,7 @@ impl SshTarget {
 
     /// Run a POSIX `sh` script on the server. Blocking.
     fn run_sh(&self, script: &str) -> Result<String, String> {
-        run(Command::new(ssh_bin()).args(ssh_args(&self.host, self.port, true)).arg(format!("sh -c {}", sh_quote(script))).stdin(Stdio::null()))
+        run(crate::util::cmd(ssh_bin()).args(ssh_args(&self.host, self.port, true)).arg(format!("sh -c {}", sh_quote(script))).stdin(Stdio::null()))
     }
 
     /// A file or folder was renamed (or moved) in the mirror: do the same
@@ -486,7 +486,7 @@ impl SshTarget {
 
     fn push_tree(&self, exclude: &[String]) -> Result<(), String> {
         if let Some(rsync) = crate::formatter::find_tool("rsync").filter(|_| self.simple_path()) {
-            let mut cmd = Command::new(rsync);
+            let mut cmd = crate::util::cmd(rsync);
             cmd.args(["-az", "-e", &rsync_shell(self.port)]);
             for x in exclude {
                 cmd.arg(format!("--exclude={x}"));
@@ -499,7 +499,7 @@ impl SshTarget {
                 Err(_) => {}
             }
         }
-        let mut tar = Command::new("tar");
+        let mut tar = crate::util::cmd("tar");
         tar.arg("-C").arg(&self.mirror).arg("-czf").arg("-");
         for x in exclude {
             tar.arg(format!("--exclude={x}"));
@@ -507,7 +507,7 @@ impl SshTarget {
         let mut tar = tar.arg(".").stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
         let stdout = tar.stdout.take().ok_or("tar produced no output")?;
         let script = format!("mkdir -p {0} && tar -C {0} -xzf -", sh_quote(&self.remote_dir));
-        let out = Command::new(ssh_bin())
+        let out = crate::util::cmd(ssh_bin())
             .args(ssh_args(&self.host, self.port, true))
             .arg(script)
             .stdin(stdout)
@@ -649,7 +649,7 @@ mod tests {
     #[cfg(unix)]
     fn run_upload(shell: &str, remote: &Path, data: &[u8], claimed: usize) -> std::process::Output {
         let script = format!("sh -c {}", sh_quote(&upload_script(&remote.to_string_lossy(), claimed)));
-        let mut child = Command::new(shell)
+        let mut child = crate::util::cmd(shell)
             .arg("-c")
             .arg(script)
             .stdin(Stdio::piped())
@@ -744,7 +744,7 @@ mod tests {
         }
         // ssh accepts the options as QStar passes them (-G only prints the
         // resulting config; nothing connects).
-        let out = Command::new(ssh_bin()).arg("-G").args(ssh_args("qstar-test-host", Some(2222), true)).output().unwrap();
+        let out = crate::util::cmd(ssh_bin()).arg("-G").args(ssh_args("qstar-test-host", Some(2222), true)).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let cfg = String::from_utf8_lossy(&out.stdout).to_lowercase();
         let dir = path.trim_end_matches("%C").to_lowercase();
@@ -763,7 +763,7 @@ mod tests {
         std::fs::write(proj.join("src/a b.txt"), "a").unwrap();
         std::fs::write(proj.join("taken.txt"), "t").unwrap();
         let sh = |script: String| {
-            let out = Command::new("sh").arg("-c").arg(script).env("HOME", &base).env_remove("XDG_DATA_HOME").output().unwrap();
+            let out = crate::util::cmd("sh").arg("-c").arg(script).env("HOME", &base).env_remove("XDG_DATA_HOME").output().unwrap();
             (out.status.success(), String::from_utf8_lossy(&out.stderr).to_string())
         };
         let p = |rel: &str| proj.join(rel).to_string_lossy().to_string();
@@ -844,11 +844,11 @@ mod tests {
         let t = SshTarget { host: "h".into(), port: None, remote_dir: "/srv/it's here".into(), mirror: PathBuf::from("/m") };
         let line = t.run_line(None, "echo \"$HOME\" 'x y'");
         let script = line.rsplit_once(" h ").unwrap().1;
-        let out = Command::new("sh").arg("-c").arg(format!("printf %s {script}")).output().unwrap();
+        let out = crate::util::cmd("sh").arg("-c").arg(format!("printf %s {script}")).output().unwrap();
         let got = String::from_utf8(out.stdout).unwrap();
         assert!(got.starts_with("exec \"${SHELL:-/bin/sh}\" -lc "), "{got}");
         // And the inner -lc argument decodes to the intended command.
-        let inner = Command::new("sh").arg("-c").arg(format!("set -- {}; printf %s \"$3\"", got.trim_start_matches("exec "))).output().unwrap();
+        let inner = crate::util::cmd("sh").arg("-c").arg(format!("set -- {}; printf %s \"$3\"", got.trim_start_matches("exec "))).output().unwrap();
         assert_eq!(String::from_utf8(inner.stdout).unwrap(), "cd '/srv/it'\\''s here' && echo \"$HOME\" 'x y'");
     }
 
@@ -863,7 +863,7 @@ mod tests {
             "rm -rf {0} && mkdir -p {0}/src {0}/node_modules/x && printf 'print(\"hi from server\")\\n' > {0}/src/app.py && echo junk > {0}/node_modules/x/a",
             sh_quote(&remote_root)
         );
-        run(Command::new(ssh_bin()).args(ssh_args(&host, port, true)).arg(setup)).unwrap();
+        run(crate::util::cmd(ssh_bin()).args(ssh_args(&host, port, true)).arg(setup)).unwrap();
 
         let abs = resolve(&host, port, &remote_root).unwrap();
         assert_eq!(abs, remote_root);
@@ -883,22 +883,22 @@ mod tests {
         std::fs::write(mirror.join("new dir/it's.txt"), "saved locally\n").unwrap();
         t.push_file(&mirror.join("new dir/it's.txt")).unwrap();
         let cat = format!("cat {}", sh_quote(&format!("{abs}/new dir/it's.txt")));
-        let got = run(Command::new(ssh_bin()).args(ssh_args(&host, port, true)).arg(cat)).unwrap();
+        let got = run(crate::util::cmd(ssh_bin()).args(ssh_args(&host, port, true)).arg(cat)).unwrap();
         assert_eq!(got, "saved locally\n");
 
         std::fs::write(mirror.join("bulk.txt"), "bulk\n").unwrap();
         t.push_all(&["node_modules".into()]).unwrap();
-        let got = run(Command::new(ssh_bin()).args(ssh_args(&host, port, true)).arg(format!("cat {}", sh_quote(&format!("{abs}/bulk.txt"))))).unwrap();
+        let got = run(crate::util::cmd(ssh_bin()).args(ssh_args(&host, port, true)).arg(format!("cat {}", sh_quote(&format!("{abs}/bulk.txt"))))).unwrap();
         assert_eq!(got, "bulk\n");
 
         // Run executes on the server, with the mirror path swapped for the remote one.
         let line = t.run_line(Some(&mirror.join("src")), &format!("cat '{}' && pwd", mirror.join("src/app.py").display()));
-        let out = Command::new("sh").arg("-c").arg(&line).output().unwrap();
+        let out = crate::util::cmd("sh").arg("-c").arg(&line).output().unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(stdout.contains("hi from server"), "{stdout} / {}", String::from_utf8_lossy(&out.stderr));
         assert!(stdout.contains(&format!("{abs}/src")), "{stdout}");
 
-        let _ = run(Command::new(ssh_bin()).args(ssh_args(&host, port, true)).arg(format!("rm -rf {}", sh_quote(&abs))));
+        let _ = run(crate::util::cmd(ssh_bin()).args(ssh_args(&host, port, true)).arg(format!("rm -rf {}", sh_quote(&abs))));
         let _ = std::fs::remove_dir_all(&mirror);
     }
 

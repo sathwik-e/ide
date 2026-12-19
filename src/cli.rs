@@ -232,7 +232,7 @@ fn run_as_admin(command: &str, prompt: &str) -> Result<(), String> {
         applescript_quote(command),
         applescript_quote(prompt)
     );
-    let out = std::process::Command::new("osascript").args(["-e", &script]).output().map_err(|e| e.to_string())?;
+    let out = crate::util::cmd("osascript").args(["-e", &script]).output().map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(())
     } else {
@@ -353,7 +353,7 @@ mod tests {
         let target = dir.join("bin").join("qstar");
         assert_eq!(install_script(&target, &linux_script(&exe)).unwrap(), target);
         assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755);
-        let run = |args: &[&str]| std::process::Command::new(&target).args(args).current_dir(&dir).output().unwrap();
+        let run = |args: &[&str]| crate::util::cmd(&target).args(args).current_dir(&dir).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&run(&["-v"]).stdout).trim(), "9.9.9");
         assert!(String::from_utf8_lossy(&run(&["--help"]).stdout).contains("Usage: qstar"));
         assert!(run(&["-n", "a b.txt:3"]).status.success());
@@ -406,7 +406,7 @@ mod tests {
         std::fs::create_dir_all(&work).unwrap();
         std::fs::write(work.join("main.rs"), "").unwrap();
         let run = |args: &[&str]| {
-            let out = std::process::Command::new("/bin/sh")
+            let out = crate::util::cmd("/bin/sh")
                 .arg(&target)
                 .args(args)
                 .current_dir(&work)
@@ -433,7 +433,7 @@ mod tests {
         std::fs::set_permissions(res.join("qstar"), std::fs::Permissions::from_mode(0o755)).unwrap();
         let link = dir.join("bin/qstar-linked");
         std::os::unix::fs::symlink(res.join("qstar"), &link).unwrap();
-        let out = std::process::Command::new(&link)
+        let out = crate::util::cmd(&link)
             .arg(".")
             .current_dir(&work)
             .env("PATH", format!("{}:/usr/bin:/bin", stub.display()))
@@ -448,7 +448,7 @@ mod tests {
         std::fs::create_dir_all(&odd).unwrap();
         let odd_target = dir.join("bin/qstar-odd");
         install_to(&odd_target, &odd, false).unwrap();
-        let out = std::process::Command::new("/bin/sh")
+        let out = crate::util::cmd("/bin/sh")
             .arg(&odd_target)
             .current_dir(&work)
             .env("PATH", format!("{}:/usr/bin:/bin", stub.display()))
@@ -470,12 +470,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let python = crate::formatter::find_tool("python").expect("python on the Windows runner");
         let link = dir.join("tools with space");
-        let made = std::process::Command::new("cmd").arg("/c").arg("mklink").arg("/J").arg(&link).arg(python.parent().unwrap()).output().unwrap();
+        let made = crate::util::cmd("cmd").arg("/c").arg("mklink").arg("/J").arg(&link).arg(python.parent().unwrap()).output().unwrap();
         assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stdout));
         let exe = link.join(python.file_name().unwrap());
         let target = dir.join("bin").join("qstar.cmd");
         assert_eq!(install_windows(&target, &exe).unwrap(), target);
-        let run = |args: &[&str]| std::process::Command::new("cmd").arg("/c").arg(&target).args(args).output().unwrap();
+        let run = |args: &[&str]| crate::util::cmd("cmd").arg("/c").arg(&target).args(args).output().unwrap();
         let help = run(&["--help"]);
         assert!(String::from_utf8_lossy(&help.stdout).contains("Usage: qstar"));
         let version = run(&["-v"]);
@@ -487,7 +487,7 @@ mod tests {
         let gone = run(&["."]);
         assert_eq!(gone.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&gone.stderr).contains("isn't at"), "{:?}", gone);
-        let _ = std::process::Command::new("cmd").arg("/c").arg("rmdir").arg(&link).status();
+        let _ = crate::util::cmd("cmd").arg("/c").arg("rmdir").arg(&link).status();
         let _ = std::fs::remove_dir_all(dir);
     }
 }

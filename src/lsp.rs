@@ -8,7 +8,7 @@ use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Child, ChildStdin, Stdio},
     rc::Rc,
     str::FromStr,
     sync::{
@@ -119,7 +119,7 @@ fn find_on_path(bin: &str) -> Option<PathBuf> {
             // rustup installs a rust-analyzer proxy even when the component
             // isn't installed; make sure it actually runs.
             if bin == "rust-analyzer" {
-                let ok = Command::new(&candidate)
+                let ok = crate::util::cmd(&candidate)
                     .arg("--version")
                     .env("PATH", crate::util::login_path())
                     .stdout(Stdio::null())
@@ -136,7 +136,7 @@ fn find_on_path(bin: &str) -> Option<PathBuf> {
     }
     // Xcode ships clangd and sourcekit-lsp.
     if matches!(bin, "clangd" | "sourcekit-lsp") {
-        let out = Command::new("/usr/bin/xcrun").args(["--find", bin]).output().ok()?;
+        let out = crate::util::cmd("/usr/bin/xcrun").args(["--find", bin]).output().ok()?;
         if out.status.success() {
             let p = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
             if p.is_file() {
@@ -282,7 +282,7 @@ impl LspClient {
         extra_args: &[String],
         events: smol::channel::Sender<ServerEvent>,
     ) -> Result<Arc<Self>> {
-        let mut child = Command::new(bin)
+        let mut child = crate::util::cmd(bin)
             .args(spec.args)
             .args(extra_args)
             .current_dir(root)

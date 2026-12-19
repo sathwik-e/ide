@@ -5,7 +5,7 @@
 use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{Child, ChildStdin, ChildStdout, Stdio},
     sync::{Arc, Mutex},
 };
 
@@ -121,7 +121,7 @@ impl Kernel {
     }
 
     pub fn start(python: &Path, cwd: &Path) -> std::io::Result<Self> {
-        let mut child = Command::new(python)
+        let mut child = crate::util::cmd(python)
             .args(["-u", "-c", DRIVER])
             .current_dir(cwd)
             .env("MPLBACKEND", "Agg")

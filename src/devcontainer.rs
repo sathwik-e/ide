@@ -11,7 +11,7 @@ use std::{
     collections::{BTreeMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 use serde_json::Value;
@@ -528,7 +528,7 @@ pub fn docker_bin() -> Option<PathBuf> {
 
 fn docker(docker: &Path, args: &[String], log: &mut String) -> Result<String, String> {
     log.push_str(&format!("$ docker {}\n", args.join(" ")));
-    let out = Command::new(docker).args(args).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    let out = crate::util::cmd(docker).args(args).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     log.push_str(&stdout);
@@ -544,7 +544,7 @@ fn docker(docker: &Path, args: &[String], log: &mut String) -> Result<String, St
 
 /// Whether the container exists and whether it's running.
 fn state(docker_path: &Path, name: &str) -> Option<bool> {
-    let out = Command::new(docker_path)
+    let out = crate::util::cmd(docker_path)
         .args(["inspect", "-f", "{{.State.Running}}", name])
         .stdin(Stdio::null())
         .output()
@@ -576,7 +576,7 @@ pub fn up(docker_path: &Path, dc: &DevContainer, root: &Path, rebuild: bool, log
     if let Some(args) = build_args(dc, root) {
         docker(docker_path, &args, log)?;
     } else if let Some(image) = &dc.image {
-        let have = Command::new(docker_path)
+        let have = crate::util::cmd(docker_path)
             .args(["image", "inspect", image])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -611,7 +611,7 @@ fn check_mount(docker_path: &Path, dc: &DevContainer, root: &Path, name: &str, l
     };
     let inside = format!("{}/{probe}", dc.workspace_folder.trim_end_matches('/'));
     log.push_str(&format!("$ docker exec -u 0 {name} test -e {}\n", sh_quote(&inside)));
-    let status = Command::new(docker_path)
+    let status = crate::util::cmd(docker_path)
         .args(["exec", "-u", "0", name, "/bin/sh", "-c", "test -e \"$1\"", "sh", &inside])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -622,7 +622,7 @@ fn check_mount(docker_path: &Path, dc: &DevContainer, root: &Path, name: &str, l
     if status.ok().and_then(|s| s.code()) != Some(1) {
         return Ok(());
     }
-    let engine = Command::new(docker_path)
+    let engine = crate::util::cmd(docker_path)
         .args(["info", "--format", "{{.Name}}"])
         .stdin(Stdio::null())
         .output()
@@ -832,7 +832,7 @@ mod tests {
         // The same command line QStar types, minus the TTY.
         let line = exec_line(&docker_path, &dc, &name, &dc.workspace_folder, Some("sh hello.sh && pwd"))
             .replace(" exec -it ", " exec -i ");
-        let out = Command::new("sh").arg("-c").arg(&line).output().unwrap();
+        let out = crate::util::cmd("sh").arg("-c").arg(&line).output().unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(stdout.contains("hello from 3.20"), "{stdout} {}", String::from_utf8_lossy(&out.stderr));
         assert!(stdout.contains("as dev with hi"), "{stdout}");
@@ -841,20 +841,20 @@ mod tests {
         // Edits on the Mac side show up in the container at once (bind mount).
         std::fs::write(root.join("new.txt"), "live").unwrap();
         let cat = exec_line(&docker_path, &dc, &name, &dc.workspace_folder, Some("cat new.txt")).replace(" exec -it ", " exec -i ");
-        let out = Command::new("sh").arg("-c").arg(&cat).output().unwrap();
+        let out = crate::util::cmd("sh").arg("-c").arg(&cat).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "live");
 
         stop(&docker_path, &root).unwrap();
         assert!(!up(&docker_path, &dc, &root, false, &mut log).unwrap(), "a stopped container is restarted, not recreated");
         assert!(up(&docker_path, &dc, &root, true, &mut log).unwrap(), "rebuild recreates");
 
-        let _ = Command::new(&docker_path).args(["rm", "-f", &name]).output();
-        let _ = Command::new(&docker_path).args(["rmi", "-f", &format!("{name}-image")]).output();
+        let _ = crate::util::cmd(&docker_path).args(["rm", "-f", &name]).output();
+        let _ = crate::util::cmd(&docker_path).args(["rmi", "-f", &format!("{name}-image")]).output();
         let _ = std::fs::remove_dir_all(&root);
 
         // Colima doesn't share the system temp folder: a project there must
         // be reported, not opened as an empty folder, and leave no container.
-        let engine = Command::new(&docker_path).args(["info", "--format", "{{.Name}}"]).output().unwrap();
+        let engine = crate::util::cmd(&docker_path).args(["info", "--format", "{{.Name}}"]).output().unwrap();
         if String::from_utf8_lossy(&engine.stdout).trim().starts_with("colima") {
             let root = std::env::temp_dir().join(format!("qstar dc unshared {}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);

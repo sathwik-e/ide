@@ -69,7 +69,7 @@ pub struct Status {
 /// and paths taken literally (`GIT_LITERAL_PATHSPECS`): discarding a file
 /// named `*` must discard that file, not every file.
 fn base(dir: &Path) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::util::cmd("git");
     cmd.current_dir(dir)
         .env("PATH", crate::util::login_path())
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -1248,7 +1248,7 @@ global\0filter.mine.clean\nz\0local\0filter.flag\0";
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git").args(args).current_dir(&repo).output().unwrap();
+            let out = crate::util::cmd("git").args(args).current_dir(&repo).output().unwrap();
             assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         };
         git(&["init", "-q"]);
@@ -1338,7 +1338,7 @@ global\0filter.mine.clean\nz\0local\0filter.flag\0";
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let git = |at: &std::path::Path, args: &[&str]| {
-            let out = std::process::Command::new("git")
+            let out = crate::util::cmd("git")
                 .args(["-c", "user.email=t@t", "-c", "user.name=t", "-c", "protocol.file.allow=always"])
                 .args(args)
                 .current_dir(at)

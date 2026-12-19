@@ -617,7 +617,7 @@ fn is_executable(path: &Path) -> bool {
 /// is installed from there.
 fn is_placeholder(tool: &str, found: &Path) -> bool {
     if cfg!(target_os = "macos") && matches!(tool, "java" | "javac") {
-        return !std::process::Command::new("/usr/libexec/java_home")
+        return !crate::util::cmd("/usr/libexec/java_home")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
@@ -846,7 +846,7 @@ mod tests {
         {
             std::fs::write(&script, "#!/usr/bin/env -S QSTAR_T=ok sh\necho \"$QSTAR_T\"\n").unwrap();
             let cmd = posix(&script, &none()).unwrap();
-            let out = std::process::Command::new("/bin/sh").args(["-c", &cmd]).output().unwrap();
+            let out = crate::util::cmd("/bin/sh").args(["-c", &cmd]).output().unwrap();
             assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ok", "{cmd}");
         }
         let _ = std::fs::remove_dir_all(dir);
@@ -876,7 +876,7 @@ mod tests {
         let remote = for_remote(&script, local);
         assert!(remote.starts_with("sh -c "), "{remote}");
         let run = |path: &Path| {
-            let out = std::process::Command::new("/bin/sh").env("PATH", path).args(["-c", &remote]).output().unwrap();
+            let out = crate::util::cmd("/bin/sh").env("PATH", path).args(["-c", &remote]).output().unwrap();
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
         assert_eq!(run(&bin), format!("bash ran {}", script.display()));
@@ -1066,7 +1066,7 @@ mod real_runs {
             if tool_missing {
                 continue;
             }
-            let out = std::process::Command::new("/bin/bash")
+            let out = crate::util::cmd("/bin/bash")
                 .args(["-c", &cmd])
                 .env("PATH", crate::util::login_path())
                 .output()
@@ -1099,7 +1099,7 @@ pub(crate) mod windows_runs {
         use base64::Engine as _;
         let utf16: Vec<u8> = line.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
         let encoded = base64::engine::general_purpose::STANDARD.encode(utf16);
-        let out = std::process::Command::new("powershell.exe")
+        let out = crate::util::cmd("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encoded])
             .current_dir(cwd)
             .output()

@@ -1048,7 +1048,7 @@ impl Workspace {
         w(".editorconfig", "root = true\n[*.rs]\nindent_style = tab\n");
         w("assets/logo.png", "");
         let git = |args: &[&str]| {
-            std::process::Command::new("git").args(args).current_dir(&dir).output().map(|o| o.status.success()).unwrap_or(false)
+            crate::util::cmd("git").args(args).current_dir(&dir).output().map(|o| o.status.success()).unwrap_or(false)
         };
         let _ = git(&["init", "-q"]) && git(&["add", "."]) && git(&["-c", "user.name=QStar Test", "-c", "user.email=qstar@test", "commit", "-qm", "first commit"]);
 

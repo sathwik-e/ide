@@ -7,7 +7,6 @@
 use std::{
     borrow::Cow,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use wry::http::{Request, Response, header};
@@ -266,7 +265,7 @@ fn open_link(path: &Path) -> String {
 
 fn word(path: &Path, p: &Palette) -> String {
     let name = file_name(path);
-    let out = Command::new("/usr/bin/textutil")
+    let out = crate::util::cmd("/usr/bin/textutil")
         .args(["-convert", "html", "-stdout", "-noload"])
         .arg(path)
         .output();
@@ -300,7 +299,7 @@ fn office(path: &Path, p: &Palette) -> String {
     let name = file_name(path);
     let dir = std::env::temp_dir().join("qstar-previews");
     let _ = std::fs::create_dir_all(&dir);
-    let _ = Command::new("/usr/bin/qlmanage")
+    let _ = crate::util::cmd("/usr/bin/qlmanage")
         .args(["-t", "-s", "1600", "-o"])
         .arg(&dir)
         .arg(path)
@@ -334,15 +333,15 @@ fn archive(path: &Path, p: &Palette) -> String {
     let lower = name.to_ascii_lowercase();
     let zip_like = [".zip", ".jar", ".war", ".ear", ".apk", ".ipa", ".aar", ".whl"].iter().any(|e| lower.ends_with(e));
     let out = if zip_like {
-        Command::new("/usr/bin/unzip").arg("-l").arg(path).output()
+        crate::util::cmd("/usr/bin/unzip").arg("-l").arg(path).output()
     } else if lower.ends_with(".7z") || lower.ends_with(".rar") {
-        Command::new("/usr/bin/env")
+        crate::util::cmd("/usr/bin/env")
             .args(["7z", "l"])
             .arg(path)
             .env("PATH", crate::util::login_path())
             .output()
     } else {
-        Command::new("/usr/bin/tar").arg("-tvf").arg(path).output()
+        crate::util::cmd("/usr/bin/tar").arg("-tvf").arg(path).output()
     };
     let listing = match out {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),

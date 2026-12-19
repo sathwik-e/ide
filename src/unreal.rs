@@ -337,7 +337,7 @@ fn registry_builds() -> Vec<(String, PathBuf)> {
     if !cfg!(windows) {
         return Vec::new();
     }
-    let mut cmd = std::process::Command::new("reg");
+    let mut cmd = crate::util::cmd("reg");
     cmd.args(["query", r"HKCU\Software\Epic Games\Unreal Engine\Builds"]);
     no_window(&mut cmd);
     cmd.output().ok().map(|o| parse_reg_query(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
@@ -908,7 +908,7 @@ pub fn parse_tasklist(text: &str) -> Vec<Process> {
 /// The processes running now.
 pub fn processes() -> Vec<Process> {
     let run = |args: &[&str], program: &str| {
-        let mut cmd = std::process::Command::new(program);
+        let mut cmd = crate::util::cmd(program);
         cmd.args(args);
         no_window(&mut cmd);
         cmd.output().ok().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default()
@@ -1423,7 +1423,7 @@ mod tests {
         assert_eq!(find_engine(&project.association, &dir, &places).unwrap(), engine);
         std::fs::create_dir_all(project.ubt_database().parent().unwrap()).unwrap();
         let cmd = clang_database(&engine, &project, "QGameEditor", Host::THIS);
-        let status = std::process::Command::new(&cmd.program).args(&cmd.args).current_dir(&dir).stdout(std::process::Stdio::null()).status().unwrap();
+        let status = crate::util::cmd(&cmd.program).args(&cmd.args).current_dir(&dir).stdout(std::process::Stdio::null()).status().unwrap();
         assert!(status.success(), "UnrealBuildTool failed; see {}", project.build_log().display());
         let ubt_db = std::fs::read_to_string(project.ubt_database()).expect("UnrealBuildTool wrote its database");
         assert!(ubt_db.contains("Spinner.cpp") && ubt_db.contains(".rsp"), "{ubt_db}");
@@ -1440,7 +1440,7 @@ mod tests {
             .collect();
         assert!(!referenced.is_empty() && referenced.iter().all(|p| p.is_file()));
         let clean = ubt(&engine, &project, "QGameEditor", Action::Clean, Host::THIS);
-        let status = std::process::Command::new(&clean.program).args(&clean.args).current_dir(&dir).stdout(std::process::Stdio::null()).status().unwrap();
+        let status = crate::util::cmd(&clean.program).args(&clean.args).current_dir(&dir).stdout(std::process::Stdio::null()).status().unwrap();
         assert!(status.success(), "Clean failed; see {}", project.build_log().display());
         let left: Vec<_> = referenced.iter().filter(|p| p.exists()).collect();
         assert!(left.is_empty(), "Clean left {left:?}");

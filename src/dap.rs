@@ -10,7 +10,7 @@ use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicI64, Ordering},
@@ -109,7 +109,7 @@ impl Client {
         events: smol::channel::Sender<(u64, Incoming)>,
         log: smol::channel::Sender<String>,
     ) -> anyhow::Result<Arc<Self>> {
-        let mut cmd = Command::new(program);
+        let mut cmd = crate::util::cmd(program);
         cmd.args(args)
             .env("PATH", crate::util::login_path())
             .stdin(Stdio::piped())

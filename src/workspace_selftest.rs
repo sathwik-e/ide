@@ -50,7 +50,7 @@ impl Workspace {
         w("app.py", APP_PY);
         w("app.js", APP_JS);
         w("app.ts", APP_TS);
-        let git = |args: &[&str]| std::process::Command::new("git").args(args).current_dir(&dir).output().map(|o| o.status.success()).unwrap_or(false);
+        let git = |args: &[&str]| crate::util::cmd("git").args(args).current_dir(&dir).output().map(|o| o.status.success()).unwrap_or(false);
         let _ = git(&["init", "-q"]) && git(&["add", "."]) && git(&["-c", "user.name=QStar Test", "-c", "user.email=qstar@test", "commit", "-qm", "first"]);
         self.set_root(Some(dir.clone()), window, cx);
 
@@ -281,7 +281,7 @@ impl Workspace {
             let stopped = wait_for(&this, cx, 60, |this| paused_at(this).is_some()).await;
             let _ = this.update_in(cx, |_, window, cx| window.dispatch_action(Box::new(super::debug_glue::StopDebugging), cx));
             let gone = wait_for(&this, cx, 6, |this| this.debug.session.is_none()).await;
-            let leftover = std::process::Command::new("pgrep").args(["-f", "qstar-debug/main"]).output().map(|o| !o.stdout.is_empty()).unwrap_or(false);
+            let leftover = crate::util::cmd("pgrep").args(["-f", "qstar-debug/main"]).output().map(|o| !o.stdout.is_empty()).unwrap_or(false);
             report.push((stopped && gone && !leftover, format!("⇧F5 stops a paused session and ends the program (stopped {stopped}, ended {gone}, left running {leftover})")));
 
             // ------------------------------------------------ debugging Rust
@@ -601,7 +601,7 @@ impl Workspace {
         let (host, dir) = (env("QSTAR_TEST_SSH"), env("QSTAR_TEST_SSH_DIR"));
         let (stop, start, run) = (env("QSTAR_TEST_SSH_STOP"), env("QSTAR_TEST_SSH_START"), env("QSTAR_TEST_SSH_RUN"));
         let sh = |line: &str| {
-            std::process::Command::new("/bin/sh")
+            crate::util::cmd("/bin/sh")
                 .arg("-c")
                 .arg(line)
                 .output()

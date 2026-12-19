@@ -1,5 +1,5 @@
 #[cfg(not(windows))]
-use std::{process::Command, sync::OnceLock};
+use std::sync::OnceLock;
 
 /// Apps launched from Finder/Dock get a minimal PATH. Resolve the user's
 /// login-shell PATH once so formatters and runners find their tools.
@@ -27,7 +27,7 @@ pub fn login_path() -> String {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| default_shell().into());
-        let from_shell = Command::new(&shell)
+        let from_shell = crate::util::cmd(&shell)
             .args(["-ilc", "printf '%s' \"$PATH\""])
             .output()
             .ok()
@@ -69,10 +69,10 @@ pub const THIS_COMPUTER: &str = if MAC {
 /// Show `path` in the system's file manager, selected where it can be.
 pub fn reveal(path: &std::path::Path) {
     let result = if MAC {
-        std::process::Command::new("open").arg("-R").arg(path).spawn().map(drop)
+        crate::util::cmd("open").arg("-R").arg(path).spawn().map(drop)
     } else if cfg!(windows) {
         // `explorer /select,"C:\a b\c.txt"`: one argument, quoted as a whole.
-        let mut cmd = std::process::Command::new("explorer.exe");
+        let mut cmd = crate::util::cmd("explorer.exe");
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt as _;
@@ -92,7 +92,7 @@ pub fn reveal(path: &std::path::Path) {
 /// open the folder it's in.
 fn reveal_linux(path: &std::path::Path) -> std::io::Result<()> {
     let uri = format!("file://{}", percent_encode_path(&path.to_string_lossy()));
-    let selected = std::process::Command::new("dbus-send")
+    let selected = crate::util::cmd("dbus-send")
         .args([
             "--session",
             "--print-reply",
@@ -111,7 +111,7 @@ fn reveal_linux(path: &std::path::Path) -> std::io::Result<()> {
         return Ok(());
     }
     let folder = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
-    std::process::Command::new("xdg-open").arg(folder).spawn().map(drop)
+    crate::util::cmd("xdg-open").arg(folder).spawn().map(drop)
 }
 
 /// A path as it goes in a `file://` URI: everything but unreserved
@@ -222,6 +222,25 @@ pub fn on_link_click(url: &gpui_kit::SharedString, event: &gpui_kit::ClickEvent,
 
 #[cfg(test)]
 mod tests {
+    /// A program started from a thread that blocks signals (as QStar's
+    /// background threads do) still gets them: SIGINT ends it.
+    #[core::prelude::v1::test]
+    #[cfg(unix)]
+    fn children_start_with_signals_unblocked() {
+        let out = std::thread::spawn(|| unsafe {
+            let mut all: libc::sigset_t = std::mem::zeroed();
+            libc::sigfillset(&mut all);
+            libc::pthread_sigmask(libc::SIG_SETMASK, &all, std::ptr::null_mut());
+            let blocked = std::process::Command::new("/bin/sh").args(["-c", "kill -INT $$; echo survived"]).output().unwrap();
+            let ours = super::cmd("/bin/sh").args(["-c", "kill -INT $$; echo survived"]).output().unwrap();
+            (String::from_utf8_lossy(&blocked.stdout).to_string(), String::from_utf8_lossy(&ours.stdout).to_string())
+        })
+        .join()
+        .unwrap();
+        assert_eq!(out.0.trim(), "survived", "a plain spawn inherits the blocked mask (the bug this guards against)");
+        assert_eq!(out.1.trim(), "", "cmd() unblocks signals, so SIGINT ends the shell");
+    }
+
     use super::is_web_link;
 
     #[test]
@@ -265,6 +284,28 @@ pub fn shortcut(binding: &'static str) -> &'static str {
 }
 
 /// A string kept for the life of the app, once per distinct text (for APIs
+/// A `Command` whose program starts with no signals blocked. QStar's
+/// background threads (Grand Central Dispatch workers) block signals and a
+/// child inherits that mask: a program that waits for its own children
+/// (`dotnet build`, `make`…) never hears them exit and hangs, and Ctrl-C or
+/// Stop (SIGINT, SIGTERM) can't reach it.
+pub fn cmd(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(program);
+    #[cfg(unix)]
+    unsafe {
+        use std::os::unix::process::CommandExt as _;
+        // Only async-signal-safe calls between fork and exec.
+        command.pre_exec(|| {
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::pthread_sigmask(libc::SIG_SETMASK, &set, std::ptr::null_mut());
+            Ok(())
+        });
+    }
+    command
+}
+
 /// that want `&'static str`, like key parsing of user-chosen shortcuts).
 pub fn intern(text: &str) -> &'static str {
     use std::{collections::HashSet, sync::Mutex};

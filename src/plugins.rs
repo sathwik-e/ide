@@ -17,7 +17,7 @@
 use std::{
     io::Write as _,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     time::{Duration, Instant},
 };
 
@@ -281,7 +281,7 @@ fn kill_group(pid: u32) {
 /// and everything it started.
 #[cfg(windows)]
 fn kill_group(pid: u32) {
-    let _ = Command::new("taskkill")
+    let _ = crate::util::cmd("taskkill")
         .args(["/T", "/F", "/PID", &pid.to_string()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -296,7 +296,7 @@ fn invoke_with(plugin: &Plugin, run: &str, request: &Request, timeout: Duration)
     let mut cmd = {
         use std::os::unix::process::CommandExt as _;
         let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
-        let mut cmd = Command::new(&shell);
+        let mut cmd = crate::util::cmd(&shell);
         // Its own process group, so a timeout stops what it started too.
         cmd.process_group(0);
         // A login shell so tools from Homebrew, nvm, pyenv… are on PATH even when
@@ -309,7 +309,7 @@ fn invoke_with(plugin: &Plugin, run: &str, request: &Request, timeout: Duration)
     #[cfg(windows)]
     let mut cmd = {
         use std::os::windows::process::CommandExt as _;
-        let mut cmd = Command::new(std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into()));
+        let mut cmd = crate::util::cmd(std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into()));
         cmd.raw_arg(format!("/D /S /C \"{run}\""));
         cmd
     };
@@ -499,7 +499,7 @@ pub fn install_git(root: &Path, url: &str) -> Result<PathBuf, String> {
     }
     std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let git = crate::formatter::find_tool("git").unwrap_or_else(|| PathBuf::from("git"));
-    let out = Command::new(git)
+    let out = crate::util::cmd(git)
         .args(["clone", "--depth", "1", "--", url.trim()])
         .arg(&dest)
         .output()
@@ -603,7 +603,7 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(6), "waited {:?} for a background process", t.elapsed());
         assert!(install_git(&root, "--upload-pack=touch /tmp/x").is_err());
 
-        if Command::new("python3").arg("--version").output().is_ok() {
+        if crate::util::cmd("python3").arg("--version").output().is_ok() {
             let req = Request {
                 event: "command".into(),
                 command: Some("shout".into()),
