@@ -306,10 +306,32 @@ impl Workspace {
         Some(Place { path, line: e.cursor_position().line as usize, offset: e.cursor() })
     }
 
-    /// Called on every render: a switch to another file, or a jump of many
-    /// lines, leaves the old place in the Go Back history.
+    /// The active file and caret as the cursor observer last stored them, so
+    /// drawing needn't read the editor (see workspace_cursor.rs).
+    fn here_stored(&self) -> Option<Place> {
+        let b = self.buffers.get(self.active?)?;
+        b.editor()?;
+        let path = b.path.clone()?;
+        Some(Place { path, line: self.cursor_line(b.id) as usize, offset: self.cursor_offset(b.id) })
+    }
+
+    /// Called on every render, with the caret the observer stored: a switch
+    /// to another file leaves the old place in the Go Back history.
+    pub(super) fn nav_track_stored(&mut self) {
+        if let Some(now) = self.here_stored() {
+            self.nav_track_at(now);
+        }
+    }
+
+    /// Called as the caret moves and before navigating: a switch to another
+    /// file, or a jump of many lines, leaves the old place in the Go Back
+    /// history.
     pub(super) fn nav_track(&mut self, cx: &App) {
         let Some(now) = self.here(cx) else { return };
+        self.nav_track_at(now);
+    }
+
+    fn nav_track_at(&mut self, now: Place) {
         let extras = &mut self.editor_extra;
         match &extras.seen {
             Some(seen) if seen.path == now.path && seen.line.abs_diff(now.line) < JUMP_LINES => {}

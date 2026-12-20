@@ -154,6 +154,7 @@ impl InputModeKind for EditorMode {
             }
         }
         state.extras.decorations.adjust_for_edit(range, new_len);
+        state.extras.lsp.adjust_semantic_tokens_for_edit(range, new_len);
         state
             .extras
             .range_decorations
@@ -442,6 +443,10 @@ impl<R: EditorLineNumberRenderer> View for Editor<R> {
 impl crate::input::InputExtras for super::EditorExtras {
     fn decoration_layers(&self) -> Vec<&[super::TextDecoration]> {
         self.decorations.iter().collect()
+    }
+
+    fn decoration_layers_in(&self, range: &std::ops::Range<usize>) -> Vec<Vec<&super::TextDecoration>> {
+        self.decorations.layers_intersecting(range)
     }
 
     fn range_decorations(&self, ranges: &[std::ops::Range<usize>]) -> Vec<&super::RangeDecoration> {

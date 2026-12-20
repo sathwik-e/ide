@@ -115,12 +115,19 @@ fn combine_highlights(
     base: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
     overrides: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
-    let highlights: Vec<(Range<usize>, HighlightStyle)> = base
-        .into_iter()
-        .chain(overrides)
-        .filter(|(range, _)| !range.is_empty())
-        .collect::<Vec<_>>();
+    let base: Vec<_> = base.into_iter().filter(|(range, _)| !range.is_empty()).collect();
+    let overrides: Vec<_> = overrides.into_iter().filter(|(range, _)| !range.is_empty()).collect();
+    // Syntax, semantic and most decoration lists are already sorted runs that
+    // don't overlap: those merge in one pass, with no sort.
+    if is_sorted_runs(&base) && is_sorted_runs(&overrides) {
+        return merge_sorted_runs(&base, &overrides);
+    }
+    sweep_highlights(base.into_iter().chain(overrides).collect())
+}
 
+/// The general endpoint sweep behind [`combine_highlights`], for lists in any
+/// order: later entries win.
+fn sweep_highlights(highlights: Vec<(Range<usize>, HighlightStyle)>) -> Vec<(Range<usize>, HighlightStyle)> {
     let mut endpoints = Vec::with_capacity(highlights.len() * 2);
     for (ix, (range, _)) in highlights.iter().enumerate() {
         endpoints.push((range.start, ix, true));
@@ -143,6 +150,60 @@ fn combine_highlights(
             active.insert(id);
         } else {
             active.remove(&id);
+        }
+    }
+    combined
+}
+
+/// Whether `runs` are sorted and don't overlap (empty ranges are filtered out
+/// before this is asked).
+fn is_sorted_runs(runs: &[(Range<usize>, HighlightStyle)]) -> bool {
+    runs.windows(2).all(|pair| pair[0].0.end <= pair[1].0.start)
+}
+
+/// [`combine_highlights`] for two lists of sorted runs that don't overlap:
+/// the same pieces, between every pair of consecutive endpoints that either
+/// list covers, styled `base` then `overrides`, in one pass.
+fn merge_sorted_runs(
+    base: &[(Range<usize>, HighlightStyle)],
+    overrides: &[(Range<usize>, HighlightStyle)],
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let mut combined = Vec::with_capacity(base.len() + overrides.len());
+    let (mut b, mut o) = (0, 0);
+    // The position the next piece starts at.
+    let mut position = match (base.first(), overrides.first()) {
+        (Some(x), Some(y)) => x.0.start.min(y.0.start),
+        (Some(x), None) => x.0.start,
+        (None, Some(y)) => y.0.start,
+        (None, None) => return combined,
+    };
+    while b < base.len() || o < overrides.len() {
+        let in_base = base.get(b).filter(|run| run.0.start <= position);
+        let in_override = overrides.get(o).filter(|run| run.0.start <= position);
+        // The next endpoint after `position`: where a covering run ends or
+        // the next run starts.
+        let mut next = usize::MAX;
+        for (runs, ix) in [(base, b), (overrides, o)] {
+            if let Some(run) = runs.get(ix) {
+                next = next.min(if run.0.start <= position { run.0.end } else { run.0.start });
+            }
+        }
+        if in_base.is_some() || in_override.is_some() {
+            let mut style = HighlightStyle::default();
+            if let Some(run) = in_base {
+                style = style.highlight(run.1);
+            }
+            if let Some(run) = in_override {
+                style = style.highlight(run.1);
+            }
+            combined.push((position..next, style));
+        }
+        position = next;
+        while base.get(b).is_some_and(|run| run.0.end <= position) {
+            b += 1;
+        }
+        while overrides.get(o).is_some_and(|run| run.0.end <= position) {
+            o += 1;
         }
     }
     combined
@@ -174,9 +235,9 @@ fn compose_decorations(
     Some(combine_highlights(styles, visible_decorations))
 }
 
-fn compose_decoration_collections<'a>(
+fn compose_decoration_collections<'a, L: IntoIterator<Item = &'a TextDecoration>>(
     mut styles: Vec<(Range<usize>, HighlightStyle)>,
-    collections: impl IntoIterator<Item = &'a [TextDecoration]>,
+    collections: impl IntoIterator<Item = L>,
     visible_byte_range: Range<usize>,
 ) -> Option<Vec<(Range<usize>, HighlightStyle)>> {
     // Apply collections in reverse creation order so the first collection is
@@ -186,7 +247,7 @@ fn compose_decoration_collections<'a>(
         styles = compose_decorations(
             styles,
             decorations
-                .iter()
+                .into_iter()
                 .map(|decoration| (decoration.range.clone(), decoration.style)),
             visible_byte_range.clone(),
         )
@@ -1798,8 +1859,19 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         }
         let font = window.text_style().font();
         let mut out: Vec<(usize, ShapedLine, Option<Hsla>)> = Vec::new();
+        // The bytes of the visible lines: a note outside them is skipped with
+        // a comparison, not a line lookup (a file can have thousands of notes).
+        let visible_start = state.text.line_start_offset(visible_range.start);
+        let visible_end = if visible_range.end < state.text.lines_len() {
+            state.text.line_start_offset(visible_range.end)
+        } else {
+            usize::MAX
+        };
         for annotation in annotations {
             let offset = annotation.offset.min(state.text.len());
+            if offset < visible_start || offset >= visible_end {
+                continue;
+            }
             let row = state.text.offset_to_point(offset).row;
             if row < visible_range.start || row >= visible_range.end || out.iter().any(|(r, _, _)| *r == row) {
                 continue;
@@ -3226,9 +3298,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         // Compose tree-sitter, semantic, application, then diagnostic styles.
         styles = combine_highlights(styles, custom_styles);
         if !state.masked {
+            // Only the decorations that reach the visible bytes: a file can
+            // have thousands (one per bracket, say).
             styles = compose_decoration_collections(
                 styles,
-                state.extras.decoration_layers().into_iter(),
+                state.extras.decoration_layers_in(&visible_byte_range),
                 visible_byte_range,
             )
             .unwrap_or_default();
@@ -4911,6 +4985,41 @@ fn split_runs_by_bg_segments(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merging_sorted_runs_matches_the_sweep() {
+        // A small deterministic generator, so the test needs no crate.
+        let mut seed = 0x2545_f491_u64;
+        let mut next = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n) as usize
+        };
+        let style = |i: usize| HighlightStyle {
+            color: Some(gpui::hsla((i % 7) as f32 / 7., 0.5, 0.5, 1.)),
+            font_weight: (i % 3 == 0).then_some(gpui::FontWeight::BOLD),
+            ..Default::default()
+        };
+        for _ in 0..500 {
+            let runs = |next: &mut dyn FnMut(u64) -> usize, count: usize| {
+                let mut at = next(5);
+                (0..count)
+                    .map(|i| {
+                        let start = at + next(4);
+                        let end = start + 1 + next(6);
+                        at = end;
+                        (start..end, style(i + next(5)))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let (count_a, count_b) = (next(12), next(12));
+            let (a, b) = (runs(&mut next, count_a), runs(&mut next, count_b));
+            let swept = sweep_highlights(a.iter().cloned().chain(b.iter().cloned()).collect());
+            assert_eq!(merge_sorted_runs(&a, &b), swept, "{a:?} {b:?}");
+            assert_eq!(combine_highlights(a.clone(), b.clone()), swept);
+        }
+    }
     use crate::input::{
         Editor, EditorMode, EditorState, FoldPlaceholderRenderer, FoldRange, GutterDecoration,
         GutterDecorationCollection, OverviewRulerDecoration, OverviewRulerDecorationCollection,

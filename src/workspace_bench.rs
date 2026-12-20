@@ -212,14 +212,22 @@ impl Workspace {
             #[cfg(feature = "frame-stats")]
             reset_stats(cx);
             const TYPED: &str = "let total = count;\n";
+            // The frame each keystroke drew, on its own: a key whose 25 ms
+            // also drew another frame (a language server's answer arriving,
+            // say) is left out, so these are keystroke frames only.
+            let mut keystroke_frames = hdrhistogram::Histogram::<u64>::new(3).expect("histogram");
             for _ in 0..30 {
                 for (i, ch) in TYPED.char_indices() {
+                    let at_key = snapshot(cx);
                     key(cx, match ch {
                         ' ' => "space",
                         '\n' => "enter",
                         _ => &TYPED[i..i + ch.len_utf8()],
                     });
                     wait(25).await;
+                    if let Some(drawn) = since(&at_key, snapshot(cx)).filter(|h| h.len() == 1) {
+                        let _ = keystroke_frames.record(drawn.max());
+                    }
                 }
             }
             wait(600).await;
@@ -235,6 +243,7 @@ impl Workspace {
                 }
                 rows.push((format!("Typing ({} keystrokes mid-file, {landed}/30 lines landed)", TYPED.len() * 30), h));
             }
+            rows.push((format!("  of which keystroke frames only ({} keys)", keystroke_frames.len()), keystroke_frames));
 
             // Idle: with the cursor blinking in the editor, then with nothing
             // focused (no blinking), 10 s each.

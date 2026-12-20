@@ -1,0 +1,146 @@
+//! Where each editor's caret is, kept without the workspace reading its
+//! editors as it draws. The UI framework draws a view again when an entity it
+//! read changes, and an editor changes on every keystroke, so a workspace that
+//! read the caret would rebuild the whole window for each one. Instead:
+//!
+//! - the status bar's "Ln, Col" is its own small view, [`CursorStatus`], which
+//!   is all that draws again as the caret moves;
+//! - an observer on each editor keeps [`Workspace::cursors`] (line and offset)
+//!   current, and tells the workspace to draw again only when a shown editor's
+//!   caret changes line (the breadcrumbs and outline follow the line).
+
+use super::*;
+
+impl Workspace {
+    /// Keep tab `id`'s caret in [`Workspace::cursors`], and the Go Back history,
+    /// as the editor changes.
+    pub(super) fn observe_cursor(&mut self, id: u64, editor: &Entity<EditorState>, window: &mut Window, cx: &mut Context<Self>) -> Subscription {
+        self.note_cursor(id, editor, cx);
+        cx.observe_in(editor, window, move |this, editor, _, cx| {
+            if this.note_cursor(id, &editor, cx) && this.is_showing(id) {
+                cx.notify();
+            }
+            if this.active.and_then(|ix| this.buffers.get(ix)).is_some_and(|b| b.id == id) {
+                this.nav_track(cx);
+            }
+        })
+    }
+
+    /// Store tab `id`'s caret; whether its line changed.
+    fn note_cursor(&mut self, id: u64, editor: &Entity<EditorState>, cx: &App) -> bool {
+        let e = editor.read(cx);
+        let now = (e.cursor_position().line, e.cursor());
+        self.cursors.insert(id, now).is_none_or(|was| was.0 != now.0)
+    }
+
+    /// Tab `id`'s caret line (0-based), from what the observer stored.
+    pub(super) fn cursor_line(&self, id: u64) -> u32 {
+        self.cursors.get(&id).map_or(0, |c| c.0)
+    }
+
+    /// Tab `id`'s caret offset, from what the observer stored.
+    pub(super) fn cursor_offset(&self, id: u64) -> usize {
+        self.cursors.get(&id).map_or(0, |c| c.1)
+    }
+}
+
+/// The status bar's caret position, a view of its own so that only it draws
+/// again as the caret moves.
+pub(super) struct CursorStatus {
+    pub(super) workspace: WeakEntity<Workspace>,
+}
+
+impl Render for CursorStatus {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let editor = self.workspace.upgrade().and_then(|w| w.read(cx).active_editor());
+        let Some(editor) = editor else { return div().into_any_element() };
+        let pos = editor.read(cx).cursor_position();
+        let theme = cx.theme();
+        let workspace = self.workspace.clone();
+        h_flex()
+            .id("sb-pos")
+            .role(gpui_kit::Role::Button)
+            .aria_label(format!("Line {}, column {}. Go to line", pos.line + 1, pos.character + 1))
+            .gap_1()
+            .px_1p5()
+            .h(px(20.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            .hover(|d| d.bg(theme.list_hover).text_color(theme.foreground))
+            .child(format!("Ln {}, Col {}", pos.line + 1, pos.character + 1))
+            .on_click(move |_, window, cx| {
+                let _ = workspace.update(cx, |this, cx| this.open_palette(":", window, cx));
+            })
+            .into_any_element()
+    }
+}
+
+impl Workspace {
+    /// The view that shows text tab `id`'s editor, made the first time it's
+    /// shown. A view of its own, so a keystroke builds the editor again and
+    /// not the whole window around it.
+    pub(super) fn editor_pane(&self, id: u64, cx: &mut Context<Self>) -> Entity<EditorPane> {
+        if let Some(view) = self.editor_views.borrow().get(&id) {
+            return view.clone();
+        }
+        let workspace = cx.entity().downgrade();
+        let view = cx.new(|_| EditorPane { workspace, id });
+        self.editor_views.borrow_mut().insert(id, view.clone());
+        view
+    }
+
+    /// Forget the editor views of tabs that are gone or no longer text.
+    pub(super) fn prune_editor_panes(&mut self) {
+        let buffers = &self.buffers;
+        self.editor_views
+            .get_mut()
+            .retain(|id, _| buffers.iter().any(|b| b.id == *id && matches!(b.kind, BufferKind::Text(_))));
+    }
+}
+
+/// A text tab's editor, as a view of its own (see [`Workspace::editor_pane`]).
+/// It reads what it shows from the workspace, so it is built again when the
+/// workspace changes as well as when the editor does.
+pub(super) struct EditorPane {
+    workspace: WeakEntity<Workspace>,
+    id: u64,
+}
+
+impl Render for EditorPane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(workspace) = self.workspace.upgrade() else { return div().into_any_element() };
+        let ws = workspace.read(cx);
+        let Some(buffer) = ws.buffers.iter().find(|b| b.id == self.id) else { return div().into_any_element() };
+        let BufferKind::Text(editor) = &buffer.kind else { return div().into_any_element() };
+        let theme = cx.theme();
+        let font_size = Settings::get(cx).font_size;
+        Editor::new(editor)
+            .aria_label(format!("Editor, {}", buffer.title()))
+            .context_menu({
+                // Weak: the editor keeps this menu, so a strong handle
+                // here would keep a closed tab's editor alive for good.
+                let editor = editor.downgrade();
+                let smart = buffer.doc.is_some();
+                move |menu, _, cx| {
+                    use gpui_kit::component::input as i;
+                    let selected = editor.upgrade().is_some_and(|e| !e.read(cx).selected_range().is_empty());
+                    menu.menu_with_disabled("Go to Definition", !smart, Box::new(i::GoToDefinition))
+                        .menu_with_disabled("Find All References", !smart, Box::new(code_glue::FindReferences))
+                        .menu_with_disabled("Rename Symbol…", !smart, Box::new(code_glue::RenameSymbol))
+                        .menu_with_disabled("Quick Fix…", !smart, Box::new(i::ToggleCodeActions))
+                        .separator()
+                        .menu_with_disabled("Cut", !selected, Box::new(i::Cut))
+                        .menu_with_disabled("Copy", !selected, Box::new(i::Copy))
+                        .menu("Paste", Box::new(i::Paste))
+                        .separator()
+                        .menu("Select All", Box::new(i::SelectAll))
+                }
+            })
+            .bordered(false)
+            .p_0()
+            .h_full()
+            .font_family(theme.mono_font_family.clone())
+            .text_size(px(font_size))
+            .into_any_element()
+    }
+}

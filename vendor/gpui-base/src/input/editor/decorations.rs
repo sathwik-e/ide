@@ -104,6 +104,15 @@ pub(crate) fn adjust_point(offset: usize, edited_range: &Range<usize>, inserted_
     adjust_point_for_edit(offset, edited_range, inserted_len)
 }
 
+/// How a range moves with an edit, as decorations' ranges do.
+pub(crate) fn adjust_range(
+    range: &Range<usize>,
+    edited_range: &Range<usize>,
+    inserted_len: usize,
+) -> Range<usize> {
+    adjust_range_for_edit(range, edited_range, inserted_len)
+}
+
 /// QStar patch: which part of the gutter's decoration strip was clicked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GutterLane {
@@ -857,6 +866,20 @@ impl<T: TrackedDecoration> DecorationCollections<T> {
             .map(|entry| entry.decorations.as_slice())
     }
 
+    /// Each collection's decorations that reach `range`, in item order, found
+    /// through the index rather than by scanning every decoration.
+    pub(super) fn layers_intersecting(&self, range: &Range<usize>) -> Vec<Vec<&T>> {
+        self.entries
+            .values()
+            .map(|entry| {
+                let mut matches = Vec::new();
+                entry.index.query(&entry.decorations, 0..entry.decorations.len(), range, &mut matches);
+                matches.sort_unstable();
+                matches.into_iter().map(|ix| &entry.decorations[ix]).collect()
+            })
+            .collect()
+    }
+
     /// Query visible buffer spans (not the intervening folded-away text).
     /// Rebuilds happen on mutations, never in layout/paint. Preserve owner/item
     /// order after deduplicating ranges crossing multiple visible lines.
@@ -1234,6 +1257,43 @@ mod tests {
         state.read_with(cx, |state, _| {
             assert!(state.extras.decoration_layers().is_empty())
         });
+    }
+
+    #[test]
+    fn layers_intersecting_matches_a_scan_in_item_order() {
+        let mut collections = DecorationCollections::<TextDecoration>::default();
+        // Overlapping, nested and out-of-order ranges, in two collections.
+        let style = HighlightStyle::default();
+        let first: Vec<TextDecoration> = (0..400usize)
+            .map(|i| {
+                let start = (i * 37) % 1000;
+                TextDecoration::new(start..start + 1 + (i * 13) % 60, style)
+            })
+            .collect();
+        let second: Vec<TextDecoration> =
+            (0..50usize).map(|i| TextDecoration::new(i * 20..i * 20 + 5, style)).collect();
+        collections.create(first);
+        collections.create(second);
+        for range in [0..1000, 0..1, 100..160, 500..501, 999..1100, 300..300, 2000..3000] {
+            let scanned: Vec<Vec<Range<usize>>> = collections
+                .iter()
+                .map(|layer| {
+                    layer
+                        .iter()
+                        // Painting clips to the range and drops what is
+                        // empty, so an empty range shows nothing.
+                        .filter(|d| !range.is_empty() && d.range.start < range.end && d.range.end > range.start)
+                        .map(|d| d.range.clone())
+                        .collect()
+                })
+                .collect();
+            let queried: Vec<Vec<Range<usize>>> = collections
+                .layers_intersecting(&range)
+                .into_iter()
+                .map(|layer| layer.into_iter().map(|d| d.range.clone()).collect())
+                .collect();
+            assert_eq!(queried, scanned, "{range:?}");
+        }
     }
 
     #[test]

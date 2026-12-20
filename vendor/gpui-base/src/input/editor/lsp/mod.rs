@@ -65,10 +65,11 @@ pub struct Lsp {
     completion_highlighter: Rc<CompletionHighlighter>,
 
     pub(crate) document_colors: Vec<(lsp_types::Range, Hsla)>,
-    /// Cached semantic tokens as absolute position ranges + theme token-type
-    /// names. Color is resolved from the name at paint time so theme switches
-    /// take effect without a refetch.
-    pub(crate) semantic_tokens: Vec<(lsp_types::Range, SharedString)>,
+    /// Cached semantic tokens as byte ranges, sorted and not overlapping, plus
+    /// theme token-type names. The ranges follow edits until the next answer.
+    /// Color is resolved from the name at paint time so theme switches take
+    /// effect without a refetch.
+    pub(crate) semantic_tokens: Vec<(std::ops::Range<usize>, SharedString)>,
     pub(crate) _hover_task: Task<Result<()>>,
     pub(crate) _definition_task: Task<Result<()>>,
     pub(crate) _document_color_task: Task<()>,

@@ -224,7 +224,7 @@ impl Workspace {
     pub(super) fn render_outline(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let items = self.outline_items(cx);
-        let cursor_line = self.active_editor().map(|e| e.read(cx).cursor_position().line + 1).unwrap_or(0);
+        let cursor_line = self.active.and_then(|ix| self.buffers.get(ix)).filter(|b| b.editor().is_some()).map(|b| self.cursor_line(b.id) + 1).unwrap_or(0);
         let here = current(&items, cursor_line);
         if items.is_empty() {
             let message = if self.active_editor().is_some() { tr("No symbols in this file.") } else { tr("Open a file to see its outline.") };

@@ -85,7 +85,7 @@ impl Workspace {
 
             // Clicking the minimap near its top scrolls back up.
             let top_before = this.update(cx, |w, cx| w.active_editor().and_then(|e| e.read(cx).visible_row_range())).ok().flatten();
-            if let Some((map, _)) = &chrome {
+            if let Some((map, _, _)) = &chrome {
                 let _ = cx.update(|_, cx| {
                     map.update(cx, |m, cx| {
                         let b = m.bounds_for_test();

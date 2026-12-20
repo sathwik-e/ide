@@ -94,10 +94,6 @@ pub struct Minimap {
 }
 
 impl Minimap {
-    pub fn editor(&self) -> &Entity<EditorState> {
-        &self.editor
-    }
-
     pub fn new(editor: Entity<EditorState>, cx: &mut Context<Self>) -> Self {
         let sub = cx.observe(&editor, |_, _, cx| cx.notify());
         Self { editor, bounds: Rc::default(), dragging: false, _sub: sub }
@@ -161,8 +157,18 @@ impl Render for Minimap {
         // (x, y, width, comment)
         let mut bars: Vec<(f32, f32, f32, bool)> = Vec::new();
         for i in first..lines.min(first + count) {
-            let text = line_of(e, i);
-            let Some(ind) = indent(&text) else { continue };
+            // Drawn on every keystroke: borrow the line where the rope holds
+            // it in one piece rather than copying each of a few hundred lines.
+            let slice = e.text().slice_line(i);
+            let owned;
+            let text: &str = match slice.as_str() {
+                Some(text) => text,
+                None => {
+                    owned = slice.to_string();
+                    &owned
+                }
+            };
+            let Some(ind) = indent(text) else { continue };
             let len = text.trim().chars().count();
             let ind = ind.min(max_chars);
             let len = len.min(max_chars - ind);

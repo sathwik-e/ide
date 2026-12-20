@@ -83,6 +83,20 @@ pub trait InputExtras: Default + 'static {
         Vec::new()
     }
 
+    /// The decorations of each layer that reach `range`, in the same order
+    /// as [`Self::decoration_layers`]: painting asks only for what it shows.
+    fn decoration_layers_in(&self, range: &std::ops::Range<usize>) -> Vec<Vec<&TextDecoration>> {
+        self.decoration_layers()
+            .into_iter()
+            .map(|layer| {
+                layer
+                    .iter()
+                    .filter(|d| !range.is_empty() && d.range.start < range.end && d.range.end > range.start)
+                    .collect()
+            })
+            .collect()
+    }
+
     /// Geometric decorations intersecting visible, non-folded buffer spans.
     fn range_decorations(&self, _ranges: &[std::ops::Range<usize>]) -> Vec<&RangeDecoration> {
         Vec::new()

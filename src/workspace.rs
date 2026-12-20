@@ -47,6 +47,8 @@ mod snippets_glue;
 mod nav_glue;
 #[path = "workspace_vim.rs"]
 mod vim_glue;
+#[path = "workspace_cursor.rs"]
+mod cursor_glue;
 #[path = "workspace_minimap.rs"]
 mod minimap_glue;
 #[path = "workspace_files.rs"]
@@ -571,6 +573,13 @@ pub struct Workspace {
     inspector: Option<(u64, usize, Vec<symbols::Symbol>)>,
     /// The active file's symbols and where each ends, for the breadcrumbs.
     crumbs: Option<(u64, Vec<symbols::Symbol>, Vec<u32>, Vec<crate::testing::Test>)>,
+    /// Each tab's caret (line, offset), kept by an observer so drawing needn't
+    /// read the editors (see workspace_cursor.rs).
+    cursors: HashMap<u64, (u32, usize)>,
+    /// The status bar's caret position, a view of its own.
+    cursor_status: Entity<cursor_glue::CursorStatus>,
+    /// Each text tab's editor view (see workspace_cursor.rs).
+    editor_views: std::cell::RefCell<HashMap<u64, Entity<cursor_glue::EditorPane>>>,
     session: Rc<std::cell::RefCell<Session>>,
     /// Built-in extension state per text buffer id.
     ext: HashMap<u64, crate::ext::BufferExt>,
@@ -599,7 +608,10 @@ pub struct Workspace {
     notebooks: notebook_glue::NotebookState,
     gh: github_glue::GitHubState,
     /// Minimap and sticky scroll views, by buffer id.
-    chrome: std::cell::RefCell<HashMap<u64, (Entity<crate::minimap::Minimap>, Entity<crate::minimap::StickyScroll>)>>,
+    /// Each text tab's minimap and sticky scroll, with the editor they were
+    /// made for: drawing checks that without reading the minimap, which
+    /// changes on every keystroke.
+    chrome: std::cell::RefCell<HashMap<u64, (Entity<crate::minimap::Minimap>, Entity<crate::minimap::StickyScroll>, EntityId)>>,
     _index_task: Option<Task<()>>,
     _layout_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -864,6 +876,12 @@ impl Workspace {
             preview: None,
             inspector: None,
             crumbs: None,
+            cursors: HashMap::new(),
+            editor_views: Default::default(),
+            cursor_status: {
+                let workspace = cx.entity().downgrade();
+                cx.new(|_| cursor_glue::CursorStatus { workspace })
+            },
             ext: HashMap::new(),
             ext_settings: Settings::get(cx).extensions.clone(),
             ext_theme_key: String::new(),
@@ -1316,7 +1334,8 @@ impl Workspace {
 
     fn subscribe_editor(&mut self, id: u64, editor: &Entity<EditorState>, window: &mut Window, cx: &mut Context<Self>) -> Subscription {
         self.ext_attach(id, editor, window, cx);
-        cx.subscribe_in(editor, window, move |this, _, event: &InputEvent, window, cx| {
+        let cursor = self.observe_cursor(id, editor, window, cx);
+        let events = cx.subscribe_in(editor, window, move |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::Change) {
                 this.collab_on_change(id, cx);
                 this.ext_on_change(id, window, cx);
@@ -1338,7 +1357,8 @@ impl Workspace {
                     this.refresh_preview(cx);
                 }
             }
-        })
+        });
+        Subscription::join(cursor, events)
     }
 
     /// Push edited documents to their language servers, debounced.
@@ -1511,12 +1531,20 @@ impl Workspace {
             doc.set_diagnostics(&diagnostics);
         }
         self.apply_diagnostics(&path, &diagnostics, cx);
+        let counts = self.diagnostic_counts();
         if diagnostics.is_empty() {
             self.diagnostics.remove(&path);
         } else {
             self.diagnostics.insert(path, diagnostics);
         }
-        cx.notify();
+        // A server publishes after nearly every edit, for each file it
+        // checks. The window shows diagnostics only as the error and warning
+        // counts, the Problems list and the Inspector, so it is drawn again
+        // only when one of those can change; the editor draws its own.
+        let listed = (self.terminal_visible && self.bottom_tab == BottomTab::Problems) || self.tool == Some(Tool::Inspector);
+        if listed || self.diagnostic_counts() != counts {
+            cx.notify();
+        }
     }
 
     fn apply_diagnostics(&mut self, path: &Path, diagnostics: &[lsp_types::Diagnostic], cx: &mut Context<Self>) {
@@ -2127,10 +2155,9 @@ impl Workspace {
 
     /// Drop the minimap and sticky scroll of tabs that are closed or asleep
     /// (they keep the editor, and all its memory, alive).
-    fn prune_chrome(&self, cx: &App) {
-        self.chrome.borrow_mut().retain(|k, (minimap, _)| {
-            let editor = minimap.read(cx).editor().clone();
-            self.buffers.iter().any(|b| b.id == *k && b.editor() == Some(&editor))
+    fn prune_chrome(&self) {
+        self.chrome.borrow_mut().retain(|k, (_, _, editor)| {
+            self.buffers.iter().any(|b| b.id == *k && b.editor().map(|e| e.entity_id()) == Some(*editor))
         });
     }
 
@@ -2139,6 +2166,7 @@ impl Workspace {
             return;
         }
         let removed_id = self.buffers[ix].id;
+        self.cursors.remove(&removed_id);
         self.recovery_forget(removed_id);
         let was_pinned = self.is_pinned(removed_id);
         self.tabs_forget(removed_id);
@@ -2149,7 +2177,7 @@ impl Workspace {
         if let Some(doc) = &removed.doc {
             doc.close();
         }
-        self.prune_chrome(cx);
+        self.prune_chrome();
         memory_glue::release_freed_memory_soon(cx);
         if let (Some(p), BufferKind::Text(_)) = (&removed.path, &removed.kind) {
             self.closed.retain(|c| c != p);
@@ -2403,7 +2431,7 @@ impl Workspace {
         }
         if slept > 0 {
             log::info!("slept {slept} idle tab(s)");
-            self.prune_chrome(cx);
+            self.prune_chrome();
             memory_glue::release_freed_memory_soon(cx);
             // Confirm the editors were actually freed, not just hidden.
             cx.spawn(async move |_, _| {
@@ -3810,34 +3838,7 @@ impl Workspace {
         let buffer = &self.buffers[ix];
         let font_size = Settings::get(cx).font_size;
         let content: AnyElement = match &buffer.kind {
-            BufferKind::Text(editor) => Editor::new(editor)
-                .aria_label(format!("Editor, {}", buffer.title()))
-                .context_menu({
-                    // Weak: the editor keeps this menu, so a strong handle
-                    // here would keep a closed tab's editor alive for good.
-                    let editor = editor.downgrade();
-                    let smart = buffer.doc.is_some();
-                    move |menu, _, cx| {
-                        use gpui_kit::component::input as i;
-                        let selected = editor.upgrade().is_some_and(|e| !e.read(cx).selected_range().is_empty());
-                        menu.menu_with_disabled("Go to Definition", !smart, Box::new(i::GoToDefinition))
-                            .menu_with_disabled("Find All References", !smart, Box::new(code_glue::FindReferences))
-                            .menu_with_disabled("Rename Symbol…", !smart, Box::new(code_glue::RenameSymbol))
-                            .menu_with_disabled("Quick Fix…", !smart, Box::new(i::ToggleCodeActions))
-                            .separator()
-                            .menu_with_disabled("Cut", !selected, Box::new(i::Cut))
-                            .menu_with_disabled("Copy", !selected, Box::new(i::Copy))
-                            .menu("Paste", Box::new(i::Paste))
-                            .separator()
-                            .menu("Select All", Box::new(i::SelectAll))
-                    }
-                })
-                .bordered(false)
-                .p_0()
-                .h_full()
-                .font_family(theme.mono_font_family.clone())
-                .text_size(px(font_size))
-                .into_any_element(),
+            BufferKind::Text(_) => self.editor_pane(buffer.id, cx).into_any_element(),
 
             BufferKind::Settings(view) => view.clone().into_any_element(),
             BufferKind::Sleeping(_) => div().into_any_element(),
@@ -3993,12 +3994,16 @@ impl Workspace {
         }
         let id = buffer.id;
         let (minimap, pinned) = {
-            self.prune_chrome(cx);
+            self.prune_chrome();
             let mut chrome = self.chrome.borrow_mut();
             let entry = chrome.entry(id).or_insert_with(|| {
-                (cx.new(|cx| crate::minimap::Minimap::new(editor.clone(), cx)), cx.new(|cx| crate::minimap::StickyScroll::new(editor.clone(), cx)))
+                (
+                    cx.new(|cx| crate::minimap::Minimap::new(editor.clone(), cx)),
+                    cx.new(|cx| crate::minimap::StickyScroll::new(editor.clone(), cx)),
+                    editor.entity_id(),
+                )
             });
-            entry.clone()
+            (entry.0.clone(), entry.1.clone())
         };
         h_flex()
             .size_full()
@@ -4217,7 +4222,7 @@ impl Workspace {
             return None;
         }
         let b = self.buffers.get(ix)?;
-        let editor = b.editor()?;
+        b.editor()?;
         let path = b.path.as_ref()?;
         let theme = cx.theme().clone();
         let root = self.root(cx);
@@ -4237,7 +4242,7 @@ impl Workspace {
         // Long paths keep their last three folders.
         let hidden = parts.len().saturating_sub(4);
         let clickable = inside.is_some();
-        let line = editor.read(cx).cursor_position().line + 1;
+        let line = self.cursor_line(b.id) + 1;
         let (around, test): (Vec<symbols::Symbol>, Option<String>) = match &self.crumbs {
             Some((id, syms, ends, tests)) if *id == b.id => (
                 symbols::path_at(syms, ends, line).into_iter().cloned().collect(),
@@ -4637,14 +4642,8 @@ impl Workspace {
         }
         if let Some(ix) = self.active {
             let b = &self.buffers[ix];
-            if let Some(editor) = b.editor() {
-                let pos = editor.read(cx).cursor_position();
-                right.push(
-                    item("sb-pos", format!("Line {}, column {}. Go to line", pos.line + 1, pos.character + 1))
-                        .child(format!("Ln {}, Col {}", pos.line + 1, pos.character + 1))
-                        .on_click(cx.listener(|this, _, window, cx| this.open_palette(":", window, cx)))
-                        .into_any_element(),
-                );
+            if b.editor().is_some() {
+                right.push(self.cursor_status.clone().into_any_element());
                 let tab = b.tab;
                 right.push(
                     item("sb-indent", if tab.hard_tabs { "Indent with tabs. Change".to_string() } else { format!("Indent with {} spaces. Change", tab.tab_size) })
@@ -4858,7 +4857,8 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.nav_track(cx);
+        self.nav_track_stored();
+        self.prune_editor_panes();
         let frame_started = std::time::Instant::now();
         self.sync_doc_views(cx);
         let theme = cx.theme().clone();

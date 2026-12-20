@@ -58,12 +58,11 @@ impl Lsp {
     /// Get semantic token styles that intersect with the visible byte range,
     /// resolving each cached token's type name against `theme`.
     ///
-    /// Called on every paint. The cache is sorted by start position, so this
-    /// binary-searches the small window of tokens that can touch the viewport
-    /// (`O(log N + visible)`) instead of scanning the whole document — only
-    /// the windowed candidates pay the position→byte conversion. Tokens
-    /// resolving to an empty byte range, or whose type name the theme does
-    /// not recognize, are skipped.
+    /// Called on every paint. The cache holds byte ranges sorted by start, which
+    /// follow edits (see [`Lsp::adjust_semantic_tokens_for_edit`]), so this
+    /// binary-searches the window of tokens that can touch the viewport
+    /// (`O(log N + visible)`) with no position conversion at all. Empty
+    /// ranges, and type names the theme does not recognize, are skipped.
     ///
     /// Returns byte ranges and styles.
     pub(crate) fn semantic_tokens_for_range(
@@ -76,33 +75,47 @@ impl Lsp {
             return Vec::new();
         }
 
-        let visible_start = text.offset_to_position(visible_range.start);
-        let visible_end = text.offset_to_position(visible_range.end);
-
-        // Cache is sorted by `range.start`. A token can only touch the
-        // viewport if its start is before `visible_end` (upper bound) and it
-        // is not on a line entirely above the viewport's first line (lower
-        // bound — tokens are single-line, so an earlier line cannot reach in).
+        let _ = text;
+        // Tokens don't overlap, so sorted by start they are sorted by end too.
         let hi = self
             .semantic_tokens
-            .partition_point(|(range, _)| range.start < visible_end);
-        let lo = self
-            .semantic_tokens
-            .partition_point(|(range, _)| range.start.line < visible_start.line);
+            .partition_point(|(range, _)| range.start < visible_range.end);
+        let lo = self.semantic_tokens[..hi]
+            .partition_point(|(range, _)| range.end <= visible_range.start);
 
         self.semantic_tokens[lo..hi]
             .iter()
             .filter_map(|(range, name)| {
-                let start = text.position_to_offset(&range.start);
-                let end = text.position_to_offset(&range.end);
-                if start >= end || start >= visible_range.end || end <= visible_range.start {
+                if range.is_empty() {
                     return None;
                 }
-
                 let style = theme.style(name.as_ref())?;
-                Some((start..end, style))
+                Some((range.clone(), style))
             })
             .collect()
+    }
+
+    /// Move the cached tokens with an edit, so they stay on their text until
+    /// the server's next answer replaces them. A token the edit covers
+    /// shrinks to the edit; one that ends up empty is dropped.
+    pub(crate) fn adjust_semantic_tokens_for_edit(
+        &mut self,
+        edited_range: &Range<usize>,
+        inserted_len: usize,
+    ) {
+        // Tokens wholly before the edit don't move.
+        let first = self
+            .semantic_tokens
+            .partition_point(|(range, _)| range.end < edited_range.start);
+        if first == self.semantic_tokens.len() {
+            return;
+        }
+        let mut tail = self.semantic_tokens.split_off(first);
+        tail.retain_mut(|(range, _)| {
+            *range = crate::input::decorations::adjust_range(range, edited_range, inserted_len);
+            range.start < range.end
+        });
+        self.semantic_tokens.append(&mut tail);
     }
 
     pub(crate) fn update_semantic_tokens(
@@ -136,7 +149,8 @@ impl Lsp {
 
             if let Some(task) = task_result {
                 if let Ok(tokens) = task.await {
-                    let decoded = decode_semantic_tokens(&tokens, &legend);
+                    // Positions refer to the text the request was made for.
+                    let decoded = decode_semantic_tokens(&tokens, &legend, &text);
                     let _ = input_state.update(cx, |input_state, cx| {
                         if decoded != input_state.extras.lsp.semantic_tokens {
                             input_state.extras.lsp.semantic_tokens = decoded;
@@ -158,7 +172,8 @@ impl Lsp {
 fn decode_semantic_tokens(
     tokens: &SemanticTokens,
     legend: &SemanticTokensLegend,
-) -> Vec<(lsp_types::Range, SharedString)> {
+    text: &Rope,
+) -> Vec<(Range<usize>, SharedString)> {
     // Resolve the legend names once; tokens then share them via cheap
     // ref-counted clones instead of allocating a String per token.
     let names: Vec<SharedString> = legend
@@ -183,12 +198,17 @@ fn decode_semantic_tokens(
             continue;
         };
 
-        let start = Position::new(line, character);
-        let end = Position::new(line, character + token.length);
-        out.push((lsp_types::Range { start, end }, name.clone()));
+        let start = text.position_to_offset(&Position::new(line, character));
+        let end = text.position_to_offset(&Position::new(line, character + token.length));
+        if start < end {
+            out.push((start..end, name.clone()));
+        }
     }
 
     out.sort_by_key(|(range, _)| range.start);
+    // Overlapping tokens (which the protocol rules out) would break the
+    // windowing's binary search: keep the first of any overlap.
+    out.dedup_by(|next, prev| next.0.start < prev.0.end);
     out
 }
 
@@ -239,15 +259,14 @@ mod tests {
             ],
         };
 
-        let decoded = decode_semantic_tokens(&tokens, &legend());
+        let text = Rope::from("fn main\n  // note\n");
+        let decoded = decode_semantic_tokens(&tokens, &legend(), &text);
         assert_eq!(decoded.len(), 2);
-        assert_eq!(decoded[0].0.start, Position::new(0, 0));
-        assert_eq!(decoded[0].0.end, Position::new(0, 4));
+        assert_eq!(decoded[0].0, 0..4);
         assert_eq!(decoded[0].1.as_ref(), "keyword");
         // Second token's line is relative to the first (0 + 1), character
-        // resets because delta_line > 0.
-        assert_eq!(decoded[1].0.start, Position::new(1, 2));
-        assert_eq!(decoded[1].0.end, Position::new(1, 7));
+        // resets because delta_line > 0: line 1 starts at byte 8.
+        assert_eq!(decoded[1].0, 10..15);
         assert_eq!(decoded[1].1.as_ref(), "comment");
     }
 
@@ -263,7 +282,7 @@ mod tests {
                 token_modifiers_bitset: 0,
             }],
         };
-        assert!(decode_semantic_tokens(&tokens, &legend()).is_empty());
+        assert!(decode_semantic_tokens(&tokens, &legend(), &Rope::from("abc")).is_empty());
     }
 
     #[test]
@@ -274,20 +293,8 @@ mod tests {
         let mut lsp = Lsp::default();
         // "SELECT" (line 0, 0..6) as keyword; comment on line 1.
         lsp.semantic_tokens = vec![
-            (
-                lsp_types::Range {
-                    start: Position::new(0, 0),
-                    end: Position::new(0, 6),
-                },
-                SharedString::from("keyword"),
-            ),
-            (
-                lsp_types::Range {
-                    start: Position::new(1, 0),
-                    end: Position::new(1, 17),
-                },
-                SharedString::from("comment"),
-            ),
+            (0..6, SharedString::from("keyword")),
+            (20..37, SharedString::from("comment")),
         ];
 
         // Visible range covering only line 0 (bytes 0..19).
@@ -312,16 +319,8 @@ mod tests {
         let theme = TestTheme;
 
         let mut lsp = Lsp::default();
-        lsp.semantic_tokens = (0..100u32)
-            .map(|line| {
-                (
-                    lsp_types::Range {
-                        start: Position::new(line, 0),
-                        end: Position::new(line, 3),
-                    },
-                    SharedString::from("keyword"),
-                )
-            })
+        lsp.semantic_tokens = (0..100usize)
+            .map(|line| (line * 8..line * 8 + 3, SharedString::from("keyword")))
             .collect();
 
         // Only line 50 visible ("foo" at bytes 400..403). The binary-search
@@ -337,5 +336,28 @@ mod tests {
             lsp.semantic_tokens_for_range(&text, &(0..0), &theme)
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn test_tokens_follow_edits() {
+        let mut lsp = Lsp::default();
+        lsp.semantic_tokens = vec![
+            (0..3, SharedString::from("keyword")),
+            (8..11, SharedString::from("keyword")),
+            (16..19, SharedString::from("keyword")),
+        ];
+        // A new line typed at the end of the first line moves the rest.
+        lsp.adjust_semantic_tokens_for_edit(&(7..7), 5);
+        let ranges: Vec<_> = lsp.semantic_tokens.iter().map(|t| t.0.clone()).collect();
+        assert_eq!(ranges, vec![0..3, 13..16, 21..24]);
+        // Typing at a token's end leaves it alone; inside it, it grows.
+        lsp.adjust_semantic_tokens_for_edit(&(3..3), 1);
+        lsp.adjust_semantic_tokens_for_edit(&(15..15), 2);
+        let ranges: Vec<_> = lsp.semantic_tokens.iter().map(|t| t.0.clone()).collect();
+        assert_eq!(ranges, vec![0..3, 14..19, 24..27]);
+        // Deleting a token's text drops it.
+        lsp.adjust_semantic_tokens_for_edit(&(14..19), 0);
+        let ranges: Vec<_> = lsp.semantic_tokens.iter().map(|t| t.0.clone()).collect();
+        assert_eq!(ranges, vec![0..3, 19..22]);
     }
 }
