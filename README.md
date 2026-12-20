@@ -8,11 +8,49 @@
 
 <p align="center"><sub>macOS 12+ · Apple silicon and Intel · Windows 10 and 11 (64-bit) · Linux Mint 21+ and Ubuntu 22.04+ (64-bit) · <a href="#not-notarized">not notarized by Apple</a> · <a href="#windows">not code-signed on Windows</a></sub></p>
 
+<p align="center"><img src="docs/img/editor.webp" width="880" alt="QStar with a small Rust project open: the Explorer on the left, main.rs in the editor with rust-analyzer's colors, and the program's output in the terminal below."></p>
+
 ---
 
 The interface uses translucent, blurred chrome with the editor, terminal and tools on solid cards so code stays crisp. A single action bar holds everything you reach for: the project switcher, labeled **Run**, **Preview** and branch buttons, and toggles for the terminal, inspector, browser, HTTP client and assistant.
 
 Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI framework) and [GPUI Kit](https://github.com/longbridge/gpui-kit). The UI is rendered on the GPU (Metal on macOS, DirectX on Windows, Vulkan or OpenGL on Linux), and the terminal, browser and HTTP client are all native parts of the app, not plugins.
+
+## Measured performance
+
+Measured on an Apple M4 (16 GB), macOS 27.2.1, QStar 0.9.5. Every number comes from [`script/bench.sh`](script/bench.sh); the full output, with the machine, versions and commit, is in [docs/bench/macos-apple-m4.md](docs/bench/macos-apple-m4.md).
+
+| | |
+| --- | --- |
+| Start to first frame | **235 ms** |
+| Typing in a 12,000-line Rust file, per frame (median / p99 / slowest of 958) | **2.2 ms** / 3.3 ms / 11.6 ms |
+| Paging through all 12,000 lines, per frame (median / p99 / slowest of 522) | **5.6 ms** / 7.2 ms / 8.7 ms |
+| Idle for 10 s, nothing focused | 1 frame drawn, 29 ms of CPU |
+| Memory, 20 s after opening the same folder and 12,000-line file | **QStar 212 MB** (2 processes) · VS Code 1,327 MB (11 processes) |
+| Size on disk | **QStar 177 MB** · VS Code 1,609 MB |
+
+How it's measured:
+
+- **Frames** are whole frames as GPUI times them (`Window::draw`: building the UI, layout and painting), recorded by `qstar --bench` while it presses Page Down/Up through the file and types 30 lines in the middle of it. rust-analyzer is running and semantic highlighting is on (67,986 names colored), so it's the editor under real load, not an empty window. At 120 Hz a frame has 8.3 ms.
+- **Idle**: with the cursor blinking in the editor, QStar draws 50 frames in 10 s (the blink) and uses 378 ms of CPU. With nothing focused it draws nothing.
+- **Memory** is macOS's footprint (what Activity Monitor shows) of each app and every process it started, shared memory counted once, measured the same way for both apps from outside. VS Code 1.148.0 runs with a fresh, throwaway profile: no extensions, telemetry off. QStar's count includes the shell of its docked terminal. Language servers aren't counted for either app (neither starts one for Go without gopls installed).
+- VS Code is compared only on memory and size, which can be measured the same way for both. Frame times aren't compared, because there's no fair way to measure them from outside.
+
+Run it yourself on a Mac (it stops only the processes it started, and doesn't touch your settings or extensions):
+
+```sh
+cargo build --release && script/bench.sh results.md
+```
+
+## In pictures
+
+Made from the running app by [`script/screenshots.sh`](script/screenshots.sh), which drives QStar through each scene and captures its window.
+
+<p align="center"><img src="docs/img/type-hierarchy.webp" width="880" alt="Show Type Hierarchy: Subtypes on a C++ struct Shape lists Square and Circle with their files and lines, from clangd."><br><sub><b>Type hierarchy</b> from clangd: what extends <code>Shape</code>.</sub></p>
+
+<p align="center"><img src="docs/img/change-peek.webp" width="880" alt="An inline peek under a changed line shows the old and new versions of the line, with Stage and Revert buttons."><br><sub><b>Changes inline</b>: click the bar beside a changed line to see what it was, and stage or revert just that change.</sub></p>
+
+<p align="center"><img src="docs/img/terminal-find.webp" width="880" alt="Find in the terminal, with both matches of the word low highlighted in the program's output and 2 of 2 shown."><br><sub><b>Find in the terminal</b>, through the output and scrollback.</sub></p>
 
 ## What's inside
 
@@ -56,7 +94,7 @@ Built on [GPUI](https://github.com/zed-industries/zed) (Zed's GPU-accelerated UI
 | **Breadcrumbs** | Above the editor: the file's folders, its name and the class and function around the cursor. A folder opens Go to File inside it; the name or a symbol opens Go to Symbol. Turn them off in Settings → Editor. |
 | **Markdown preview** | `⇧⌘V`. Live side-by-side preview. |
 | **Open anything** | `⌘O` opens files or folders. Finder double-click, "Open With", dropping on the Dock icon, dragging onto the window and `open -a QStar <files>` all work. Built-in viewers for PDF, SVG, images (including HEIC/TIFF), audio and video (streamed), fonts (specimen page), Jupyter notebooks, CSV/TSV tables, Word/RTF/Pages documents, Word, Excel, PowerPoint and OpenDocument files (QStar's own readers, on every system; older formats through LibreOffice when it's installed) and archives (zip/tar/7z listing). Text in UTF-8, UTF-8 BOM and UTF-16 decodes automatically; anything else opens in a hex viewer with *Open as Text* and *Open with Default App*. |
-| **Performance** | Frames build in well under a millisecond on 10,000+ line files. Tabs you haven't looked at for 5 minutes go to sleep: the editor is dropped and reopened at the same cursor position when you return (Settings → Sleep inactive tabs). Rendering is GPU-accelerated through Metal. |
+| **Performance** | Whole frames take 2.2 ms (median) while typing in a 12,000-line file with a language server running, on an Apple M4 ([how it's measured](#measured-performance)). Tabs you haven't looked at for 5 minutes go to sleep: the editor is dropped and reopened at the same cursor position when you return (Settings → Sleep inactive tabs). Rendering is GPU-accelerated through Metal, DirectX or Vulkan. |
 | **Multiple windows** | `⇧⌘N` (File → New Window) opens another window with its own workspace, terminals and language servers, starting on the welcome page with **Open Folder…** / **Open File…**. Recent folders, tabs and bookmarks are shared across windows. Files opened from Finder or the terminal go to the window you used last; a folder gets a new window unless that window is empty (and a folder that's already open brings its window forward). Every window comes back at launch, with its folder, tabs and position. |
 | **Multi-folder workspaces** | *Workspace: Add Folder to Workspace…* puts more folders beside the open one, each as its own section in the explorer. Go to File and Find in Files cover all of them, and language servers see them too. The first folder stays the one for git, the terminal and tasks. Remove one from its section's menu; the list is remembered per folder. |
 | **Notebooks** | Python notebooks (`.ipynb`) run in their tab: **Run All**, **Run** on each code cell, Interrupt, Restart and Clear Outputs. Each notebook has its own Python (the project's virtual environment when it has one) that keeps variables between cells; printed text, values, matplotlib figures and errors are saved into the notebook in the standard format. |
@@ -213,7 +251,7 @@ On Windows and Linux, `⌘` is Ctrl and `⌥` is Alt (QStar's own labels say so 
 | `⌘\` split editor · `⌘1` / `⌘2` focus left / right · `⌘K ⌘\` close split | `⌥F5` / `⇧⌥F5` next / previous git change |
 | `F5` debug / continue · `F9` breakpoint · `F10` / `F11` / `⇧F11` step | `F6` pause · `⇧F5` stop · `⇧⌘F5` restart |
 | `F12` definition · `⌘F12` implementation · `⇧F12` references · `F2` rename | `⌘T` symbol in workspace · `⇧⌥H` call hierarchy · `⌘K ⌘F` format selection |
-| `⌘.` quick fix · `Tab` accept an AI suggestion | `⌘\` in a terminal: split terminal |
+| `⌘.` quick fix · `Tab` accept an AI suggestion | `⌘\` in a terminal: split terminal · `⌘F` in a terminal: find |
 
 Change any of these in `keybindings.json` (see *Your own shortcuts* above).
 
