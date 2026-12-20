@@ -587,3 +587,31 @@ Before restoring	पुनर्स्थापित करने से पह
 {} hours ago	{} घंटे पहले
 1 day ago	1 दिन पहले
 {} days ago	{} दिन पहले
+Search in files	फ़ाइलों में खोजें
+Replace	बदलें
+Files to include (e.g. *.rs, src)	शामिल करने वाली फ़ाइलें (जैसे *.rs, src)
+Files to exclude	बाहर रखने वाली फ़ाइलें
+Searching…	खोजा जा रहा है…
+{} results in {} files	{} परिणाम, {} फ़ाइलों में
+No results	कोई परिणाम नहीं
+Toggle Replace	बदलना टॉगल करें
+Replace All  ⌘⏎	सभी बदलें  ⌘⏎
+Toggle Search Details	खोज विवरण टॉगल करें
+No matches to replace.	बदलने के लिए कोई मेल नहीं।
+Replace {} matches in {} files with “{}”?	{} मेल ({} फ़ाइलों में) को “{}” से बदलें?
+Open files change in the editor and stay unsaved (⌘Z undoes it).	खुली फ़ाइलें एडिटर में बदलती हैं और बिना सहेजे रहती हैं (⌘Z से पूर्ववत होता है)।
+The others are saved now; their old versions stay in local history.	बाकी अभी सहेजी जाती हैं; उनके पुराने संस्करण स्थानीय इतिहास में रहते हैं।
+The others are saved now.	बाकी अभी सहेजी जाती हैं।
+Replace All	सभी बदलें
+{}: “{}” can't be stored in {}	{}: “{}” को {} में संग्रहीत नहीं किया जा सकता
+Replaced {} matches.	{} मेल बदले गए।
+Not changed:	नहीं बदले गए:
+Replace in Files	फ़ाइलों में बदलें
+Match Case	केस मिलाएँ
+Match Whole Word	पूरा शब्द मिलाएँ
+Use Regular Expression	रेगुलर एक्सप्रेशन का उपयोग करें
+No symbols in this file.	इस फ़ाइल में कोई सिंबल नहीं है।
+Open a file to see its outline.	इसकी रूपरेखा देखने के लिए एक फ़ाइल खोलें।
+Outline	रूपरेखा
+line {}	पंक्ति {}
+View: Show Outline	दृश्य: रूपरेखा दिखाएँ

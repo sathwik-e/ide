@@ -55,6 +55,10 @@ mod files_glue;
 mod editor_glue;
 #[path = "workspace_compare.rs"]
 mod compare_glue;
+#[path = "workspace_replace.rs"]
+mod replace_glue;
+#[path = "workspace_outline.rs"]
+mod outline_glue;
 #[path = "workspace_terms.rs"]
 mod terms_glue;
 #[path = "workspace_notebook.rs"]
@@ -187,6 +191,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(debug_glue::key_bindings());
     cx.bind_keys(editor_glue::key_bindings());
     cx.bind_keys(compare_glue::key_bindings());
+    cx.bind_keys(replace_glue::key_bindings());
     cx.bind_keys([
         KeyBinding::new(crate::util::shortcut("cmd-shift-n"), NewWindow, None),
         KeyBinding::new(crate::util::shortcut("cmd-o"), OpenFolder, None),
@@ -332,6 +337,7 @@ pub fn set_menus(cx: &mut App) {
                 MenuItem::separator(),
                 MenuItem::action(tr("Explorer"), ShowExplorer),
                 MenuItem::action(tr("Find in Files"), FindInFiles),
+                MenuItem::action(tr("Replace in Files"), replace_glue::ReplaceInFiles),
                 MenuItem::action(tr("Toggle Sidebar"), ToggleSidebar),
                 MenuItem::action(tr("Toggle Terminal"), ToggleTerminal),
                 MenuItem::action(tr("Browser"), ToggleBrowser),
@@ -459,6 +465,7 @@ enum SidebarMode {
     Files,
     Search,
     Git,
+    Outline,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -561,6 +568,7 @@ pub struct Workspace {
     collab: collab_glue::CollabState,
     vim: vim_glue::VimState,
     editor_extra: editor_glue::EditorExtras,
+    outline: outline_glue::OutlineState,
     notebooks: notebook_glue::NotebookState,
     gh: github_glue::GitHubState,
     /// Minimap and sticky scroll views, by buffer id.
@@ -720,6 +728,7 @@ impl Workspace {
                     this.open_path(path.clone(), window, cx);
                     this.go_to(*line, 1, window, cx);
                 }
+                SearchEvent::ReplaceAll(request) => this.replace_in_files(request.clone(), window, cx),
             }),
         ];
         subs.push(cx.observe_global_in::<Settings>(window, |this, window, cx| this.apply_settings(window, cx)));
@@ -831,6 +840,7 @@ impl Workspace {
             collab: collab_glue::CollabState::default(),
             vim: vim_glue::VimState::default(),
             editor_extra: editor_glue::EditorExtras::default(),
+            outline: outline_glue::OutlineState::default(),
             notebooks: notebook_glue::NotebookState::default(),
             gh: github_glue::GitHubState::default(),
             chrome: Default::default(),
@@ -943,6 +953,14 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-terms") {
                 this.terms_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-outline") {
+                this.outline_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-replace") {
+                this.replace_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-compare") {
@@ -1562,7 +1580,7 @@ impl Workspace {
         ("Editing", &[("Toggle Comment", "cmd-/"), ("Move Line Up", "alt-up"), ("Move Line Down", "alt-down"), ("Duplicate Line", "shift-alt-down"), ("Delete Line", "cmd-shift-k"), ("Select Next Occurrence", "cmd-d"), ("Add Cursor Above / Below", "cmd-alt-up cmd-alt-down"), ("Find / Replace", "cmd-f cmd-alt-f"), ("Format Document", "shift-alt-f")]),
         ("Selection & Folding", &[("Select All Occurrences", "cmd-shift-l"), ("Add Cursors to Line Ends", "shift-alt-i"), ("Expand Selection", if cfg!(target_os = "macos") { "ctrl-shift-cmd-right" } else { "shift-alt-right" }), ("Shrink Selection", if cfg!(target_os = "macos") { "ctrl-shift-cmd-left" } else { "shift-alt-left" }), ("Go to Bracket", "cmd-shift-\\"), ("Fold", "cmd-alt-["), ("Unfold", "cmd-alt-]"), ("Fold All", "cmd-k cmd-0"), ("Unfold All", "cmd-k cmd-j"), ("Go Back", if cfg!(target_os = "macos") { "ctrl--" } else { "alt-left" }), ("Go Forward", if cfg!(target_os = "macos") { "ctrl-shift--" } else { "alt-right" })]),
         ("Code", &[("Go to Definition", "f12"), ("Go to Implementation", "cmd-f12"), ("Find All References", "shift-f12"), ("Rename Symbol", "f2"), ("Quick Fix…", "cmd-."), ("Show Parameter Hints", "cmd-shift-space"), ("Go to Symbol in Workspace…", "cmd-t"), ("Show Call Hierarchy (Incoming Calls)", "shift-alt-h"), ("Format Selection", "cmd-k cmd-f")]),
-        ("Workspace", &[("Command Palette", "cmd-shift-p"), ("Find in Files", "cmd-shift-f"), ("Source Control", "ctrl-shift-g"), ("Problems", "cmd-shift-m"), ("Toggle Sidebar", "cmd-b"), ("Terminal: Toggle", "cmd-j"), ("Zen Mode", "cmd-k z"), ("Zoom In", "cmd-="), ("Zoom Out", "cmd--"), ("Reset Zoom", "cmd-0")]),
+        ("Workspace", &[("Command Palette", "cmd-shift-p"), ("Find in Files", "cmd-shift-f"), ("Replace in Files", "cmd-shift-h"), ("Source Control", "ctrl-shift-g"), ("Problems", "cmd-shift-m"), ("Toggle Sidebar", "cmd-b"), ("Terminal: Toggle", "cmd-j"), ("Zen Mode", "cmd-k z"), ("Zoom In", "cmd-="), ("Zoom Out", "cmd--"), ("Reset Zoom", "cmd-0")]),
         ("Run & Tools", &[("Run File", "cmd-r"), ("Run Test at Cursor", if cfg!(target_os = "macos") { "cmd-alt-t" } else { "ctrl-alt-shift-t" }), ("Run Task…", "cmd-alt-r"), ("Live Server: Go Live / Stop", "alt-l"), ("Browser", "cmd-shift-b"), ("HTTP Client", "cmd-alt-h"), ("Markdown: Open Preview", "cmd-shift-v"), ("AI Assistant", "cmd-i"), ("Settings", "cmd-,")]),
         ("Debug", &[("Debug: Start / Continue", "f5"), ("Debug: Toggle Breakpoint", "f9"), ("Debug: Step Over", "f10"), ("Debug: Step Into", "f11"), ("Debug: Step Out", "shift-f11"), ("Debug: Pause", "f6"), ("Debug: Stop", "shift-f5"), ("Debug: Restart", "cmd-shift-f5")]),
         ("Windows & Views", &[("New Window", "cmd-shift-n"), ("View: Split Editor", "cmd-\\"), ("View: Focus Left Editor", "cmd-1"), ("View: Focus Right Editor", "cmd-2"), ("View: Close Split", "cmd-k cmd-\\"), ("Next Tab", "ctrl-tab"), ("Git: Show Next Change", "alt-f5"), ("Git: Show Previous Change", "shift-alt-f5"), ("Terminal: Split Terminal", "cmd-\\")]),
@@ -2860,6 +2878,8 @@ impl Workspace {
         c.extend(files_glue::commands());
         c.extend(editor_glue::commands());
         c.extend(compare_glue::commands());
+        c.extend(replace_glue::commands());
+        c.extend(outline_glue::commands());
         c.extend(notebook_glue::commands());
         c.extend(github_glue::commands());
         c.extend(folders_glue::commands());
@@ -3218,7 +3238,7 @@ impl Workspace {
             )
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let (chrome_fill, chrome_line) = chrome(&theme);
         let mode = self.sidebar_mode;
@@ -3229,7 +3249,9 @@ impl Workspace {
                 .unwrap_or_else(|| "Explorer".into()),
             SidebarMode::Search => "Search".into(),
             SidebarMode::Git => "Source Control".into(),
+            SidebarMode::Outline => crate::i18n::tr("Outline").into(),
         };
+        let outline = (mode == SidebarMode::Outline).then(|| self.render_outline(cx));
         let git_changes = self.git_changes;
         let has_root = self.root(cx).is_some();
         let icon_btn = |id: &'static str, icon: Lucide, tip: &'static str| {
@@ -3296,6 +3318,12 @@ impl Workspace {
                                         cx.notify();
                                     }),
                                 ))
+                                .child(mode_btn("sb-mode-outline", Lucide::ListTree, SidebarMode::Outline, crate::i18n::tr("Outline")).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.sidebar_mode = SidebarMode::Outline;
+                                        cx.notify();
+                                    }),
+                                ))
                                 .child(
                                     div()
                                         .relative()
@@ -3336,7 +3364,8 @@ impl Workspace {
                     .min_h_0()
                     .when(mode == SidebarMode::Files, |d| d.child(self.explorer.clone()))
                     .when(mode == SidebarMode::Search, |d| d.child(self.search.clone()))
-                    .when(mode == SidebarMode::Git, |d| d.child(self.git.clone())),
+                    .when(mode == SidebarMode::Git, |d| d.child(self.git.clone()))
+                    .children(outline),
             )
     }
 
@@ -4698,6 +4727,8 @@ impl Render for Workspace {
         let root = self.files_actions(root, cx);
         let root = self.editor_extra_actions(root, cx);
         let root = self.compare_actions(root, cx);
+        let root = self.replace_actions(root, cx);
+        let root = self.outline_actions(root, cx);
         let root = self.notebook_actions(root, cx);
         let root = self.github_actions(root, cx);
         let root = self.folders_actions(root, cx);

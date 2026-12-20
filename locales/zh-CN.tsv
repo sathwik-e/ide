@@ -587,3 +587,31 @@ Before restoring	还原前
 {} hours ago	{} 小时前
 1 day ago	1 天前
 {} days ago	{} 天前
+Search in files	在文件中搜索
+Replace	替换
+Files to include (e.g. *.rs, src)	要包含的文件（例如 *.rs, src）
+Files to exclude	要排除的文件
+Searching…	正在搜索…
+{} results in {} files	{} 个结果，共 {} 个文件
+No results	无结果
+Toggle Replace	切换替换
+Replace All  ⌘⏎	全部替换  ⌘⏎
+Toggle Search Details	切换搜索详细信息
+No matches to replace.	没有可替换的匹配项。
+Replace {} matches in {} files with “{}”?	将 {} 个匹配项（{} 个文件）替换为“{}”？
+Open files change in the editor and stay unsaved (⌘Z undoes it).	打开的文件会在编辑器中更改并保持未保存状态（⌘Z 可撤销）。
+The others are saved now; their old versions stay in local history.	其他文件会立即保存；旧版本保留在本地历史记录中。
+The others are saved now.	其他文件会立即保存。
+Replace All	全部替换
+{}: “{}” can't be stored in {}	{}: “{}”无法以 {} 存储
+Replaced {} matches.	已替换 {} 个匹配项。
+Not changed:	未更改:
+Replace in Files	在文件中替换
+Match Case	区分大小写
+Match Whole Word	全字匹配
+Use Regular Expression	使用正则表达式
+No symbols in this file.	此文件中没有符号。
+Open a file to see its outline.	打开文件以查看其大纲。
+Outline	大纲
+line {}	第 {} 行
+View: Show Outline	视图: 显示大纲

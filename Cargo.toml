@@ -21,6 +21,7 @@ anyhow = "1"
 dirs = "6"
 encoding_rs = "0.8.44"
 ignore = "0.4"
+globset = "0.4"
 nucleo-matcher = "0.3"
 notify = "8.2"
 serde = { version = "1", features = ["derive"] }

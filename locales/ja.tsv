@@ -587,3 +587,31 @@ Before restoring	復元前
 {} hours ago	{} 時間前
 1 day ago	1 日前
 {} days ago	{} 日前
+Search in files	ファイル内を検索
+Replace	置換
+Files to include (e.g. *.rs, src)	含めるファイル (例: *.rs, src)
+Files to exclude	除外するファイル
+Searching…	検索中…
+{} results in {} files	{} 件の結果 ({} ファイル)
+No results	結果なし
+Toggle Replace	置換の切り替え
+Replace All  ⌘⏎	すべて置換  ⌘⏎
+Toggle Search Details	検索の詳細の切り替え
+No matches to replace.	置換する一致はありません。
+Replace {} matches in {} files with “{}”?	{} 件の一致 ({} ファイル) を「{}」に置換しますか？
+Open files change in the editor and stay unsaved (⌘Z undoes it).	開いているファイルはエディターで変更され、未保存のままになります (⌘Z で元に戻せます)。
+The others are saved now; their old versions stay in local history.	その他はすぐに保存されます。以前のバージョンはローカル履歴に残ります。
+The others are saved now.	その他はすぐに保存されます。
+Replace All	すべて置換
+{}: “{}” can't be stored in {}	{}: 「{}」は {} では保存できません
+Replaced {} matches.	{} 件の一致を置換しました。
+Not changed:	変更されなかったもの:
+Replace in Files	ファイル内で置換
+Match Case	大文字と小文字を区別
+Match Whole Word	単語単位で検索
+Use Regular Expression	正規表現を使用
+No symbols in this file.	このファイルにシンボルはありません。
+Open a file to see its outline.	ファイルを開くとアウトラインが表示されます。
+Outline	アウトライン
+line {}	{} 行目
+View: Show Outline	表示: アウトラインを表示

@@ -587,3 +587,31 @@ Before restoring	Avant la restauration
 {} hours ago	il y a {} heures
 1 day ago	il y a 1 jour
 {} days ago	il y a {} jours
+Search in files	Rechercher dans les fichiers
+Replace	Remplacer
+Files to include (e.g. *.rs, src)	Fichiers à inclure (ex. *.rs, src)
+Files to exclude	Fichiers à exclure
+Searching…	Recherche…
+{} results in {} files	{} résultats dans {} fichiers
+No results	Aucun résultat
+Toggle Replace	Afficher/masquer le remplacement
+Replace All  ⌘⏎	Tout remplacer  ⌘⏎
+Toggle Search Details	Afficher/masquer les détails de recherche
+No matches to replace.	Aucune correspondance à remplacer.
+Replace {} matches in {} files with “{}”?	Remplacer {} correspondances dans {} fichiers par « {} » ?
+Open files change in the editor and stay unsaved (⌘Z undoes it).	Les fichiers ouverts changent dans l’éditeur et restent non enregistrés (⌘Z annule).
+The others are saved now; their old versions stay in local history.	Les autres sont enregistrés maintenant ; leurs anciennes versions restent dans l’historique local.
+The others are saved now.	Les autres sont enregistrés maintenant.
+Replace All	Tout remplacer
+{}: “{}” can't be stored in {}	{} : « {} » ne peut pas être enregistré en {}
+Replaced {} matches.	{} correspondances remplacées.
+Not changed:	Non modifiés :
+Replace in Files	Remplacer dans les fichiers
+Match Case	Respecter la casse
+Match Whole Word	Mot entier uniquement
+Use Regular Expression	Utiliser une expression régulière
+No symbols in this file.	Aucun symbole dans ce fichier.
+Open a file to see its outline.	Ouvrez un fichier pour voir son plan.
+Outline	Plan
+line {}	ligne {}
+View: Show Outline	Affichage : Afficher le plan

@@ -25,6 +25,7 @@ mod history;
 mod i18n;
 mod explorer;
 mod ext;
+mod find;
 mod formatter;
 mod git;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
