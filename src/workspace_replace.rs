@@ -100,10 +100,14 @@ impl Workspace {
         if plan.total == 0 {
             return window.push_notification(Notification::info(tr("No matches to replace.")), cx);
         }
-        let title = tr("Replace {} matches in {} files with \u{201c}{}\u{201d}?")
-            .replacen("{}", &plan.total.to_string(), 1)
-            .replacen("{}", &plan.files.len().to_string(), 1)
-            .replacen("{}", &request.replacement, 1);
+        let title = match (plan.total, plan.files.len()) {
+            (1, _) => tr("Replace 1 match with \u{201c}{}\u{201d}?").replacen("{}", &request.replacement, 1),
+            (n, 1) => tr("Replace {} matches in 1 file with \u{201c}{}\u{201d}?").replacen("{}", &n.to_string(), 1).replacen("{}", &request.replacement, 1),
+            (n, files) => tr("Replace {} matches in {} files with \u{201c}{}\u{201d}?")
+                .replacen("{}", &n.to_string(), 1)
+                .replacen("{}", &files.to_string(), 1)
+                .replacen("{}", &request.replacement, 1),
+        };
         let open = plan.files.iter().filter(|f| f.2.is_some()).count();
         let mut description = String::new();
         if open > 0 {
@@ -111,10 +115,12 @@ impl Workspace {
             description.push(' ');
         }
         if open < plan.files.len() {
-            description.push_str(if Settings::get(cx).local_history {
-                tr("The others are saved now; their old versions stay in local history.")
-            } else {
-                tr("The others are saved now.")
+            let history = Settings::get(cx).local_history;
+            description.push_str(match (open > 0, history) {
+                (true, true) => tr("The others are saved now; their old versions stay in local history."),
+                (true, false) => tr("The others are saved now."),
+                (false, true) => tr("The files are saved now; their old versions stay in local history."),
+                (false, false) => tr("The files are saved now."),
             });
         }
         let workspace = cx.entity();
@@ -212,7 +218,7 @@ impl Workspace {
                 this.git.update(cx, |g, cx| g.refresh(cx));
                 let total = replaced + result.replaced;
                 let _ = files;
-                let message = tr("Replaced {} matches.").replacen("{}", &total.to_string(), 1);
+                let message = if total == 1 { tr("Replaced 1 match.").to_string() } else { tr("Replaced {} matches.").replacen("{}", &total.to_string(), 1) };
                 if result.skipped.is_empty() {
                     window.push_notification(Notification::success(message), cx);
                 } else {

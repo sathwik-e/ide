@@ -615,3 +615,10 @@ Open a file to see its outline.	ファイルを開くとアウトラインが表
 Outline	アウトライン
 line {}	{} 行目
 View: Show Outline	表示: アウトラインを表示
+1 result in 1 file	1 件の結果 (1 ファイル)
+{} results in 1 file	{} 件の結果 (1 ファイル)
+Replace 1 match with “{}”?	1 件の一致を「{}」に置換しますか？
+Replace {} matches in 1 file with “{}”?	{} 件の一致 (1 ファイル) を「{}」に置換しますか？
+The files are saved now; their old versions stay in local history.	ファイルはすぐに保存されます。以前のバージョンはローカル履歴に残ります。
+The files are saved now.	ファイルはすぐに保存されます。
+Replaced 1 match.	1 件の一致を置換しました。

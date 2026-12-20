@@ -615,3 +615,10 @@ Open a file to see its outline.	Abra um arquivo para ver a estrutura dele.
 Outline	Estrutura
 line {}	linha {}
 View: Show Outline	Exibir: Mostrar estrutura
+1 result in 1 file	1 resultado em 1 arquivo
+{} results in 1 file	{} resultados em 1 arquivo
+Replace 1 match with “{}”?	Substituir 1 correspondência por “{}”?
+Replace {} matches in 1 file with “{}”?	Substituir {} correspondências em 1 arquivo por “{}”?
+The files are saved now; their old versions stay in local history.	Os arquivos são salvos agora; as versões antigas ficam no histórico local.
+The files are saved now.	Os arquivos são salvos agora.
+Replaced 1 match.	1 correspondência substituída.

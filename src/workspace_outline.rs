@@ -122,9 +122,23 @@ pub fn from_server(value: &Value) -> Option<Vec<OutlineItem>> {
     Some(out)
 }
 
-/// The innermost item around 1-based `line`.
+/// Variables, fields and the like: inside a definition, not one.
+fn is_leaf(kind: &str) -> bool {
+    matches!(kind, "variable" | "field" | "property" | "constant" | "enum member" | "symbol")
+}
+
+/// The innermost definition around 1-based `line` (a function, a class…;
+/// the variables on that line only when nothing else holds it).
 pub fn current(items: &[OutlineItem], line: u32) -> Option<usize> {
-    items.iter().enumerate().filter(|(_, i)| i.line <= line && line <= i.end).max_by_key(|(_, i)| (i.depth, i.line)).map(|(ix, _)| ix)
+    let around = |leaves: bool| {
+        items
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| i.line <= line && line <= i.end && (leaves || !is_leaf(&i.kind)))
+            .max_by_key(|(_, i)| (i.depth, i.line))
+            .map(|(ix, _)| ix)
+    };
+    around(false).or_else(|| around(true))
 }
 
 impl Workspace {
@@ -306,6 +320,7 @@ mod tests {
                 "selectionRange": {"start": {"line": 1, "character": 8}, "end": {"line": 1, "character": 13}}}]
         }]);
         let items = from_server(&nested).unwrap();
+        assert_eq!(current(&items, 2).map(|i| items[i].name.as_str()), Some("total"));
         assert_eq!(items[0], OutlineItem { name: "Cart".into(), kind: "class".into(), line: 1, end: 10, depth: 0 });
         assert_eq!((items[1].name.as_str(), items[1].kind.as_str(), items[1].line, items[1].depth), ("total", "method", 2, 1));
         let loc = |s: u64, e: u64| json!({"uri": "file:///a.py", "range": {"start": {"line": s, "character": 0}, "end": {"line": e, "character": 0}}});
@@ -317,6 +332,14 @@ mod tests {
         let shape: Vec<(&str, usize)> = items.iter().map(|i| (i.name.as_str(), i.depth)).collect();
         assert_eq!(shape, vec![("Cart", 0), ("total", 1)]);
         assert!(from_server(&json!(null)).is_none());
+        // A parameter on the method's line doesn't take the mark from it.
+        let with_param = vec![
+            OutlineItem { name: "add".into(), kind: "method".into(), line: 5, end: 6, depth: 0 },
+            OutlineItem { name: "cost".into(), kind: "variable".into(), line: 5, end: 5, depth: 1 },
+        ];
+        assert_eq!(current(&with_param, 5), Some(0));
+        let only_vars = vec![OutlineItem { name: "x".into(), kind: "variable".into(), line: 1, end: 1, depth: 0 }];
+        assert_eq!(current(&only_vars, 1), Some(0));
     }
 }
 

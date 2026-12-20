@@ -615,3 +615,10 @@ Open a file to see its outline.	Öffnen Sie eine Datei, um ihre Gliederung zu se
 Outline	Gliederung
 line {}	Zeile {}
 View: Show Outline	Ansicht: Gliederung anzeigen
+1 result in 1 file	1 Ergebnis in 1 Datei
+{} results in 1 file	{} Ergebnisse in 1 Datei
+Replace 1 match with “{}”?	1 Treffer durch „{}“ ersetzen?
+Replace {} matches in 1 file with “{}”?	{} Treffer in 1 Datei durch „{}“ ersetzen?
+The files are saved now; their old versions stay in local history.	Die Dateien werden jetzt gespeichert; ihre alten Versionen bleiben im lokalen Verlauf.
+The files are saved now.	Die Dateien werden jetzt gespeichert.
+Replaced 1 match.	1 Treffer ersetzt.

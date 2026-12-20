@@ -615,3 +615,10 @@ Open a file to see its outline.	इसकी रूपरेखा देखन�
 Outline	रूपरेखा
 line {}	पंक्ति {}
 View: Show Outline	दृश्य: रूपरेखा दिखाएँ
+1 result in 1 file	1 परिणाम, 1 फ़ाइल में
+{} results in 1 file	{} परिणाम, 1 फ़ाइल में
+Replace 1 match with “{}”?	1 मेल को “{}” से बदलें?
+Replace {} matches in 1 file with “{}”?	{} मेल (1 फ़ाइल में) को “{}” से बदलें?
+The files are saved now; their old versions stay in local history.	फ़ाइलें अभी सहेजी जाती हैं; उनके पुराने संस्करण स्थानीय इतिहास में रहते हैं।
+The files are saved now.	फ़ाइलें अभी सहेजी जाती हैं।
+Replaced 1 match.	1 मेल बदला गया।

@@ -615,3 +615,10 @@ Open a file to see its outline.	Abre un archivo para ver su esquema.
 Outline	Esquema
 line {}	línea {}
 View: Show Outline	Ver: Mostrar esquema
+1 result in 1 file	1 resultado en 1 archivo
+{} results in 1 file	{} resultados en 1 archivo
+Replace 1 match with “{}”?	¿Reemplazar 1 coincidencia por «{}»?
+Replace {} matches in 1 file with “{}”?	¿Reemplazar {} coincidencias en 1 archivo por «{}»?
+The files are saved now; their old versions stay in local history.	Los archivos se guardan ahora; sus versiones anteriores quedan en el historial local.
+The files are saved now.	Los archivos se guardan ahora.
+Replaced 1 match.	Se reemplazó 1 coincidencia.

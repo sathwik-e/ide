@@ -269,9 +269,12 @@ impl Render for SearchPanel {
         let summary = if self.searching {
             tr("Searching…").to_string()
         } else if self.total > 0 {
-            tr("{} results in {} files")
-                .replacen("{}", &format!("{}{}", self.total, if self.total >= MAX_HITS { "+" } else { "" }), 1)
-                .replacen("{}", &self.results.len().to_string(), 1)
+            let count = format!("{}{}", self.total, if self.total >= MAX_HITS { "+" } else { "" });
+            match (self.total, self.results.len()) {
+                (1, _) => tr("1 result in 1 file").to_string(),
+                (_, 1) => tr("{} results in 1 file").replacen("{}", &count, 1),
+                (_, files) => tr("{} results in {} files").replacen("{}", &count, 1).replacen("{}", &files.to_string(), 1),
+            }
         } else if !self.query.read(cx).value().is_empty() && self.error.is_none() {
             tr("No results").to_string()
         } else {
