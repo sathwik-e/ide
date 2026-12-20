@@ -120,6 +120,15 @@ impl Workspace {
                 Some(after)
             };
             let mut rows: Vec<(String, hdrhistogram::Histogram<u64>)> = Vec::new();
+            // Where the frames' time went, per phase (measurement builds only).
+            #[cfg(feature = "frame-stats")]
+            let mut breakdown: Vec<(String, LayoutStats, Duration)> = Vec::new();
+            #[cfg(feature = "frame-stats")]
+            let reset_stats = |cx: &mut AsyncWindowContext| {
+                let _ = cx.update(|window, _| window.reset_layout_stats());
+            };
+            #[cfg(feature = "frame-stats")]
+            let read_stats = |cx: &mut AsyncWindowContext| cx.update(|window, _| window.layout_stats()).ok();
             wait(500).await;
             let startup = FIRST_FRAME.get().zip(crate::STARTED.get()).map(|(f, s)| f.duration_since(*s));
 
@@ -157,6 +166,8 @@ impl Workspace {
             // Scrolling: Page Down to the end and Page Up back, one page per
             // keystroke, faster than anyone reads.
             let before = snapshot(cx);
+            #[cfg(feature = "frame-stats")]
+            reset_stats(cx);
             for _ in 0..260 {
                 key(cx, "pagedown");
                 wait(16).await;
@@ -166,7 +177,13 @@ impl Workspace {
                 wait(16).await;
             }
             wait(300).await;
+            #[cfg(feature = "frame-stats")]
+            let stats = read_stats(cx);
             if let Some(h) = since(&before, snapshot(cx)) {
+                #[cfg(feature = "frame-stats")]
+                if let Some(s) = stats {
+                    breakdown.push(("Scrolling".into(), s, Duration::from_nanos(h.mean() as u64)));
+                }
                 rows.push(("Scrolling (Page Down/Up through all 12,000 lines)".into(), h));
             }
 
@@ -189,6 +206,11 @@ impl Workspace {
             });
             wait(300).await;
             let before = snapshot(cx);
+            // A marker for a profiler to attach to just the typing.
+            #[cfg(feature = "frame-stats")]
+            let _ = std::fs::write(std::env::temp_dir().join("qstar-bench-typing"), "");
+            #[cfg(feature = "frame-stats")]
+            reset_stats(cx);
             const TYPED: &str = "let total = count;\n";
             for _ in 0..30 {
                 for (i, ch) in TYPED.char_indices() {
@@ -204,7 +226,13 @@ impl Workspace {
             let landed = this
                 .update(cx, |w, cx| w.active_editor().map(|e| e.read(cx).value().matches("let total = count;").count()).unwrap_or(0))
                 .unwrap_or(0);
+            #[cfg(feature = "frame-stats")]
+            let stats = read_stats(cx);
             if let Some(h) = since(&before, snapshot(cx)) {
+                #[cfg(feature = "frame-stats")]
+                if let Some(s) = stats {
+                    breakdown.push(("Typing".into(), s, Duration::from_nanos(h.mean() as u64)));
+                }
                 rows.push((format!("Typing ({} keystrokes mid-file, {landed}/30 lines landed)", TYPED.len() * 30), h));
             }
 
@@ -264,6 +292,44 @@ impl Workspace {
                     ms(h, 0.99),
                     h.max() as f64 / 1_000_000.0
                 ));
+            }
+            #[cfg(feature = "frame-stats")]
+            {
+                // Averages per frame. Prepaint includes layout (Taffy's solving
+                // plus measuring), and measuring includes shaping done then.
+                let per = |d: Duration, n: u64| d.as_secs_f64() * 1000.0 / n.max(1) as f64;
+                out.push_str("\nWhere a frame's time goes (average per frame, ms):\n");
+                out.push_str(&format!(
+                    "{:<10} {:>7} {:>8} {:>8} {:>9} {:>8} {:>8} {:>8} {:>8} {:>10} {:>12} {:>13}\n",
+                    "", "frames", "whole", "build", "prepaint", "layout", "measure", "shaping", "paint", "other", "views built", "lines shaped"
+                ));
+                for (name, s, whole) in &breakdown {
+                    let n = s.frames;
+                    let phases = (s.build_time + s.prepaint_time + s.paint_time).as_secs_f64() * 1000.0 / n.max(1) as f64;
+                    out.push_str(&format!(
+                        "{:<10} {:>7} {:>8.3} {:>8.3} {:>9.3} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>10.3} {:>12.1} {:>13.1}\n",
+                        name,
+                        n,
+                        whole.as_secs_f64() * 1000.0,
+                        per(s.build_time, n),
+                        per(s.prepaint_time, n),
+                        per(s.compute_layout_time, n),
+                        per(s.measure_time, n),
+                        per(s.shape_time, n),
+                        per(s.paint_time, n),
+                        (whole.as_secs_f64() * 1000.0 - phases).max(0.0),
+                        s.views_built as f64 / n.max(1) as f64,
+                        s.lines_shaped as f64 / n.max(1) as f64,
+                    ));
+                    out.push_str(&format!(
+                        "{:<10} views reused {:.1}/frame, layout nodes created {:.0} reused {:.0} per frame, styles written {:.0}/frame\n",
+                        "",
+                        s.views_reused as f64 / n.max(1) as f64,
+                        s.nodes_created as f64 / n.max(1) as f64,
+                        s.nodes_reused as f64 / n.max(1) as f64,
+                        s.style_writes as f64 / n.max(1) as f64,
+                    ));
+                }
             }
             let frames_word = |n: u64| if n == 1 { "1 frame".to_string() } else { format!("{n} frames") };
             let cpu = |d: Option<Duration>| d.map_or("unknown".to_string(), |d| format!("{:.0} ms", d.as_secs_f64() * 1000.0));

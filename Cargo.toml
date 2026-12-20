@@ -10,6 +10,12 @@ publish = false
 name = "qstar"
 path = "src/main.rs"
 
+[features]
+# A measurement build only, never shipped: `cargo build --release --features
+# frame-stats --target-dir target/frame-stats`, then `qstar --bench` also
+# says where each frame's time goes (GPUI's layout statistics).
+frame-stats = ["gpui-kit/test-support"]
+
 [dependencies]
 # "profiler": GPUI times every frame, for `qstar --bench`.
 gpui-kit = { version = "0.11.0", features = ["tree-sitter-languages", "syntect", "gpui-fast", "profiler"] }
