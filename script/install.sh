@@ -2,7 +2,7 @@
 # Install QStar on Linux (Linux Mint 21 or later, Ubuntu 22.04 or later, or
 # another 64-bit Linux with glibc 2.35 or later):
 #
-#   wget -qO- https://raw.githubusercontent.com/sathwik-e/ide/main/script/install.sh | bash
+#   wget -4 -qO- https://raw.githubusercontent.com/sathwik-e/ide/main/script/install.sh | bash
 #
 # It downloads the latest release, checks it against its published SHA-256,
 # puts QStar in ~/.local/share/qstar, adds it to the app menu and adds the
