@@ -811,7 +811,11 @@ mod tests {
         if cfg!(target_os = "macos") {
             assert!(html.contains("Hello") && html.contains("World"), "textutil conversion");
         } else {
-            assert!(html.contains("only on a Mac") && html.contains("Open with the default app"));
+            // LibreOffice converts it when installed; otherwise a notice
+            // says how to get it, with a link to open the file.
+            let converted = html.contains("Hello") && html.contains("World");
+            let notice = html.contains("LibreOffice") && html.contains("Open with the default app");
+            assert!(converted || notice, "{html}");
         }
         let _ = std::fs::remove_dir_all(dir);
     }

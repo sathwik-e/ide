@@ -15,9 +15,24 @@ use serde_json::{Value, json};
 /// globals, answers one JSON line. Output goes to the real stdout only as
 /// answers.
 const DRIVER: &str = r#"
-import sys, io, json, ast, base64, traceback, contextlib, os
+import sys, io, json, ast, base64, traceback, contextlib, os, threading, time, _thread
 out_channel = sys.stdout
 g = {"__name__": "__main__"}
+busy = False
+def watch_for_interrupt(path):
+    # Windows has no SIGINT to send to another process: QStar creates this
+    # file instead, and the running cell gets a KeyboardInterrupt.
+    while True:
+        time.sleep(0.1)
+        if os.path.exists(path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            if busy:
+                _thread.interrupt_main()
+if os.environ.get("QSTAR_INTERRUPT_FILE"):
+    threading.Thread(target=watch_for_interrupt, args=(os.environ["QSTAR_INTERRUPT_FILE"],), daemon=True).start()
 def figures():
     plt = sys.modules.get("matplotlib.pyplot")
     if not plt:
@@ -30,6 +45,8 @@ def figures():
     plt.close("all")
     return images
 def run(code):
+    global busy
+    busy = True
     out, err = io.StringIO(), io.StringIO()
     result, error, images = None, None, []
     try:
@@ -49,6 +66,7 @@ def run(code):
         lines = traceback.format_exception(type(e), e, e.__traceback__)
         lines = [l for l in lines if 'File "<string>"' not in l]
         error = {"ename": type(e).__name__, "evalue": str(e), "traceback": [l.rstrip("\n") for l in lines]}
+    busy = False
     return {"stdout": out.getvalue(), "stderr": err.getvalue(), "result": result, "images": images, "error": error}
 sys.stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8")
 for line in sys.stdin:
@@ -96,6 +114,8 @@ impl CellResult {
 pub struct Kernel {
     child: Child,
     io: Arc<Mutex<(ChildStdin, BufReader<ChildStdout>)>>,
+    /// Created to interrupt the running cell where there are no signals.
+    interrupt_file: PathBuf,
 }
 
 impl Kernel {
@@ -108,7 +128,7 @@ impl Kernel {
         }
         for d in dirs {
             for venv in [".venv", "venv", "env"] {
-                let py = d.join(venv).join("bin").join("python3");
+                let py = if cfg!(windows) { d.join(venv).join("Scripts").join("python.exe") } else { d.join(venv).join("bin").join("python3") };
                 if py.is_file() {
                     return py;
                 }
@@ -117,14 +137,21 @@ impl Kernel {
                 break;
             }
         }
-        PathBuf::from("python3")
+        // Windows names it `python` (`python3` there usually only opens the
+        // Microsoft Store).
+        PathBuf::from(if cfg!(windows) { "python" } else { "python3" })
     }
 
     pub fn start(python: &Path, cwd: &Path) -> std::io::Result<Self> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let interrupt_file = std::env::temp_dir().join(format!("qstar-kernel-{}-{n}.interrupt", std::process::id()));
+        let _ = std::fs::remove_file(&interrupt_file);
         let mut child = crate::util::cmd(python)
             .args(["-u", "-c", DRIVER])
             .current_dir(cwd)
             .env("MPLBACKEND", "Agg")
+            .env("QSTAR_INTERRUPT_FILE", &interrupt_file)
             .env("PYTHONIOENCODING", "utf-8")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -132,7 +159,7 @@ impl Kernel {
             .spawn()?;
         let stdin = child.stdin.take().ok_or_else(|| std::io::Error::other("no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| std::io::Error::other("no stdout"))?;
-        Ok(Self { child, io: Arc::new(Mutex::new((stdin, BufReader::new(stdout)))) })
+        Ok(Self { child, io: Arc::new(Mutex::new((stdin, BufReader::new(stdout)))), interrupt_file })
     }
 
     /// A handle that runs code; blocking, so call it off the main thread.
@@ -142,9 +169,12 @@ impl Kernel {
 
     /// Stop the running cell (it ends with KeyboardInterrupt).
     pub fn interrupt(&self) {
+        #[cfg(unix)]
         unsafe {
             libc::kill(self.child.id() as i32, libc::SIGINT);
         }
+        #[cfg(not(unix))]
+        let _ = std::fs::write(&self.interrupt_file, b"");
     }
 
     pub fn alive(&mut self) -> bool {
@@ -156,6 +186,7 @@ impl Drop for Kernel {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        let _ = std::fs::remove_file(&self.interrupt_file);
     }
 }
 
@@ -347,5 +378,31 @@ mod tests {
         let r = run.run("print('hi')\nx * 2").unwrap();
         assert_eq!((r.stdout.as_str(), r.result.as_deref()), ("hi\n", Some("40")));
         assert!(run.run("1/0").unwrap().failed());
+    }
+
+    /// The way Windows interrupts a cell (a file, not a signal) stops a
+    /// busy loop, and the kernel keeps its variables and runs the next cell.
+    #[core::prelude::v1::test]
+    #[ignore = "needs python3"]
+    fn interrupt_file_stops_a_running_cell() {
+        let dir = std::env::temp_dir();
+        let k = Kernel::start(Path::new("python3"), &dir).unwrap();
+        let run = k.runner();
+        run.run("kept = 7").unwrap();
+        let file = k.interrupt_file.clone();
+        let poke = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            std::fs::write(file, b"").unwrap();
+        });
+        let started = std::time::Instant::now();
+        let r = run.run("while True:\n    pass").unwrap();
+        poke.join().unwrap();
+        assert_eq!(r.error.as_ref().map(|e| e.0.as_str()), Some("KeyboardInterrupt"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(run.run("kept").unwrap().result.as_deref(), Some("7"));
+        // Idle, a stray interrupt doesn't end the kernel.
+        std::fs::write(&k.interrupt_file, b"").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert_eq!(run.run("kept + 1").unwrap().result.as_deref(), Some("8"));
     }
 }
