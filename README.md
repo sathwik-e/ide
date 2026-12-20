@@ -22,7 +22,7 @@ Measured on an Apple M4 (16 GB), macOS 27.2.1, QStar 0.9.5. Every number comes f
 
 | | |
 | --- | --- |
-| Start to first frame | **235 ms** |
+| From `main()` to the first frame on screen | **235 ms** |
 | Typing in a 12,000-line Rust file, per frame (median / p99 / slowest of 958) | **2.2 ms** / 3.3 ms / 11.6 ms |
 | Paging through all 12,000 lines, per frame (median / p99 / slowest of 522) | **5.6 ms** / 7.2 ms / 8.7 ms |
 | Idle for 10 s, nothing focused | 1 frame drawn, 29 ms of CPU |
