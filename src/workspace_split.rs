@@ -82,6 +82,9 @@ impl Workspace {
         if !self.split && pane == 0 && before.is_none() {
             return;
         }
+        if old_pane != pane {
+            self.keep_tab(id, cx);
+        }
         let mut tab = self.buffers.remove(from);
         tab.pane = pane;
         if pane == 1 {

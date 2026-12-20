@@ -35,6 +35,8 @@ pub enum ExplorerEvent {
     /// "Remove Folder from Workspace" on an added folder.
     RemoveFolder(PathBuf),
     Open(PathBuf),
+    /// A single click on a file: open it in the preview tab.
+    Preview(PathBuf),
     OpenTerminalAt(PathBuf),
     OpenLive(PathBuf),
     /// "Compare with Selected": the file selected for compare, then this one.
@@ -268,7 +270,7 @@ impl Explorer {
         cx.notify();
     }
 
-    fn toggle(&mut self, ix: usize, cx: &mut Context<Self>) {
+    fn toggle(&mut self, ix: usize, keep: bool, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get(ix).cloned() else {
             return;
         };
@@ -278,8 +280,10 @@ impl Explorer {
                 self.expanded.insert(row.path.clone());
             }
             self.rebuild();
-        } else {
+        } else if keep {
             cx.emit(ExplorerEvent::Open(row.path));
+        } else {
+            cx.emit(ExplorerEvent::Preview(row.path));
         }
         cx.notify();
     }
@@ -706,8 +710,9 @@ impl Render for Explorer {
                                                     this.context_target = Some(path)
                                                 });
                                             })
-                                            .on_click(move |_, _, cx| {
-                                                view.update(cx, |this, cx| this.toggle(ix, cx))
+                                            .on_click(move |event, _, cx| {
+                                                let keep = event.click_count() >= 2;
+                                                view.update(cx, |this, cx| this.toggle(ix, keep, cx))
                                             }),
                                     )
                                 })

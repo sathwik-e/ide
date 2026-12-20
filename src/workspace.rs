@@ -12,7 +12,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     diff::{Diff, DiffFile, DiffState},
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
     input::{Editor, EditorState, InputEvent, Position, TabSize},
     text::TextView,
     notification::Notification,
@@ -65,6 +65,14 @@ mod recovery_glue;
 mod memory_glue;
 #[path = "workspace_reportfix.rs"]
 mod reportfix_glue;
+#[path = "workspace_termfind.rs"]
+mod termfind_glue;
+#[path = "workspace_stagetest.rs"]
+mod stagetest_glue;
+#[path = "workspace_tabs.rs"]
+mod tabs_glue;
+#[path = "workspace_tabtest.rs"]
+mod tabtest_glue;
 #[path = "workspace_terms.rs"]
 mod terms_glue;
 #[path = "workspace_notebook.rs"]
@@ -192,6 +200,8 @@ pub fn bind_keys(cx: &mut App) {
     crate::tour::bind_keys(cx);
     cx.bind_keys(ext_glue::key_bindings());
     cx.bind_keys(peek_glue::key_bindings());
+    cx.bind_keys(crate::terminal::key_bindings());
+    cx.bind_keys(tabs_glue::key_bindings());
     cx.bind_keys(code_glue::key_bindings());
     cx.bind_keys(nav_glue::key_bindings());
     cx.bind_keys(split_glue::key_bindings());
@@ -577,6 +587,7 @@ pub struct Workspace {
     editor_extra: editor_glue::EditorExtras,
     outline: outline_glue::OutlineState,
     recovery: recovery_glue::RecoveryState,
+    tabs: tabs_glue::TabState,
     notebooks: notebook_glue::NotebookState,
     gh: github_glue::GitHubState,
     /// Minimap and sticky scroll views, by buffer id.
@@ -683,7 +694,14 @@ impl Workspace {
         let search = cx.new(|cx| SearchPanel::new(window, cx));
         let mut subs = vec![
             cx.subscribe_in(&explorer, window, |this, _, event, window, cx| match event {
-                ExplorerEvent::Open(path) => this.open_path(path.clone(), window, cx),
+                ExplorerEvent::Open(path) => {
+                    this.open_path(path.clone(), window, cx);
+                    // A double click keeps a previewed file open.
+                    if let Some(id) = this.buffers.iter().find(|b| b.path.as_ref() == Some(path)).map(|b| b.id) {
+                        this.keep_tab(id, cx);
+                    }
+                }
+                ExplorerEvent::Preview(path) => this.open_preview(path.clone(), window, cx),
                 ExplorerEvent::OpenTerminalAt(dir) => {
                     this.new_terminal(Some(dir.clone()), window, cx);
                 }
@@ -850,6 +868,7 @@ impl Workspace {
             editor_extra: editor_glue::EditorExtras::default(),
             outline: outline_glue::OutlineState::default(),
             recovery: recovery_glue::RecoveryState::default(),
+            tabs: tabs_glue::TabState::default(),
             notebooks: notebook_glue::NotebookState::default(),
             gh: github_glue::GitHubState::default(),
             chrome: Default::default(),
@@ -957,6 +976,18 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-java") {
                 this.java_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-tabs") {
+                this.tabs_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-stage") {
+                this.stage_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-terminal") {
+                this.terminal_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-rough-edges") {
@@ -1246,7 +1277,11 @@ impl Workspace {
                 .map(|i| i + 1)
                 .unwrap_or(self.buffers.len()),
         };
-        let ix = ix.min(self.buffers.len());
+        let mut ix = ix.min(self.buffers.len());
+        // Not in among the side's pinned tabs: after them.
+        while self.buffers.get(ix).is_some_and(|b| b.pane == pane && self.is_pinned(b.id)) {
+            ix += 1;
+        }
         self.buffers.insert(ix, buffer);
         self.activate(ix, window, cx);
     }
@@ -1264,6 +1299,7 @@ impl Workspace {
                 this.ext_on_change(id, window, cx);
                 this.peek_on_change(id, cx);
                 this.recovery.changed.insert(id);
+                this.keep_tab(id, cx);
                 if let Some(b) = this.buffers.iter_mut().find(|b| b.id == id) {
                     if !b.dirty {
                         b.dirty = true;
@@ -1531,6 +1567,7 @@ impl Workspace {
         for p in tabs.into_iter().filter(|p| p.is_file()) {
             self.open_path(p, window, cx);
         }
+        self.restore_pinned(cx);
         if let Some(active) = active {
             if let Some(ix) = self.buffers.iter().position(|b| b.path.as_ref() == Some(&active)) {
                 self.activate(ix, window, cx);
@@ -2048,6 +2085,8 @@ impl Workspace {
         }
         let removed_id = self.buffers[ix].id;
         self.recovery_forget(removed_id);
+        let was_pinned = self.is_pinned(removed_id);
+        self.tabs_forget(removed_id);
         self.ext_persist_bookmarks(removed_id, cx);
         self.dbg_detach(removed_id, cx);
         self.ext_detach(removed_id);
@@ -2081,6 +2120,9 @@ impl Workspace {
             }
         }
         self.save_tabs(cx);
+        if was_pinned {
+            self.save_pinned(cx);
+        }
         cx.notify();
     }
 
@@ -2475,6 +2517,15 @@ impl Workspace {
                 }
             }
             TerminalEvent::TitleChanged => cx.notify(),
+            TerminalEvent::OpenUrl(url) => {
+                let _ = open::that(url);
+            }
+            TerminalEvent::OpenFile { path, line, col } => {
+                this.open_path(path.clone(), window, cx);
+                if this.active_path().as_ref() == Some(path) {
+                    this.go_to(line.unwrap_or(1), col.unwrap_or(1), window, cx);
+                }
+            }
         });
         self._subscriptions.push(sub);
         self.terminals.push(term.clone());
@@ -2950,6 +3001,8 @@ impl Workspace {
         c.push(("Shell Command: Uninstall 'qstar' Command from PATH", None, Box::new(UninstallShellCommand)));
         c.extend(ext_glue::commands());
         c.extend(peek_glue::commands());
+        c.extend(tabs_glue::commands());
+        c.push(("Terminal: Find", Some(if crate::util::MAC { "cmd-f" } else { "ctrl-shift-f" }), Box::new(crate::terminal::FindInTerminal)));
         c.extend(code_glue::commands());
         c.extend(git_glue::commands());
         c.extend(snippets_glue::commands());
@@ -3476,6 +3529,8 @@ impl Workspace {
                     .map(|p| icons::file_icon(p))
                     .unwrap_or_else(|| "icons/files/default_file.svg".to_string());
                 let dirty = b.dirty;
+                let pinned = self.is_pinned(b.id);
+                let preview = self.is_preview(b.id);
                 let group = SharedString::from(format!("tab-{}", b.id));
                 h_flex()
                     .id(("tab", b.id))
@@ -3496,6 +3551,10 @@ impl Workspace {
                         d.text_color(theme.muted_foreground)
                             .hover(|d| d.bg(hover_fill).text_color(theme.foreground))
                     })
+                    // A preview tab: outlined, dashed, until it's kept.
+                    .border_1()
+                    .border_color(transparent_black())
+                    .when(preview, |d| d.border_dashed().border_color(theme.muted_foreground.opacity(0.55)))
                     .map(|d| match &b.kind {
                         BufferKind::Settings(_) => d.child(
                             gpui_kit::component::Icon::new(IconName::Settings)
@@ -3529,27 +3588,46 @@ impl Workspace {
                                         .group_hover(group.clone(), |s| s.invisible()),
                                 )
                             })
+                            .when(pinned && !dirty, |d| {
+                                d.child(
+                                    div().group_hover(group.clone(), |s| s.invisible()).child(
+                                        gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Pin)
+                                            .size(px(11.))
+                                            .text_color(theme.muted_foreground),
+                                    ),
+                                )
+                            })
                             .child(
                                 div()
                                     .absolute()
                                     .invisible()
                                     .group_hover(group.clone(), |s| s.visible())
                                     .child(
-                                        gpui_kit::component::Icon::new(IconName::Close)
+                                        (if pinned { gpui_kit::component::Icon::new(gpui_kit::assets::IconName::PinOff) } else { gpui_kit::component::Icon::new(IconName::Close) })
                                             .size(px(11.))
                                             .text_color(theme.muted_foreground),
                                     ),
                             )
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.close_tab(ix, window, cx);
+                                // A pinned tab's button unpins it.
+                                if this.is_pinned(tab_id) {
+                                    this.toggle_pin(tab_id, cx);
+                                } else {
+                                    this.close_tab(ix, window, cx);
+                                }
                             })),
                     )
                     .on_mouse_down(
                         MouseButton::Middle,
                         cx.listener(move |this, _, window, cx| this.close_tab(ix, window, cx)),
                     )
-                    .on_click(cx.listener(move |this, _, window, cx| this.activate(ix, window, cx)))
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        this.activate(ix, window, cx);
+                        if event.click_count() >= 2 {
+                            this.keep_tab(tab_id, cx);
+                        }
+                    }))
                     .on_drag(split_glue::DraggedTab { id: tab_id, title: title.clone().into() }, |tab, _, _, cx| {
                         cx.new(|_| tab.clone())
                     })
@@ -3559,6 +3637,13 @@ impl Workspace {
                     .on_drop(cx.listener(move |this, tab: &split_glue::DraggedTab, window, cx| {
                         this.move_tab(tab.id, pane, Some(tab_id), window, cx);
                     }))
+                    .context_menu({
+                        let ws = cx.entity().downgrade();
+                        move |menu, _, cx| match ws.upgrade() {
+                            Some(w) => w.read(cx).tab_menu(menu, tab_id, ws.clone(), cx),
+                            None => menu,
+                        }
+                    })
             }));
         h_flex()
             .h(px(40.))
@@ -4801,6 +4886,7 @@ impl Render for Workspace {
 
         let root = v_flex().id("workspace");
         let root = self.peek_actions(root, cx);
+        let root = self.tab_actions(root, cx);
         let root = self.code_actions(root, cx);
         let root = self.git_actions(root, cx);
         let root = self.snippets_actions(root, cx);
@@ -4923,6 +5009,17 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.toggle_terminal(window, cx)))
+            // From the palette, or with the editor focused: find in the
+            // terminal that's showing (a focused terminal handles it itself).
+            .on_action(cx.listener(|this, _: &crate::terminal::FindInTerminal, window, cx| {
+                if this.terminals.is_empty() {
+                    this.new_terminal(None, window, cx);
+                }
+                this.terminal_visible = true;
+                let term = this.terminals[this.active_terminal].clone();
+                term.update(cx, |t, cx| t.open_find(window, cx));
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &SplitTerminal, window, cx| this.split_terminal(window, cx)))
             .on_action(cx.listener(|this, _: &NewTerminal, window, cx| {
                 this.new_terminal(None, window, cx);

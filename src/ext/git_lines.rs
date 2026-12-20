@@ -139,6 +139,50 @@ pub fn revert_edit(base: &str, current: &str, hunk: &Hunk) -> (std::ops::Range<u
     (range, slice_lines(base, &hunk.old).to_string())
 }
 
+/// `base` with one hunk of `current` put in: what the index holds after
+/// staging just that change.
+pub fn apply_hunk(base: &str, current: &str, hunk: &Hunk) -> String {
+    let mut out = String::with_capacity(base.len() + current.len() / 4);
+    out.push_str(&base[..line_offset(base, hunk.old.start)]);
+    out.push_str(slice_lines(current, &hunk.new));
+    out.push_str(&base[line_offset(base, hunk.old.end)..]);
+    out
+}
+
+/// What's staged for `path`: its bytes in the index, or `None` when it
+/// isn't in the index.
+pub fn index_contents(root: &Path, path: &Path) -> Option<Vec<u8>> {
+    let rel = path.strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/");
+    let out = crate::git::read_only(root)
+        .args(["show", "--no-textconv", &format!(":{rel}")])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+/// Put `text` in the index as `path`'s staged contents, leaving the file on
+/// disk as it is. Clean filters (line endings, LFS) apply as for `git add`.
+pub fn stage_contents(root: &Path, path: &Path, text: &[u8]) -> Result<(), String> {
+    let rel = path.strip_prefix(root).map_err(|_| "not in this repository".to_string())?.to_string_lossy().replace('\\', "/");
+    let listed = crate::git::run(root, &["ls-files", "-s", "--", &rel])?;
+    let mode = listed.split_whitespace().next().filter(|m| m.len() == 6).unwrap_or("100644").to_string();
+    let mut child = crate::git::command(root)
+        .args(["hash-object", "-w", "--stdin", "--path", &rel])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    child.stdin.take().ok_or("no stdin")?.write_all(text).map_err(|e| e.to_string())?;
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    crate::git::run(root, &["update-index", "--cacheinfo", &format!("{mode},{sha},{rel}")]).map(|_| ())
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blame {
     pub author: String,
@@ -254,6 +298,20 @@ mod tests {
     }
 
     #[core::prelude::v1::test]
+    fn applying_one_hunk_keeps_the_others_out() {
+        let base = "a\nb\nc\nd\n";
+        let current = "a\nB\nc\nD";
+        let h = hunks(base, current);
+        assert_eq!(h.len(), 2);
+        assert_eq!(apply_hunk(base, current, &h[0]), "a\nB\nc\nd\n");
+        assert_eq!(apply_hunk(base, current, &h[1]), "a\nb\nc\nD", "the last line, without its newline");
+        let added = hunks("x\n", "x\ny\n");
+        assert_eq!(apply_hunk("x\n", "x\ny\n", &added[0]), "x\ny\n");
+        let gone = hunks("x\ny\nz\n", "x\nz\n");
+        assert_eq!(apply_hunk("x\ny\nz\n", "x\nz\n", &gone[0]), "x\nz\n");
+    }
+
+    #[test]
     fn hunks_revert_to_the_committed_text() {
         let cases = [
             ("a\nb\nc\nd\n", "a\nB\nc\nd\n"),

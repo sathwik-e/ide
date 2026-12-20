@@ -664,3 +664,45 @@ QStar didn't close properly last time. It brought back your unsaved changes to {
 Unsaved changes restored	Modifications non enregistrées récupérées
 Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.	Le verre nécessite un bureau qui floute les fenêtres situées derrière, comme KDE Plasma sous Wayland. Ce n’est pas le cas ici, donc QStar reste opaque.
 Paste a key first.	Collez d’abord une clé.
+Terminal: Find	Terminal : Rechercher
+Find in terminal	Rechercher dans le terminal
+Previous match (⇧Enter)	Occurrence précédente (⇧Entrée)
+Next match (Enter)	Occurrence suivante (Entrée)
+Close (Esc)	Fermer (Échap)
+1 tab with unsaved changes was left open.	1 onglet avec des modifications non enregistrées est resté ouvert.
+{} tabs with unsaved changes were left open.	{} onglets avec des modifications non enregistrées sont restés ouverts.
+View: Close Other Tabs	Affichage : Fermer les autres onglets
+View: Close Tabs to the Right	Affichage : Fermer les onglets à droite
+View: Close Saved Tabs	Affichage : Fermer les onglets enregistrés
+View: Close All Tabs	Affichage : Fermer tous les onglets
+View: Pin or Unpin Tab	Affichage : Épingler ou détacher l’onglet
+View: Keep Tab Open	Affichage : Garder l’onglet ouvert
+File: Reveal Active File in Explorer	Fichier : Afficher le fichier actif dans l’explorateur
+Put the cursor on a changed line to stage that change.	Placez le curseur sur une ligne modifiée pour indexer cette modification.
+This file isn't in the index: stage it from Source Control.	Ce fichier n’est pas dans l’index : indexez-le depuis le contrôle de code source.
+This file isn't UTF-8 text, so stage it whole from Source Control.	Ce fichier n’est pas du texte UTF-8 : indexez-le en entier depuis le contrôle de code source.
+Staged this change. The rest of the file isn't staged.	Modification indexée. Le reste du fichier ne l’est pas.
+Change staged	Modification indexée
+This change is already staged.	Cette modification est déjà indexée.
+Couldn't stage the change	Impossible d’indexer la modification
+Stage	Indexer
+Stage just this change	Indexer seulement cette modification
+Git: Stage Change	Git : Indexer la modification
+Close	Fermer
+Close Others	Fermer les autres
+Close to the Right	Fermer à droite
+Close Saved	Fermer les enregistrés
+Close All	Tout fermer
+Pin	Épingler
+Unpin	Détacher
+Keep Open	Garder ouvert
+Copy Path	Copier le chemin
+Copy Relative Path	Copier le chemin relatif
+Reveal in Explorer	Afficher dans l’explorateur
+Move to Other Side	Déplacer de l’autre côté
+Split Right	Scinder à droite
+Reveal in Finder	Afficher dans le Finder
+Show in File Explorer	Afficher dans l’Explorateur de fichiers
+Show in Files	Afficher dans Fichiers
+Preview tabs	Onglets d’aperçu
+A single click in the Explorer shows the file in a tab the next click reuses; edit it or double-click to keep it	Un clic dans l’explorateur affiche le fichier dans un onglet que le clic suivant réutilise ; modifiez-le ou double-cliquez pour le garder

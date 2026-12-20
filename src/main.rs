@@ -57,6 +57,7 @@ mod tasks;
 mod ui;
 mod unreal;
 mod terminal;
+mod term_links;
 mod textfile;
 mod testing;
 mod themes;

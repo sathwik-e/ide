@@ -664,3 +664,45 @@ QStar didn't close properly last time. It brought back your unsaved changes to {
 Unsaved changes restored	Cambios sin guardar recuperados
 Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.	El cristal necesita un escritorio que desenfoque las ventanas de detrás, como KDE Plasma en Wayland. Este no lo hace, así que QStar se queda opaco.
 Paste a key first.	Pega primero una clave.
+Terminal: Find	Terminal: Buscar
+Find in terminal	Buscar en el terminal
+Previous match (⇧Enter)	Coincidencia anterior (⇧Intro)
+Next match (Enter)	Coincidencia siguiente (Intro)
+Close (Esc)	Cerrar (Esc)
+1 tab with unsaved changes was left open.	Se dejó abierta 1 pestaña con cambios sin guardar.
+{} tabs with unsaved changes were left open.	Se dejaron abiertas {} pestañas con cambios sin guardar.
+View: Close Other Tabs	Ver: Cerrar las demás pestañas
+View: Close Tabs to the Right	Ver: Cerrar las pestañas a la derecha
+View: Close Saved Tabs	Ver: Cerrar las pestañas guardadas
+View: Close All Tabs	Ver: Cerrar todas las pestañas
+View: Pin or Unpin Tab	Ver: Fijar o soltar pestaña
+View: Keep Tab Open	Ver: Mantener pestaña abierta
+File: Reveal Active File in Explorer	Archivo: Mostrar el archivo activo en el Explorador
+Put the cursor on a changed line to stage that change.	Pon el cursor en una línea cambiada para preparar ese cambio.
+This file isn't in the index: stage it from Source Control.	Este archivo no está en el índice: prepáralo desde Control de código.
+This file isn't UTF-8 text, so stage it whole from Source Control.	Este archivo no es texto UTF-8, así que prepáralo entero desde Control de código.
+Staged this change. The rest of the file isn't staged.	Se preparó este cambio. El resto del archivo no está preparado.
+Change staged	Cambio preparado
+This change is already staged.	Este cambio ya está preparado.
+Couldn't stage the change	No se pudo preparar el cambio
+Stage	Preparar
+Stage just this change	Preparar solo este cambio
+Git: Stage Change	Git: Preparar cambio
+Close	Cerrar
+Close Others	Cerrar las demás
+Close to the Right	Cerrar a la derecha
+Close Saved	Cerrar guardadas
+Close All	Cerrar todas
+Pin	Fijar
+Unpin	Soltar
+Keep Open	Mantener abierta
+Copy Path	Copiar ruta
+Copy Relative Path	Copiar ruta relativa
+Reveal in Explorer	Mostrar en el Explorador
+Move to Other Side	Mover al otro lado
+Split Right	Dividir a la derecha
+Reveal in Finder	Mostrar en Finder
+Show in File Explorer	Mostrar en el Explorador de archivos
+Show in Files	Mostrar en Archivos
+Preview tabs	Pestañas de vista previa
+A single click in the Explorer shows the file in a tab the next click reuses; edit it or double-click to keep it	Un clic en el Explorador muestra el archivo en una pestaña que el siguiente clic reutiliza; edítalo o haz doble clic para conservarlo

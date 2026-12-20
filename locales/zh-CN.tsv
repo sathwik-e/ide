@@ -664,3 +664,45 @@ QStar didn't close properly last time. It brought back your unsaved changes to {
 Unsaved changes restored	已恢复未保存的更改
 Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.	玻璃效果需要能模糊背后窗口的桌面，例如 Wayland 上的 KDE Plasma。当前桌面不支持，因此 QStar 保持不透明。
 Paste a key first.	请先粘贴密钥。
+Terminal: Find	终端: 查找
+Find in terminal	在终端中查找
+Previous match (⇧Enter)	上一个匹配 (⇧Enter)
+Next match (Enter)	下一个匹配 (Enter)
+Close (Esc)	关闭 (Esc)
+1 tab with unsaved changes was left open.	有 1 个包含未保存更改的标签页保持打开。
+{} tabs with unsaved changes were left open.	有 {} 个包含未保存更改的标签页保持打开。
+View: Close Other Tabs	视图: 关闭其他标签页
+View: Close Tabs to the Right	视图: 关闭右侧标签页
+View: Close Saved Tabs	视图: 关闭已保存的标签页
+View: Close All Tabs	视图: 关闭所有标签页
+View: Pin or Unpin Tab	视图: 固定或取消固定标签页
+View: Keep Tab Open	视图: 保持标签页打开
+File: Reveal Active File in Explorer	文件: 在资源管理器中显示当前文件
+Put the cursor on a changed line to stage that change.	把光标放在已更改的行上以暂存该更改。
+This file isn't in the index: stage it from Source Control.	此文件不在索引中：请在源代码管理中暂存它。
+This file isn't UTF-8 text, so stage it whole from Source Control.	此文件不是 UTF-8 文本，请在源代码管理中暂存整个文件。
+Staged this change. The rest of the file isn't staged.	已暂存此更改。文件的其余部分未暂存。
+Change staged	已暂存更改
+This change is already staged.	此更改已暂存。
+Couldn't stage the change	无法暂存更改
+Stage	暂存
+Stage just this change	仅暂存此更改
+Git: Stage Change	Git: 暂存更改
+Close	关闭
+Close Others	关闭其他
+Close to the Right	关闭右侧
+Close Saved	关闭已保存
+Close All	全部关闭
+Pin	固定
+Unpin	取消固定
+Keep Open	保持打开
+Copy Path	复制路径
+Copy Relative Path	复制相对路径
+Reveal in Explorer	在资源管理器中显示
+Move to Other Side	移到另一侧
+Split Right	向右拆分
+Reveal in Finder	在访达中显示
+Show in File Explorer	在文件资源管理器中显示
+Show in Files	在“文件”中显示
+Preview tabs	预览标签页
+A single click in the Explorer shows the file in a tab the next click reuses; edit it or double-click to keep it	在资源管理器中单击会在标签页中显示文件，下次单击会复用它；编辑或双击即可保留

@@ -664,3 +664,45 @@ QStar didn't close properly last time. It brought back your unsaved changes to {
 Unsaved changes restored	बिना सहेजे बदलाव वापस लाए गए
 Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.	ग्लास के लिए ऐसा डेस्कटॉप चाहिए जो पीछे की विंडो को धुंधला कर सके, जैसे Wayland पर KDE Plasma। यह डेस्कटॉप ऐसा नहीं करता, इसलिए QStar ठोस रहता है।
 Paste a key first.	पहले एक कुंजी पेस्ट करें।
+Terminal: Find	टर्मिनल: खोजें
+Find in terminal	टर्मिनल में खोजें
+Previous match (⇧Enter)	पिछला मिलान (⇧Enter)
+Next match (Enter)	अगला मिलान (Enter)
+Close (Esc)	बंद करें (Esc)
+1 tab with unsaved changes was left open.	बिना सहेजे बदलावों वाला 1 टैब खुला छोड़ा गया।
+{} tabs with unsaved changes were left open.	बिना सहेजे बदलावों वाले {} टैब खुले छोड़े गए।
+View: Close Other Tabs	दृश्य: अन्य टैब बंद करें
+View: Close Tabs to the Right	दृश्य: दाईं ओर के टैब बंद करें
+View: Close Saved Tabs	दृश्य: सहेजे गए टैब बंद करें
+View: Close All Tabs	दृश्य: सभी टैब बंद करें
+View: Pin or Unpin Tab	दृश्य: टैब पिन करें या हटाएँ
+View: Keep Tab Open	दृश्य: टैब खुला रखें
+File: Reveal Active File in Explorer	फ़ाइल: सक्रिय फ़ाइल एक्सप्लोरर में दिखाएँ
+Put the cursor on a changed line to stage that change.	उस बदलाव को स्टेज करने के लिए कर्सर किसी बदली हुई पंक्ति पर रखें।
+This file isn't in the index: stage it from Source Control.	यह फ़ाइल इंडेक्स में नहीं है: इसे सोर्स कंट्रोल से स्टेज करें।
+This file isn't UTF-8 text, so stage it whole from Source Control.	यह फ़ाइल UTF-8 टेक्स्ट नहीं है, इसलिए इसे पूरी की पूरी सोर्स कंट्रोल से स्टेज करें।
+Staged this change. The rest of the file isn't staged.	यह बदलाव स्टेज हो गया। फ़ाइल का बाकी हिस्सा स्टेज नहीं हुआ।
+Change staged	बदलाव स्टेज हुआ
+This change is already staged.	यह बदलाव पहले से स्टेज है।
+Couldn't stage the change	बदलाव स्टेज नहीं हो सका
+Stage	स्टेज
+Stage just this change	सिर्फ़ यह बदलाव स्टेज करें
+Git: Stage Change	Git: बदलाव स्टेज करें
+Close	बंद करें
+Close Others	अन्य बंद करें
+Close to the Right	दाईं ओर के बंद करें
+Close Saved	सहेजे गए बंद करें
+Close All	सभी बंद करें
+Pin	पिन करें
+Unpin	पिन हटाएँ
+Keep Open	खुला रखें
+Copy Path	पथ कॉपी करें
+Copy Relative Path	सापेक्ष पथ कॉपी करें
+Reveal in Explorer	एक्सप्लोरर में दिखाएँ
+Move to Other Side	दूसरी ओर ले जाएँ
+Split Right	दाईं ओर विभाजित करें
+Reveal in Finder	Finder में दिखाएँ
+Show in File Explorer	फ़ाइल एक्सप्लोरर में दिखाएँ
+Show in Files	Files में दिखाएँ
+Preview tabs	पूर्वावलोकन टैब
+A single click in the Explorer shows the file in a tab the next click reuses; edit it or double-click to keep it	एक्सप्लोरर में एक क्लिक फ़ाइल को ऐसे टैब में दिखाता है जिसे अगला क्लिक दोबारा इस्तेमाल करता है; उसे रखने के लिए बदलाव करें या डबल-क्लिक करें

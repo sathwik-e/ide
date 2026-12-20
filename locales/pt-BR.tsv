@@ -664,3 +664,45 @@ QStar didn't close properly last time. It brought back your unsaved changes to {
 Unsaved changes restored	Alterações não salvas recuperadas
 Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.	O vidro precisa de um desktop que desfoque as janelas atrás dele, como o KDE Plasma no Wayland. Este não faz isso, então o QStar fica sólido.
 Paste a key first.	Cole uma chave primeiro.
+Terminal: Find	Terminal: Localizar
+Find in terminal	Localizar no terminal
+Previous match (⇧Enter)	Ocorrência anterior (⇧Enter)
+Next match (Enter)	Próxima ocorrência (Enter)
+Close (Esc)	Fechar (Esc)
+1 tab with unsaved changes was left open.	1 aba com alterações não salvas ficou aberta.
+{} tabs with unsaved changes were left open.	{} abas com alterações não salvas ficaram abertas.
+View: Close Other Tabs	Exibir: Fechar outras abas
+View: Close Tabs to the Right	Exibir: Fechar abas à direita
+View: Close Saved Tabs	Exibir: Fechar abas salvas
+View: Close All Tabs	Exibir: Fechar todas as abas
+View: Pin or Unpin Tab	Exibir: Fixar ou desafixar aba
+View: Keep Tab Open	Exibir: Manter aba aberta
+File: Reveal Active File in Explorer	Arquivo: Revelar arquivo ativo no Explorador
+Put the cursor on a changed line to stage that change.	Coloque o cursor numa linha alterada para preparar essa alteração.
+This file isn't in the index: stage it from Source Control.	Este arquivo não está no índice: prepare-o pelo Controle do código-fonte.
+This file isn't UTF-8 text, so stage it whole from Source Control.	Este arquivo não é texto UTF-8: prepare-o inteiro pelo Controle do código-fonte.
+Staged this change. The rest of the file isn't staged.	Alteração preparada. O resto do arquivo não foi preparado.
+Change staged	Alteração preparada
+This change is already staged.	Esta alteração já está preparada.
+Couldn't stage the change	Não foi possível preparar a alteração
+Stage	Preparar
+Stage just this change	Preparar só esta alteração
+Git: Stage Change	Git: Preparar alteração
+Close	Fechar
+Close Others	Fechar outras
+Close to the Right	Fechar à direita
+Close Saved	Fechar salvas
+Close All	Fechar todas
+Pin	Fixar
+Unpin	Desafixar
+Keep Open	Manter aberta
+Copy Path	Copiar caminho
+Copy Relative Path	Copiar caminho relativo
+Reveal in Explorer	Revelar no Explorador
+Move to Other Side	Mover para o outro lado
+Split Right	Dividir à direita
+Reveal in Finder	Mostrar no Finder
+Show in File Explorer	Mostrar no Explorador de Arquivos
+Show in Files	Mostrar em Arquivos
+Preview tabs	Abas de visualização
+A single click in the Explorer shows the file in a tab the next click reuses; edit it or double-click to keep it	Um clique no Explorador mostra o arquivo numa aba que o próximo clique reaproveita; edite-o ou dê dois cliques para mantê-lo

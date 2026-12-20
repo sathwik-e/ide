@@ -6,15 +6,68 @@ use alacritty_terminal::{
     event::{Event as TermEvent, EventListener, Notify, OnResize, WindowSize},
     event_loop::{EventLoop, Notifier},
     grid::{Dimensions, Scroll},
-    index::{Column, Line, Point as GridPoint, Side},
+    index::{Column, Direction, Line, Point as GridPoint, Side},
     selection::{Selection, SelectionType},
     sync::FairMutex,
-    term::{Config, Term, TermMode, cell::Flags},
+    term::{Config, Term, TermMode, cell::Flags, search::{Match, RegexIter, RegexSearch}},
     tty,
     vte::ansi::{Color, NamedColor, Rgb},
 };
-use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::{
+    ActiveTheme as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{Input, InputEvent, InputState},
+};
 use gpui_kit::{prelude::FluentBuilder as _, *};
+
+use crate::i18n::tr;
+use crate::term_links::{self, Link};
+
+actions!(terminal, [FindInTerminal, FindNextInTerminal, FindPreviousInTerminal, CloseTerminalFind]);
+
+/// Find in the terminal: ⌘F on macOS. Elsewhere Ctrl+F belongs to the shell
+/// (it moves the cursor right), so it's Ctrl+Shift+F, as in GNOME Terminal
+/// and Windows Terminal.
+pub fn key_bindings() -> Vec<KeyBinding> {
+    let find = if crate::util::MAC { "cmd-f" } else { "ctrl-shift-f" };
+    vec![
+        KeyBinding::new(find, FindInTerminal, Some("Terminal")),
+        KeyBinding::new("escape", CloseTerminalFind, Some("TerminalFind")),
+        KeyBinding::new(if crate::util::MAC { "cmd-g" } else { "f3" }, FindNextInTerminal, Some("TerminalFind")),
+        KeyBinding::new(if crate::util::MAC { "cmd-shift-g" } else { "shift-f3" }, FindPreviousInTerminal, Some("TerminalFind")),
+    ]
+}
+
+/// The keystroke that opens find, as `on_key_down` sees it.
+fn is_find_key(ks: &Keystroke) -> bool {
+    let m = ks.modifiers;
+    ks.key == "f" && !m.alt && if crate::util::MAC { m.platform && !m.shift && !m.control } else { m.control && m.shift }
+}
+
+/// Most matches found and highlighted at once.
+const MAX_MATCHES: usize = 5000;
+
+struct TermFind {
+    input: Entity<InputState>,
+    /// The text the matches are for.
+    query: String,
+    matches: Vec<Match>,
+    current: Option<usize>,
+    /// New output arrived since the matches were found.
+    stale: bool,
+    found_at: std::time::Instant,
+    _sub: Subscription,
+}
+
+/// The link under the mouse while ⌘ (Ctrl) is held.
+#[derive(Clone)]
+struct HoverLink {
+    start: GridPoint,
+    end: GridPoint,
+    link: Link,
+}
 
 #[derive(Clone)]
 pub struct Listener(smol::channel::Sender<TermEvent>);
@@ -46,6 +99,8 @@ impl Dimensions for GridSize {
 pub enum TerminalEvent {
     TitleChanged,
     Exited,
+    OpenUrl(String),
+    OpenFile { path: PathBuf, line: Option<u32>, col: Option<u32> },
 }
 
 pub struct TerminalView {
@@ -58,6 +113,13 @@ pub struct TerminalView {
     cell: Size<Pixels>,
     origin: Point<Pixels>,
     selecting: bool,
+    cwd: PathBuf,
+    #[cfg(unix)]
+    pid: u32,
+    /// The shell's working directory, and when it was last asked.
+    shell_cwd: Option<(std::time::Instant, PathBuf)>,
+    find: Option<TermFind>,
+    hover: Option<HoverLink>,
     _events: Task<()>,
 }
 
@@ -81,9 +143,10 @@ impl TerminalView {
         env.insert("TERM".to_string(), "xterm-256color".to_string());
         env.insert("COLORTERM".to_string(), "truecolor".to_string());
         env.insert("TERM_PROGRAM".to_string(), "qstar".to_string());
+        let start_dir = cwd.filter(|p| p.is_dir()).or_else(dirs::home_dir);
         let options = tty::Options {
             shell: Some(tty::Shell::new(shell.clone(), shell_args)),
-            working_directory: cwd.filter(|p| p.is_dir()).or_else(dirs::home_dir),
+            working_directory: start_dir.clone(),
             drain_on_exit: true,
             env,
             #[cfg(windows)]
@@ -96,6 +159,8 @@ impl TerminalView {
             cell_height: 16,
         };
         let pty = tty::new(&options, window_size, 0).expect("failed to open a pty");
+        #[cfg(unix)]
+        let pid = pty.child().id();
         #[cfg(unix)]
         log::info!("terminal shell {shell} started as pid {}", pty.child().id());
         #[cfg(windows)]
@@ -129,15 +194,26 @@ impl TerminalView {
             cell: gpui_kit::size(px(8.), px(16.)),
             origin: Point::default(),
             selecting: false,
+            cwd: start_dir.unwrap_or_default(),
+            #[cfg(unix)]
+            pid,
+            shell_cwd: None,
+            find: None,
+            hover: None,
             _events: events,
         }
     }
 
     fn handle_event(&mut self, event: TermEvent, cx: &mut Context<Self>) {
         match event {
-            TermEvent::Wakeup | TermEvent::CursorBlinkingChange | TermEvent::MouseCursorDirty => {
+            TermEvent::Wakeup => {
+                if let Some(find) = self.find.as_mut() {
+                    find.stale = true;
+                }
+                self.hover = None;
                 cx.notify()
             }
+            TermEvent::CursorBlinkingChange | TermEvent::MouseCursorDirty => cx.notify(),
             TermEvent::Title(title) => {
                 self.title = title.into();
                 cx.emit(TerminalEvent::TitleChanged);
@@ -231,9 +307,15 @@ impl TerminalView {
         (GridPoint::new(Line(row - offset), Column(col)), side)
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
         let m = ks.modifiers;
+        // The find bar has the keyboard: what's typed there isn't for the
+        // shell. And find's own shortcut goes on to its binding.
+        if !self.focus_handle.is_focused(window) || is_find_key(ks) {
+            cx.propagate();
+            return;
+        }
         // macOS: ⌘C/⌘V/⌘K/⌘A. Windows and Linux (where Ctrl keys belong to
         // the shell): Ctrl+Shift+C/V, Ctrl+V, and Ctrl+C while text is
         // selected; with nothing selected Ctrl+C interrupts, as in Windows
@@ -378,6 +460,276 @@ impl TerminalView {
         }
     }
 
+    // ------------------------------------------------------------- links
+
+    /// The shell's current folder, so `cd src` then `cargo build` still
+    /// resolves `main.rs:3`. Asked at most every couple of seconds.
+    fn current_dir(&mut self) -> PathBuf {
+        if let Some((at, dir)) = &self.shell_cwd
+            && at.elapsed() < std::time::Duration::from_secs(2)
+        {
+            return dir.clone();
+        }
+        let dir = self.ask_shell_dir().filter(|d| d.is_dir()).unwrap_or_else(|| self.cwd.clone());
+        self.shell_cwd = Some((std::time::Instant::now(), dir.clone()));
+        dir
+    }
+
+    #[cfg(target_os = "linux")]
+    fn ask_shell_dir(&self) -> Option<PathBuf> {
+        std::fs::read_link(format!("/proc/{}/cwd", self.pid)).ok()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn ask_shell_dir(&self) -> Option<PathBuf> {
+        let out = std::process::Command::new("lsof").args(["-a", "-p", &self.pid.to_string(), "-d", "cwd", "-Fn"]).output().ok()?;
+        String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.strip_prefix('n').map(PathBuf::from))
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn ask_shell_dir(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// The link at `point`, looking along the whole (wrapped) line.
+    fn link_at(&mut self, point: GridPoint) -> Option<HoverLink> {
+        let dir = self.current_dir();
+        let term = self.term.lock();
+        if point.line < term.grid().topmost_line() || point.line > term.grid().bottommost_line() {
+            return None;
+        }
+        let start = term.line_search_left(point);
+        let end = term.line_search_right(point);
+        let cols = term.grid().columns();
+        let mut text = String::new();
+        let mut cells: Vec<(usize, GridPoint)> = Vec::new();
+        let mut line = start.line;
+        while line <= end.line {
+            let first = if line == start.line { start.column.0 } else { 0 };
+            let last = if line == end.line { end.column.0 } else { cols - 1 };
+            for col in first..=last {
+                let p = GridPoint::new(line, Column(col));
+                let cell = &term.grid()[p];
+                if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                cells.push((text.len(), p));
+                text.push(if cell.c == '\0' { ' ' } else { cell.c });
+            }
+            line += 1;
+        }
+        drop(term);
+        let at = cells.iter().rev().find(|(_, p)| *p <= point)?.0;
+        let (range, link) = term_links::links(&text, |p| term_links::resolve(p, &dir).is_some())
+            .into_iter()
+            .find(|(r, _)| r.contains(&at))?;
+        let first = cells.iter().find(|(o, _)| *o >= range.start)?.1;
+        let last = cells.iter().rev().find(|(o, _)| *o < range.end)?.1;
+        Some(HoverLink { start: first, end: last, link })
+    }
+
+    fn open_link(&mut self, link: Link, cx: &mut Context<Self>) {
+        match link {
+            Link::Url(url) => cx.emit(TerminalEvent::OpenUrl(url)),
+            Link::File { path, line, col } => {
+                let dir = self.current_dir();
+                if let Some(path) = term_links::resolve(&path, &dir) {
+                    cx.emit(TerminalEvent::OpenFile { path, line, col });
+                }
+            }
+        }
+    }
+
+    /// Where `needle` last shows, as a grid line and column (for the self-test).
+    pub fn locate(&self, needle: &str) -> Option<(i32, usize)> {
+        let term = self.term.lock();
+        let last = term.grid().last_column();
+        let (top, bottom) = (term.grid().topmost_line().0, term.grid().bottommost_line().0);
+        (top..=bottom).rev().find_map(|line| {
+            let row = term.bounds_to_string(GridPoint::new(Line(line), Column(0)), GridPoint::new(Line(line), last));
+            row.find(needle).map(|c| (line, row[..c].chars().count()))
+        })
+    }
+
+    /// What a ⌘-click (Ctrl+click) at this cell would open, without opening it.
+    pub fn link_text_at(&mut self, line: i32, col: usize) -> Option<String> {
+        self.link_at(GridPoint::new(Line(line), Column(col))).map(|h| match h.link {
+            Link::Url(u) => u,
+            Link::File { path, line, col } => format!("{path}:{}:{}", line.unwrap_or(0), col.unwrap_or(0)),
+        })
+    }
+
+    /// Open the link under `point` as a ⌘-click (Ctrl+click) would (for the self-test).
+    pub fn click_link_at(&mut self, line: i32, col: usize, cx: &mut Context<Self>) -> bool {
+        match self.link_at(GridPoint::new(Line(line), Column(col))) {
+            Some(hover) => {
+                self.open_link(hover.link, cx);
+                true
+            }
+            None => false,
+        }
+    }
+
+    // -------------------------------------------------------------- find
+
+    pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(find) = &self.find {
+            let input = find.input.clone();
+            input.update(cx, |i, cx| {
+                i.focus(window, cx);
+                i.select_all(window, cx);
+            });
+            return;
+        }
+        let selected = self.term.lock().selection_to_string().filter(|s| !s.is_empty() && !s.contains('\n'));
+        let input = cx.new(|cx| {
+            let i = InputState::new(window, cx).placeholder(tr("Find in terminal"));
+            match &selected {
+                Some(text) => i.default_value(text.clone()),
+                None => i,
+            }
+        });
+        let sub = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            // Enter reports a change too: find again only if the text did.
+            InputEvent::Change => {
+                let query = this.find.as_ref().map(|f| f.input.read(cx).value().to_string());
+                if this.find.as_ref().is_some_and(|f| Some(&f.query) != query.as_ref()) {
+                    this.refind(true, cx)
+                }
+            }
+            InputEvent::PressEnter { shift, .. } => this.find_step(!*shift, window, cx),
+            _ => {}
+        });
+        input.update(cx, |i, cx| {
+            i.focus(window, cx);
+            i.select_all(window, cx);
+        });
+        self.find = Some(TermFind { input, query: String::new(), matches: Vec::new(), current: None, stale: false, found_at: std::time::Instant::now(), _sub: sub });
+        self.refind(true, cx);
+    }
+
+    pub fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.take().is_some() {
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Matches found, and which one is current (1-based), for the bar and the self-test.
+    pub fn find_status(&self) -> Option<(usize, Option<usize>)> {
+        self.find.as_ref().map(|f| (f.matches.len(), f.current.map(|c| c + 1)))
+    }
+
+    /// Find the query again. `jump`: make the newest match current.
+    fn refind(&mut self, jump: bool, cx: &mut Context<Self>) {
+        let Some(find) = self.find.as_mut() else { return };
+        let query = find.input.read(cx).value().to_string();
+        let old = find.current.and_then(|c| find.matches.get(c).cloned());
+        find.query = query.clone();
+        find.matches.clear();
+        find.stale = false;
+        find.found_at = std::time::Instant::now();
+        if !query.is_empty()
+            && let Ok(mut regex) = RegexSearch::new(&regex::escape(&query))
+        {
+            let term = self.term.lock();
+            let top = GridPoint::new(term.grid().topmost_line(), Column(0));
+            let bottom = GridPoint::new(term.grid().bottommost_line(), term.grid().last_column());
+            find.matches = RegexIter::new(top, bottom, Direction::Right, &term, &mut regex).take(MAX_MATCHES).collect();
+        }
+        find.current = if find.matches.is_empty() {
+            None
+        } else if jump {
+            Some(find.matches.len() - 1)
+        } else {
+            old.and_then(|m| find.matches.iter().position(|x| *x == m)).or(Some(find.matches.len() - 1))
+        };
+        if jump {
+            self.reveal_current();
+        }
+        cx.notify();
+    }
+
+    fn reveal_current(&mut self) {
+        let Some(m) = self.find.as_ref().and_then(|f| f.current.and_then(|c| f.matches.get(c).cloned())) else { return };
+        self.term.lock().scroll_to_point(*m.start());
+    }
+
+    /// The next match (down) or the previous one (up), going round.
+    pub fn find_step(&mut self, forward: bool, _: &mut Window, cx: &mut Context<Self>) {
+        if self.find.as_ref().is_some_and(|f| f.stale) {
+            self.refind(false, cx);
+        }
+        let Some(find) = self.find.as_mut() else { return };
+        let n = find.matches.len();
+        if n == 0 {
+            return;
+        }
+        find.current = Some(match find.current {
+            Some(c) if forward => (c + 1) % n,
+            Some(c) => (c + n - 1) % n,
+            None => n - 1,
+        });
+        self.reveal_current();
+        cx.notify();
+    }
+
+    fn render_find(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let find = self.find.as_ref()?;
+        let theme = cx.theme();
+        let count = match (find.matches.len(), find.current) {
+            (_, _) if find.input.read(cx).value().is_empty() => String::new(),
+            (0, _) => tr("No results").to_string(),
+            (n, Some(c)) => tr("{} of {}").replacen("{}", &(c + 1).to_string(), 1).replacen("{}", &if n >= MAX_MATCHES { format!("{n}+") } else { n.to_string() }, 1),
+            (n, None) => n.to_string(),
+        };
+        Some(
+            h_flex()
+                .id("terminal-find")
+                .key_context("TerminalFind")
+                .on_action(cx.listener(|this, _: &CloseTerminalFind, window, cx| this.close_find(window, cx)))
+                .on_action(cx.listener(|this, _: &FindNextInTerminal, window, cx| this.find_step(true, window, cx)))
+                .on_action(cx.listener(|this, _: &FindPreviousInTerminal, window, cx| this.find_step(false, window, cx)))
+                .absolute()
+                .top_1()
+                .right_3()
+                .gap_1()
+                .p_1()
+                .rounded_md()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .shadow_md()
+                .child(div().w(px(220.)).child(Input::new(&find.input).small()))
+                .child(div().min_w(px(64.)).text_xs().text_color(theme.muted_foreground).child(count))
+                .child(
+                    Button::new("term-find-prev")
+                        .xsmall()
+                        .ghost()
+                        .icon(Lucide::ChevronUp)
+                        .tooltip(tr("Previous match (⇧Enter)"))
+                        .on_click(cx.listener(|this, _, window, cx| this.find_step(false, window, cx))),
+                )
+                .child(
+                    Button::new("term-find-next")
+                        .xsmall()
+                        .ghost()
+                        .icon(Lucide::ChevronDown)
+                        .tooltip(tr("Next match (Enter)"))
+                        .on_click(cx.listener(|this, _, window, cx| this.find_step(true, window, cx))),
+                )
+                .child(
+                    Button::new("term-find-close")
+                        .xsmall()
+                        .ghost()
+                        .icon(Lucide::X)
+                        .tooltip(tr("Close (Esc)"))
+                        .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn paste(&self, text: &str) {
         let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
         let text = text.replace("\r\n", "\r").replace('\n', "\r");
@@ -409,6 +761,12 @@ impl TerminalView {
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_handle.focus(window, cx);
         let (point, side) = self.grid_point(event.position);
+        if link_modifier(&event.modifiers)
+            && let Some(hover) = self.link_at(point)
+        {
+            self.open_link(hover.link, cx);
+            return;
+        }
         let ty = match event.click_count {
             2 => SelectionType::Semantic,
             3 => SelectionType::Lines,
@@ -420,6 +778,18 @@ impl TerminalView {
     }
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.selecting && link_modifier(&event.modifiers) {
+            let (point, _) = self.grid_point(event.position);
+            let inside = self.hover.as_ref().is_some_and(|h| (h.start..=h.end).contains(&point));
+            if !inside {
+                self.hover = self.link_at(point);
+                cx.notify();
+            }
+            return;
+        }
+        if self.hover.take().is_some() {
+            cx.notify();
+        }
         if !self.selecting || event.pressed_button != Some(MouseButton::Left) {
             return;
         }
@@ -438,6 +808,11 @@ impl TerminalView {
         }
         cx.notify();
     }
+}
+
+/// ⌘ on macOS, Ctrl elsewhere: held, terminal links are clickable.
+fn link_modifier(m: &Modifiers) -> bool {
+    if crate::util::MAC { m.platform } else { m.control }
 }
 
 impl Focusable for TerminalView {
@@ -518,6 +893,22 @@ fn resolve(color: Color, fg: Hsla, bg: Hsla, colors: &alacritty_terminal::term::
 
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Output moves what's in the grid: find again, a few times a second
+        // at most while it keeps coming.
+        if let Some(find) = &self.find
+            && find.stale
+        {
+            if find.found_at.elapsed() >= std::time::Duration::from_millis(250) {
+                self.refind(false, cx);
+            } else {
+                let wait = std::time::Duration::from_millis(260) - find.found_at.elapsed();
+                cx.spawn(async move |this, cx| {
+                    smol::Timer::after(wait).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
+        }
         let theme = cx.theme();
         let fg = theme.foreground;
         let bg = theme.background;
@@ -545,6 +936,19 @@ impl Render for TerminalView {
         let cursor = content.cursor;
         let show_cursor = content.mode.contains(TermMode::SHOW_CURSOR);
         let colors = content.colors;
+        // What's on screen, as grid lines.
+        let (view_top, view_bottom) = (Line(-display_offset), Line(rows as i32 - 1 - display_offset));
+        let (found, current): (Vec<Match>, Option<Match>) = match &self.find {
+            Some(f) => (
+                f.matches.iter().filter(|m| m.start().line <= view_bottom && m.end().line >= view_top).cloned().collect(),
+                f.current.and_then(|c| f.matches.get(c).cloned()),
+            ),
+            None => (Vec::new(), None),
+        };
+        let hover = self.hover.clone();
+        let link_color = theme.link;
+        let found_bg = theme.warning.opacity(0.35);
+        let current_bg = theme.warning.opacity(0.8);
 
         let mut lines: Vec<(String, Vec<TextRun>)> = vec![(String::new(), Vec::new()); rows];
         for indexed in content.display_iter {
@@ -569,8 +973,21 @@ impl Render for TerminalView {
             let selected = selection
                 .as_ref()
                 .is_some_and(|s| s.contains(indexed.point));
+            let is_current = current.as_ref().is_some_and(|m| m.contains(&indexed.point));
+            let is_found = !is_current && found.iter().any(|m| m.contains(&indexed.point));
+            let hovered = hover.as_ref().is_some_and(|h| (h.start..=h.end).contains(&indexed.point));
+            if hovered {
+                cfg = link_color;
+            }
+            if is_current {
+                cfg = theme.background;
+            }
             let background = if selected {
                 Some(selection_bg)
+            } else if is_current {
+                Some(current_bg)
+            } else if is_found {
+                Some(found_bg)
             } else if cbg != bg {
                 Some(cbg)
             } else {
@@ -588,7 +1005,7 @@ impl Render for TerminalView {
             if cell_flags.contains(Flags::ITALIC) {
                 f.style = FontStyle::Italic;
             }
-            let underline = cell_flags.intersects(Flags::ALL_UNDERLINES).then(|| UnderlineStyle {
+            let underline = (hovered || cell_flags.intersects(Flags::ALL_UNDERLINES)).then(|| UnderlineStyle {
                 thickness: px(1.),
                 color: Some(cfg),
                 wavy: cell_flags.contains(Flags::UNDERCURL),
@@ -639,15 +1056,19 @@ impl Render for TerminalView {
             });
 
         let view = cx.entity();
+        let find_bar = self.render_find(cx);
+        let pointer = self.hover.is_some();
         div()
             .id("terminal")
             .key_context("Terminal")
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &FindInTerminal, window, cx| this.open_find(window, cx)))
             .size_full()
             .px_3()
             .pt_1()
             .bg(bg)
-            .cursor(CursorStyle::IBeam)
+            .relative()
+            .cursor(if pointer { CursorStyle::PointingHand } else { CursorStyle::IBeam })
             .on_key_down(cx.listener(Self::on_key_down))
             .on_scroll(cx.listener(Self::on_scroll))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
@@ -685,5 +1106,6 @@ impl Render for TerminalView {
                     }))
                     .children(cursor_el),
             )
+            .children(find_bar)
     }
 }

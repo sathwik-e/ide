@@ -15,7 +15,7 @@ use gpui_kit::component::WindowExt as _;
 use super::Workspace;
 use crate::ext::git_lines::{self, Change, Hunk};
 
-actions!(peek, [NextChange, PrevChange, RevertChange, ClosePeek]);
+actions!(peek, [NextChange, PrevChange, RevertChange, StageChange, ClosePeek]);
 
 pub fn key_bindings() -> Vec<KeyBinding> {
     vec![
@@ -30,10 +30,12 @@ pub fn commands() -> Vec<(&'static str, Option<&'static str>, Box<dyn Action>)> 
         ("Git: Show Next Change", Some("alt-f5"), Box::new(NextChange)),
         ("Git: Show Previous Change", Some("shift-alt-f5"), Box::new(PrevChange)),
         ("Git: Revert Change", None, Box::new(RevertChange)),
+        ("Git: Stage Change", None, Box::new(StageChange)),
     ]
 }
 
 /// The change shown under its lines.
+#[derive(Clone)]
 pub struct ChangePeek {
     pub buffer: u64,
     pub hunk: Hunk,
@@ -62,7 +64,7 @@ impl Workspace {
     }
 
     /// The committed text and the editor's text, when the file is tracked.
-    fn peek_texts(&self, id: u64, cx: &App) -> Option<(std::sync::Arc<String>, String)> {
+    pub(super) fn peek_texts(&self, id: u64, cx: &App) -> Option<(std::sync::Arc<String>, String)> {
         let base = self.ext.get(&id)?.head.clone().flatten()?;
         let editor = self.buffers.iter().find(|b| b.id == id)?.editor()?;
         Some((base, editor.read(cx).value().to_string()))
@@ -160,6 +162,56 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Stage just this change: the index gets it, the file and the other
+    /// changes stay as they are.
+    pub(super) fn peek_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::component::notification::Notification;
+        let Some(peek) = self.peek.clone().or_else(|| {
+            let (id, editor) = self.active_text()?;
+            let line = editor.read(cx).cursor_position().line as usize;
+            let (base, current) = self.peek_texts(id, cx)?;
+            let hunks = git_lines::hunks(&base, &current);
+            let ix = hunks.iter().position(|h| h.touches(line))?;
+            Some(Self::make_peek(id, &base, &current, &hunks, ix))
+        }) else {
+            window.push_notification(crate::i18n::tr("Put the cursor on a changed line to stage that change."), cx);
+            return;
+        };
+        let Some(buffer) = self.buffers.iter().find(|b| b.id == peek.buffer) else { return };
+        let (Some(path), Some(editor)) = (buffer.path.clone(), buffer.editor().cloned()) else { return };
+        let Some(root) = git_lines::repo_root(&path) else { return };
+        // Compared with plain \n line ends either side; the index keeps
+        // the ends it had.
+        let current = editor.read(cx).value().replace("\r\n", "\n");
+        let result = (|| -> Result<bool, String> {
+            let index = git_lines::index_contents(&root, &path).ok_or_else(|| crate::i18n::tr("This file isn't in the index: stage it from Source Control.").to_string())?;
+            let index = String::from_utf8(index).map_err(|_| crate::i18n::tr("This file isn't UTF-8 text, so stage it whole from Source Control.").to_string())?;
+            let crlf = index.contains("\r\n");
+            let index = if crlf { index.replace("\r\n", "\n") } else { index };
+            let want = &peek.hunk.new;
+            let Some(hunk) = git_lines::hunks(&index, &current)
+                .into_iter()
+                .find(|h| h.touches(want.start) || (h.new.start < want.end && want.start < h.new.end))
+            else {
+                return Ok(false);
+            };
+            let staged = git_lines::apply_hunk(&index, &current, &hunk);
+            let staged = if crlf { staged.replace('\n', "\r\n") } else { staged };
+            git_lines::stage_contents(&root, &path, staged.as_bytes())?;
+            Ok(true)
+        })();
+        match result {
+            Ok(true) => {
+                self.peek = None;
+                self.git.update(cx, |g, cx| g.refresh(cx));
+                window.push_notification(Notification::success(crate::i18n::tr("Staged this change. The rest of the file isn't staged.")).title(crate::i18n::tr("Change staged")), cx);
+            }
+            Ok(false) => window.push_notification(crate::i18n::tr("This change is already staged."), cx),
+            Err(e) => window.push_notification(Notification::error(e).title(crate::i18n::tr("Couldn't stage the change")), cx),
+        }
+        cx.notify();
+    }
+
     /// Editing the file closes its peek (the change it showed moves or
     /// goes away; ⌥F5 shows it again).
     pub(super) fn peek_on_change(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -174,6 +226,7 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &NextChange, window, cx| this.peek_step(true, window, cx)))
             .on_action(cx.listener(|this, _: &PrevChange, window, cx| this.peek_step(false, window, cx)))
             .on_action(cx.listener(|this, _: &RevertChange, window, cx| this.peek_revert(window, cx)))
+            .on_action(cx.listener(|this, _: &StageChange, window, cx| this.peek_stage(window, cx)))
             .on_action(cx.listener(|this, _: &ClosePeek, _, cx| {
                 if this.peek.take().is_some() {
                     cx.notify();
@@ -274,6 +327,15 @@ impl Workspace {
                             .icon(Lucide::ChevronDown)
                             .tooltip(crate::util::keys("Next Change (⌥F5)"))
                             .on_click(cx.listener(|this, _, window, cx| this.peek_step(true, window, cx))),
+                    )
+                    .child(
+                        Button::new("peek-stage")
+                            .xsmall()
+                            .outline()
+                            .icon(Lucide::Plus)
+                            .label(crate::i18n::tr("Stage"))
+                            .tooltip(crate::i18n::tr("Stage just this change"))
+                            .on_click(cx.listener(|this, _, window, cx| this.peek_stage(window, cx))),
                     )
                     .child(
                         Button::new("peek-revert")

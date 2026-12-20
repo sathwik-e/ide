@@ -664,3 +664,45 @@ QStar didn't close properly last time. It brought back your unsaved changes to {
 Unsaved changes restored	Ungespeicherte Änderungen wiederhergestellt
 Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.	Glas braucht einen Desktop, der die Fenster dahinter weichzeichnet, etwa KDE Plasma unter Wayland. Dieser tut das nicht, daher bleibt QStar deckend.
 Paste a key first.	Füge zuerst einen Schlüssel ein.
+Terminal: Find	Terminal: Suchen
+Find in terminal	Im Terminal suchen
+Previous match (⇧Enter)	Vorheriger Treffer (⇧Eingabe)
+Next match (Enter)	Nächster Treffer (Eingabe)
+Close (Esc)	Schließen (Esc)
+1 tab with unsaved changes was left open.	1 Tab mit ungespeicherten Änderungen bleibt offen.
+{} tabs with unsaved changes were left open.	{} Tabs mit ungespeicherten Änderungen bleiben offen.
+View: Close Other Tabs	Ansicht: Andere Tabs schließen
+View: Close Tabs to the Right	Ansicht: Tabs rechts schließen
+View: Close Saved Tabs	Ansicht: Gespeicherte Tabs schließen
+View: Close All Tabs	Ansicht: Alle Tabs schließen
+View: Pin or Unpin Tab	Ansicht: Tab anheften oder lösen
+View: Keep Tab Open	Ansicht: Tab offen halten
+File: Reveal Active File in Explorer	Datei: Aktive Datei im Explorer zeigen
+Put the cursor on a changed line to stage that change.	Setze den Cursor auf eine geänderte Zeile, um diese Änderung vorzumerken.
+This file isn't in the index: stage it from Source Control.	Diese Datei ist nicht im Index: Merke sie in der Quellcodeverwaltung vor.
+This file isn't UTF-8 text, so stage it whole from Source Control.	Diese Datei ist kein UTF-8-Text: Merke sie als Ganzes in der Quellcodeverwaltung vor.
+Staged this change. The rest of the file isn't staged.	Diese Änderung ist vorgemerkt. Der Rest der Datei nicht.
+Change staged	Änderung vorgemerkt
+This change is already staged.	Diese Änderung ist schon vorgemerkt.
+Couldn't stage the change	Die Änderung konnte nicht vorgemerkt werden
+Stage	Vormerken
+Stage just this change	Nur diese Änderung vormerken
+Git: Stage Change	Git: Änderung vormerken
+Close	Schließen
+Close Others	Andere schließen
+Close to the Right	Rechts schließen
+Close Saved	Gespeicherte schließen
+Close All	Alle schließen
+Pin	Anheften
+Unpin	Lösen
+Keep Open	Offen halten
+Copy Path	Pfad kopieren
+Copy Relative Path	Relativen Pfad kopieren
+Reveal in Explorer	Im Explorer zeigen
+Move to Other Side	Auf die andere Seite
+Split Right	Rechts teilen
+Reveal in Finder	Im Finder zeigen
+Show in File Explorer	Im Datei-Explorer zeigen
+Show in Files	In Dateien zeigen
+Preview tabs	Vorschau-Tabs
+A single click in the Explorer shows the file in a tab the next click reuses; edit it or double-click to keep it	Ein Klick im Explorer zeigt die Datei in einem Tab, den der nächste Klick wiederverwendet; bearbeite sie oder doppelklicke, um sie zu behalten

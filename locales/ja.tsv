@@ -664,3 +664,45 @@ QStar didn't close properly last time. It brought back your unsaved changes to {
 Unsaved changes restored	未保存の変更を復元しました
 Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.	ガラス効果には、背後のウインドウをぼかせるデスクトップ（Wayland 上の KDE Plasma など）が必要です。このデスクトップは対応していないため、QStar は不透明のままです。
 Paste a key first.	先にキーを貼り付けてください。
+Terminal: Find	ターミナル: 検索
+Find in terminal	ターミナル内を検索
+Previous match (⇧Enter)	前の一致 (⇧Enter)
+Next match (Enter)	次の一致 (Enter)
+Close (Esc)	閉じる (Esc)
+1 tab with unsaved changes was left open.	未保存の変更があるタブ 1 個は開いたままです。
+{} tabs with unsaved changes were left open.	未保存の変更があるタブ {} 個は開いたままです。
+View: Close Other Tabs	表示: ほかのタブを閉じる
+View: Close Tabs to the Right	表示: 右側のタブを閉じる
+View: Close Saved Tabs	表示: 保存済みのタブを閉じる
+View: Close All Tabs	表示: すべてのタブを閉じる
+View: Pin or Unpin Tab	表示: タブのピン留め/解除
+View: Keep Tab Open	表示: タブを開いたままにする
+File: Reveal Active File in Explorer	ファイル: アクティブなファイルをエクスプローラーで表示
+Put the cursor on a changed line to stage that change.	ステージする変更のある行にカーソルを置いてください。
+This file isn't in the index: stage it from Source Control.	このファイルはインデックスにありません。ソース管理からステージしてください。
+This file isn't UTF-8 text, so stage it whole from Source Control.	このファイルは UTF-8 テキストではないため、ソース管理からファイル全体をステージしてください。
+Staged this change. The rest of the file isn't staged.	この変更をステージしました。ファイルのほかの部分はステージされていません。
+Change staged	変更をステージしました
+This change is already staged.	この変更はすでにステージされています。
+Couldn't stage the change	変更をステージできませんでした
+Stage	ステージ
+Stage just this change	この変更だけをステージ
+Git: Stage Change	Git: 変更をステージ
+Close	閉じる
+Close Others	ほかを閉じる
+Close to the Right	右側を閉じる
+Close Saved	保存済みを閉じる
+Close All	すべて閉じる
+Pin	ピン留め
+Unpin	ピン留めを解除
+Keep Open	開いたままにする
+Copy Path	パスをコピー
+Copy Relative Path	相対パスをコピー
+Reveal in Explorer	エクスプローラーで表示
+Move to Other Side	反対側へ移動
+Split Right	右に分割
+Reveal in Finder	Finder で表示
+Show in File Explorer	エクスプローラーで表示
+Show in Files	ファイルで表示
+Preview tabs	プレビュータブ
+A single click in the Explorer shows the file in a tab the next click reuses; edit it or double-click to keep it	エクスプローラーでのシングルクリックはファイルをタブで表示し、次のクリックでそのタブを再利用します。編集するかダブルクリックすると残ります

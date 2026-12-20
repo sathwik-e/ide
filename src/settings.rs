@@ -55,6 +55,9 @@ pub struct Settings {
     pub minimap: bool,
     /// The lines that open the scopes around the top of the view, pinned there.
     pub sticky_scroll: bool,
+    /// A single click in the Explorer opens a preview tab, which the next
+    /// single click reuses until it's edited or kept.
+    pub preview_tabs: bool,
     pub format_on_save: bool,
     pub auto_save: bool,
     pub trim_trailing_whitespace: bool,
@@ -224,6 +227,7 @@ impl Default for Settings {
             vim_mode: false,
             minimap: true,
             sticky_scroll: true,
+            preview_tabs: true,
             format_on_save: false,
             auto_save: false,
             eol: "auto".into(),
@@ -472,6 +476,9 @@ pub struct Session {
     /// launch.json and tasks.json contents (hashed) the user agreed to run.
     #[serde(default)]
     pub trusted_launch: Vec<String>,
+    /// Pinned tabs per folder.
+    #[serde(default)]
+    pub pinned: std::collections::BTreeMap<String, Vec<PathBuf>>,
     /// The windows open when QStar last quit, front window last.
     #[serde(default)]
     pub windows: Vec<SavedWindow>,
