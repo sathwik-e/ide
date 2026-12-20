@@ -4050,8 +4050,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         };
 
         let hover_definition_hitbox = M::hover_definition_hitbox(state, window, cx);
-        let indent_guides_path =
+        let mut indent_guides_path =
             self.layout_indent_guides(state, &bounds, &last_layout, &text_style, window);
+        if let Some(rulers) = self.layout_rulers(state, &bounds, &last_layout, &text_style, window) {
+            indent_guides_path.get_or_insert_with(Vec::new).extend(rulers);
+        }
         state.editor_scrollbar_snapshot.set(Some(
             EditorScrollbarSnapshot::new(
                 input_bounds,
@@ -6634,12 +6637,13 @@ mod tests {
                 let layout = state.last_layout.as_ref().unwrap();
                 let line_height = layout.line_height;
                 let bounds = state.input_bounds;
-                let marks = TextElement::new(editor.clone()).layout_gutter_decorations(
+                let (marks, _) = TextElement::new(editor.clone()).layout_gutter_decorations(
                     bounds.origin.x,
                     &bounds,
                     &bounds,
                     layout,
                     None,
+                    window,
                     cx,
                 );
                 assert_eq!(
@@ -6763,12 +6767,13 @@ mod tests {
             let layout = state.last_layout.as_ref().unwrap();
             let line_height = layout.line_height;
             let bounds = state.input_bounds;
-            let marks = TextElement::new(editor.clone()).layout_gutter_decorations(
+            let (marks, _) = TextElement::new(editor.clone()).layout_gutter_decorations(
                 bounds.origin.x,
                 &bounds,
                 &bounds,
                 layout,
                 None,
+                window,
                 cx,
             );
             let colors: Vec<_> = marks.iter().map(|mark| mark.background).collect();
@@ -6823,12 +6828,13 @@ mod tests {
             );
 
             // Prepaint keeps `bounds.origin.y` unscrolled and translates rows via `display_row_y`.
-            let marks = TextElement::new(editor.clone()).layout_gutter_decorations(
+            let (marks, _) = TextElement::new(editor.clone()).layout_gutter_decorations(
                 state.input_bounds.origin.x,
                 &state.input_bounds,
                 &state.input_bounds,
                 layout,
                 None,
+                window,
                 cx,
             );
             assert!(!marks.is_empty() && marks.len() <= found.len());

@@ -480,3 +480,76 @@ Next Tab	Próxima aba
 Run & Tools	Execução e ferramentas
 Windows & Views	Janelas e exibição
 Workspace	Espaço de trabalho
+Open a text file first.	Abra primeiro um arquivo de texto.
+current	atual
+detected from the file name	detectado pelo nome do arquivo
+Select a language for this file	Selecione uma linguagem para este arquivo
+Reopen with Encoding	Reabrir com codificação
+Save with Encoding	Salvar com codificação
+This file is {}. Reopen or save it with another encoding?	Este arquivo está em {}. Reabrir ou salvar com outra codificação?
+Save the file first; there's nothing on disk to reopen.	Salve o arquivo primeiro; não há nada no disco para reabrir.
+Save or undo your changes first: reopening reads the file from disk again.	Salve ou desfaça suas alterações primeiro: reabrir lê o arquivo do disco novamente.
+“{}” can't be stored in {}. Choose an encoding that has it, like UTF-8.	“{}” não pode ser armazenado em {}. Escolha uma codificação que o tenha, como UTF-8.
+Select the line endings for this file	Selecione as quebras de linha deste arquivo
+Change Language Mode	Alterar modo de linguagem
+Change File Encoding	Alterar codificação do arquivo
+File: Reopen with Encoding…	Arquivo: Reabrir com codificação…
+File: Save with Encoding…	Arquivo: Salvar com codificação…
+Change End of Line Sequence	Alterar sequência de fim de linha
+Indent Using Spaces: {}	Recuar com espaços: {}
+Indent Using Tabs: width {}	Recuar com tabulações: largura {}
+Convert Indentation to Spaces	Converter recuo em espaços
+Convert Indentation to Tabs	Converter recuo em tabulações
+Tabs, width {}	Tabulações, largura {}
+{} spaces	{} espaços
+Indentation for this file (now: {})	Recuo deste arquivo (agora: {})
+Fold All	Recolher tudo
+Unfold All	Expandir tudo
+Fold	Recolher
+Unfold	Expandir
+Toggle Fold	Alternar recolhimento
+Fold Level 1	Recolher nível 1
+Fold Level 2	Recolher nível 2
+Fold Level 3	Recolher nível 3
+Fold Level 4	Recolher nível 4
+Fold Level 5	Recolher nível 5
+View: Toggle Render Whitespace	Exibir: Alternar exibição de espaços em branco
+Select All Occurrences	Selecionar todas as ocorrências
+Add Cursors to Line Ends	Adicionar cursores aos finais de linha
+Expand Selection	Expandir seleção
+Shrink Selection	Reduzir seleção
+Join Lines	Unir linhas
+Transpose Characters	Transpor caracteres
+Toggle Block Comment	Alternar comentário de bloco
+Go to Bracket	Ir para colchete
+Change Indentation…	Alterar recuo…
+Trim Trailing Whitespace	Remover espaços em branco à direita
+Go Back	Voltar
+Go Forward	Avançar
+UTF-8	UTF-8
+UTF-8 with BOM	UTF-8 com BOM
+UTF-16 LE	UTF-16 LE
+UTF-16 BE	UTF-16 BE
+Western (Windows 1252)	Ocidental (Windows 1252)
+Western (ISO 8859-15)	Ocidental (ISO 8859-15)
+Central European (Windows 1250)	Centro-europeu (Windows 1250)
+Cyrillic (Windows 1251)	Cirílico (Windows 1251)
+Cyrillic (KOI8-R)	Cirílico (KOI8-R)
+Greek (Windows 1253)	Grego (Windows 1253)
+Turkish (Windows 1254)	Turco (Windows 1254)
+Hebrew (Windows 1255)	Hebraico (Windows 1255)
+Arabic (Windows 1256)	Árabe (Windows 1256)
+Baltic (Windows 1257)	Báltico (Windows 1257)
+Vietnamese (Windows 1258)	Vietnamita (Windows 1258)
+Thai (Windows 874)	Tailandês (Windows 874)
+Japanese (Shift JIS)	Japonês (Shift JIS)
+Japanese (EUC-JP)	Japonês (EUC-JP)
+Simplified Chinese (GBK)	Chinês simplificado (GBK)
+Simplified Chinese (GB 18030)	Chinês simplificado (GB 18030)
+Traditional Chinese (Big5)	Chinês tradicional (Big5)
+Korean (EUC-KR)	Coreano (EUC-KR)
+“{}” can't be stored in {}. Click the encoding in the status bar and choose Save with Encoding (UTF-8 can store everything).	“{}” não pode ser armazenado em {}. Clique na codificação na barra de status e escolha Salvar com codificação (UTF-8 armazena tudo).
+Not saved	Não salvo
+LF (macOS, Linux)	LF (macOS, Linux)
+CRLF (Windows)	CRLF (Windows)
+Selection & Folding	Seleção e recolhimento

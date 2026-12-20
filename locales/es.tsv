@@ -480,3 +480,76 @@ Next Tab	Pestaña siguiente
 Run & Tools	Ejecutar y herramientas
 Windows & Views	Ventanas y vistas
 Workspace	Espacio de trabajo
+Open a text file first.	Abre primero un archivo de texto.
+current	actual
+detected from the file name	detectado por el nombre del archivo
+Select a language for this file	Selecciona un lenguaje para este archivo
+Reopen with Encoding	Reabrir con codificación
+Save with Encoding	Guardar con codificación
+This file is {}. Reopen or save it with another encoding?	Este archivo está en {}. ¿Reabrirlo o guardarlo con otra codificación?
+Save the file first; there's nothing on disk to reopen.	Guarda primero el archivo; no hay nada en el disco que reabrir.
+Save or undo your changes first: reopening reads the file from disk again.	Guarda o deshaz primero tus cambios: al reabrir se vuelve a leer el archivo del disco.
+“{}” can't be stored in {}. Choose an encoding that has it, like UTF-8.	«{}» no se puede guardar en {}. Elige una codificación que lo admita, como UTF-8.
+Select the line endings for this file	Selecciona los finales de línea de este archivo
+Change Language Mode	Cambiar modo de lenguaje
+Change File Encoding	Cambiar codificación del archivo
+File: Reopen with Encoding…	Archivo: Reabrir con codificación…
+File: Save with Encoding…	Archivo: Guardar con codificación…
+Change End of Line Sequence	Cambiar secuencia de fin de línea
+Indent Using Spaces: {}	Sangría con espacios: {}
+Indent Using Tabs: width {}	Sangría con tabulaciones: ancho {}
+Convert Indentation to Spaces	Convertir sangría en espacios
+Convert Indentation to Tabs	Convertir sangría en tabulaciones
+Tabs, width {}	Tabulaciones, ancho {}
+{} spaces	{} espacios
+Indentation for this file (now: {})	Sangría de este archivo (ahora: {})
+Fold All	Plegar todo
+Unfold All	Desplegar todo
+Fold	Plegar
+Unfold	Desplegar
+Toggle Fold	Alternar plegado
+Fold Level 1	Plegar nivel 1
+Fold Level 2	Plegar nivel 2
+Fold Level 3	Plegar nivel 3
+Fold Level 4	Plegar nivel 4
+Fold Level 5	Plegar nivel 5
+View: Toggle Render Whitespace	Ver: Alternar mostrar espacios en blanco
+Select All Occurrences	Seleccionar todas las coincidencias
+Add Cursors to Line Ends	Añadir cursores a los finales de línea
+Expand Selection	Expandir selección
+Shrink Selection	Reducir selección
+Join Lines	Unir líneas
+Transpose Characters	Transponer caracteres
+Toggle Block Comment	Alternar comentario de bloque
+Go to Bracket	Ir al corchete
+Change Indentation…	Cambiar sangría…
+Trim Trailing Whitespace	Recortar espacios finales
+Go Back	Atrás
+Go Forward	Adelante
+UTF-8	UTF-8
+UTF-8 with BOM	UTF-8 con BOM
+UTF-16 LE	UTF-16 LE
+UTF-16 BE	UTF-16 BE
+Western (Windows 1252)	Occidental (Windows 1252)
+Western (ISO 8859-15)	Occidental (ISO 8859-15)
+Central European (Windows 1250)	Centroeuropeo (Windows 1250)
+Cyrillic (Windows 1251)	Cirílico (Windows 1251)
+Cyrillic (KOI8-R)	Cirílico (KOI8-R)
+Greek (Windows 1253)	Griego (Windows 1253)
+Turkish (Windows 1254)	Turco (Windows 1254)
+Hebrew (Windows 1255)	Hebreo (Windows 1255)
+Arabic (Windows 1256)	Árabe (Windows 1256)
+Baltic (Windows 1257)	Báltico (Windows 1257)
+Vietnamese (Windows 1258)	Vietnamita (Windows 1258)
+Thai (Windows 874)	Tailandés (Windows 874)
+Japanese (Shift JIS)	Japonés (Shift JIS)
+Japanese (EUC-JP)	Japonés (EUC-JP)
+Simplified Chinese (GBK)	Chino simplificado (GBK)
+Simplified Chinese (GB 18030)	Chino simplificado (GB 18030)
+Traditional Chinese (Big5)	Chino tradicional (Big5)
+Korean (EUC-KR)	Coreano (EUC-KR)
+“{}” can't be stored in {}. Click the encoding in the status bar and choose Save with Encoding (UTF-8 can store everything).	«{}» no se puede guardar en {}. Haz clic en la codificación de la barra de estado y elige Guardar con codificación (UTF-8 admite todo).
+Not saved	No guardado
+LF (macOS, Linux)	LF (macOS, Linux)
+CRLF (Windows)	CRLF (Windows)
+Selection & Folding	Selección y plegado

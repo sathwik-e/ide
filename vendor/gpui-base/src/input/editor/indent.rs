@@ -105,6 +105,32 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         layout.width
     }
 
+    /// QStar patch: a thin vertical line at each ruler column, the height
+    /// of the view.
+    pub(super) fn layout_rulers(
+        &self,
+        state: &InputBaseState<M>,
+        bounds: &Bounds<Pixels>,
+        last_layout: &LastLayout,
+        text_style: &TextStyle,
+        window: &mut Window,
+    ) -> Option<Vec<(Path, Hsla)>> {
+        if !state.is_multi_line() || state.rulers.is_empty() {
+            return None;
+        }
+        let rows: isize = last_layout.lines.iter().map(|l| l.wrapped_lines.len().max(1) as isize).sum();
+        let top = last_layout.local_row_y(0) - bounds.size.height;
+        let bottom = last_layout.local_row_y(rows) + bounds.size.height;
+        let mut line = PathBuilder::stroke(px(1.));
+        for &column in &state.rulers {
+            let x = self.measure_indent_width(text_style, column, window) + last_layout.line_number_width;
+            line.move_to(point(x, top));
+            line.line_to(point(x, bottom));
+        }
+        line.translate(bounds.origin);
+        line.build().ok().map(|path| vec![(path, gpui::hsla(0., 0., 0.5, 0.22))])
+    }
+
     pub(super) fn layout_indent_guides(
         &self,
         state: &InputBaseState<M>,

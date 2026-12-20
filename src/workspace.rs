@@ -49,6 +49,10 @@ mod nav_glue;
 mod vim_glue;
 #[path = "workspace_minimap.rs"]
 mod minimap_glue;
+#[path = "workspace_files.rs"]
+mod files_glue;
+#[path = "workspace_editor.rs"]
+mod editor_glue;
 #[path = "workspace_terms.rs"]
 mod terms_glue;
 #[path = "workspace_notebook.rs"]
@@ -179,6 +183,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(nav_glue::key_bindings());
     cx.bind_keys(split_glue::key_bindings());
     cx.bind_keys(debug_glue::key_bindings());
+    cx.bind_keys(editor_glue::key_bindings());
     cx.bind_keys([
         KeyBinding::new(crate::util::shortcut("cmd-shift-n"), NewWindow, None),
         KeyBinding::new(crate::util::shortcut("cmd-o"), OpenFolder, None),
@@ -411,7 +416,16 @@ struct Buffer {
     doc: Option<Rc<lsp::Document>>,
     mtime: Option<SystemTime>,
     last_shown: std::time::Instant,
+    /// The file's encoding and line endings, kept when it's saved.
+    format: TextFormat,
     _subscription: Option<Subscription>,
+}
+
+/// How a text file is stored: written back the same way it was read.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct TextFormat {
+    pub encoding: crate::textfile::Encoding,
+    pub eol: crate::textfile::Eol,
 }
 
 impl Buffer {
@@ -543,6 +557,7 @@ pub struct Workspace {
     /// Live collaboration session (see `collab_glue`).
     collab: collab_glue::CollabState,
     vim: vim_glue::VimState,
+    editor_extra: editor_glue::EditorExtras,
     notebooks: notebook_glue::NotebookState,
     gh: github_glue::GitHubState,
     /// Minimap and sticky scroll views, by buffer id.
@@ -811,6 +826,7 @@ impl Workspace {
             unreal: unreal_glue::UnrealState::default(),
             collab: collab_glue::CollabState::default(),
             vim: vim_glue::VimState::default(),
+            editor_extra: editor_glue::EditorExtras::default(),
             notebooks: notebook_glue::NotebookState::default(),
             gh: github_glue::GitHubState::default(),
             chrome: Default::default(),
@@ -923,6 +939,14 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-terms") {
                 this.terms_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-editor") {
+                this.editor_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-files") {
+                this.files_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-minimap") {
@@ -1100,6 +1124,8 @@ impl Workspace {
                     e.set_indent_guides(settings.rainbow_indent, window, cx);
                     e.set_soft_wrap(settings.soft_wrap, window, cx);
                     e.set_line_number(settings.line_numbers, window, cx);
+                    e.set_show_whitespaces(settings.render_whitespace, window, cx);
+                    e.set_rulers(settings.rulers.clone(), cx);
                 });
             }
         }
@@ -1129,7 +1155,9 @@ impl Workspace {
                 .indent_guides(settings.rainbow_indent)
                 .tab_size(tab)
                 .soft_wrap(settings.soft_wrap)
+                .show_whitespaces(settings.render_whitespace)
                 .default_value(text);
+            state.set_rulers(settings.rulers.clone(), cx);
             // ⌘. in a merge conflict, with or without a language server.
             state.lsp_mut().code_action_providers.push(git_glue::ConflictFixes::new());
             // ⌘. in a test: run it, or the file's tests.
@@ -1389,7 +1417,8 @@ impl Workspace {
             }
             b.mtime = mtime;
             let Some(editor) = b.editor().cloned() else { continue };
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            let text = b.format.encoding.decode(&bytes);
             if editor.read(cx).value().as_ref() == text {
                 continue;
             }
@@ -1493,6 +1522,8 @@ impl Workspace {
                 doc: None,
                 mtime: None,
                 last_shown: std::time::Instant::now(),
+                format: TextFormat::default(),
+
                 _subscription: None,
             },
             window,
@@ -1521,6 +1552,7 @@ impl Workspace {
     pub(super) const SHORTCUT_SHEET: &'static [(&'static str, &'static [(&'static str, &'static str)])] = &[
         ("Files", &[("Go to File", "cmd-p"), ("Go to Symbol in File", "cmd-shift-o"), ("Go to Line", "ctrl-g"), ("New File", "cmd-n"), ("Open File or Folder…", "cmd-o"), ("Save", "cmd-s"), ("Close Tab", "cmd-w"), ("Reopen Closed Tab", "cmd-shift-t")]),
         ("Editing", &[("Toggle Comment", "cmd-/"), ("Move Line Up", "alt-up"), ("Move Line Down", "alt-down"), ("Duplicate Line", "shift-alt-down"), ("Delete Line", "cmd-shift-k"), ("Select Next Occurrence", "cmd-d"), ("Add Cursor Above / Below", "cmd-alt-up cmd-alt-down"), ("Find / Replace", "cmd-f cmd-alt-f"), ("Format Document", "shift-alt-f")]),
+        ("Selection & Folding", &[("Select All Occurrences", "cmd-shift-l"), ("Add Cursors to Line Ends", "shift-alt-i"), ("Expand Selection", if cfg!(target_os = "macos") { "ctrl-shift-cmd-right" } else { "shift-alt-right" }), ("Shrink Selection", if cfg!(target_os = "macos") { "ctrl-shift-cmd-left" } else { "shift-alt-left" }), ("Go to Bracket", "cmd-shift-\\"), ("Fold", "cmd-alt-["), ("Unfold", "cmd-alt-]"), ("Fold All", "cmd-k cmd-0"), ("Unfold All", "cmd-k cmd-j"), ("Go Back", if cfg!(target_os = "macos") { "ctrl--" } else { "alt-left" }), ("Go Forward", if cfg!(target_os = "macos") { "ctrl-shift--" } else { "alt-right" })]),
         ("Code", &[("Go to Definition", "f12"), ("Go to Implementation", "cmd-f12"), ("Find All References", "shift-f12"), ("Rename Symbol", "f2"), ("Quick Fix…", "cmd-."), ("Show Parameter Hints", "cmd-shift-space"), ("Go to Symbol in Workspace…", "cmd-t"), ("Show Call Hierarchy (Incoming Calls)", "shift-alt-h"), ("Format Selection", "cmd-k cmd-f")]),
         ("Workspace", &[("Command Palette", "cmd-shift-p"), ("Find in Files", "cmd-shift-f"), ("Source Control", "ctrl-shift-g"), ("Problems", "cmd-shift-m"), ("Toggle Sidebar", "cmd-b"), ("Terminal: Toggle", "cmd-j"), ("Zen Mode", "cmd-k z"), ("Zoom In", "cmd-="), ("Zoom Out", "cmd--"), ("Reset Zoom", "cmd-0")]),
         ("Run & Tools", &[("Run File", "cmd-r"), ("Run Test at Cursor", if cfg!(target_os = "macos") { "cmd-alt-t" } else { "ctrl-alt-shift-t" }), ("Run Task…", "cmd-alt-r"), ("Live Server: Go Live / Stop", "alt-l"), ("Browser", "cmd-shift-b"), ("HTTP Client", "cmd-alt-h"), ("Markdown: Open Preview", "cmd-shift-v"), ("AI Assistant", "cmd-i"), ("Settings", "cmd-,")]),
@@ -1559,7 +1591,7 @@ impl Workspace {
         use crate::i18n::tr;
         let groups = self.shortcut_rows(cx);
         // Three columns, grouped so they come out about the same height.
-        const COLUMNS: [&[usize]; 3] = [&[0, 1], &[2, 3], &[4, 5, 6]];
+        const COLUMNS: [&[usize]; 3] = [&[0, 3, 6], &[1, 2], &[4, 5, 7]];
         window.open_dialog(cx, move |dialog, window, cx| {
             let theme = cx.theme().clone();
             let viewport = window.viewport_size();
@@ -1718,6 +1750,8 @@ impl Workspace {
                 doc: None,
                 mtime: None,
                 last_shown: std::time::Instant::now(),
+                format: TextFormat::default(),
+
                 _subscription: None,
             }
         } else if IMAGE_EXTS.contains(&ext.as_str()) {
@@ -1732,6 +1766,8 @@ impl Workspace {
                 doc: None,
                 mtime: None,
                 last_shown: std::time::Instant::now(),
+                format: TextFormat::default(),
+
                 _subscription: None,
             }
         } else {
@@ -1745,7 +1781,7 @@ impl Workspace {
                     return;
                 }
             };
-            let decoded = crate::opener::decode_text(&bytes);
+            let decoded = crate::textfile::decode(&bytes);
             if decoded.is_none() {
                 let total = bytes.len() as u64;
                 let mut head = bytes;
@@ -1761,10 +1797,14 @@ impl Workspace {
                     doc: None,
                     mtime: None,
                     last_shown: std::time::Instant::now(),
+                    format: TextFormat::default(),
+
                     _subscription: None,
                 }
             } else {
-                let text = decoded.unwrap_or_default();
+                let (text, encoding) = decoded.unwrap_or_default();
+                let new_files = crate::textfile::Eol::from_setting(&Settings::get(cx).eol);
+                let format = TextFormat { encoding, eol: crate::textfile::Eol::detect(&text, new_files) };
                 let tab = detect_indent(&text, Settings::get(cx).tab_size);
                 let editor = self.make_editor(text, &language, window, cx);
                 let sub = self.subscribe_editor(id, &editor, window, cx);
@@ -1779,6 +1819,8 @@ impl Workspace {
                     dirty: false,
                     tab,
                     doc: None,
+                    format,
+
                     _subscription: Some(sub),
                 }
             }
@@ -1822,6 +1864,8 @@ impl Workspace {
                 doc: None,
                 mtime: None,
                 last_shown: std::time::Instant::now(),
+                format: TextFormat { eol: crate::textfile::Eol::from_setting(&Settings::get(cx).eol), ..Default::default() },
+
                 _subscription: Some(sub),
             },
             window,
@@ -1853,6 +1897,8 @@ impl Workspace {
                 doc: None,
                 mtime: None,
                 last_shown: std::time::Instant::now(),
+                format: TextFormat::default(),
+
                 _subscription: Some(sub),
             },
             window,
@@ -2068,7 +2114,20 @@ impl Workspace {
     }
 
     fn write_file(&mut self, id: u64, path: &Path, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        match std::fs::write(path, text) {
+        // Written back in the file's own encoding and line endings.
+        let format = self.buffers.iter().find(|b| b.id == id).map(|b| b.format).unwrap_or_default();
+        let bytes = match format.encoding.encode(&format.eol.apply(text)) {
+            Ok(bytes) => bytes,
+            Err(ch) => {
+                window.push_notification(
+                    Notification::warning(crate::i18n::tr("\u{201c}{}\u{201d} can't be stored in {}. Click the encoding in the status bar and choose Save with Encoding (UTF-8 can store everything).").replacen("{}", &ch.to_string(), 1).replacen("{}", &format.encoding.label(), 1))
+                        .title(crate::i18n::tr("Not saved")),
+                    cx,
+                );
+                return;
+            }
+        };
+        match std::fs::write(path, &bytes) {
             Ok(()) => {
                 if let Some(b) = self.buffers.iter_mut().find(|b| b.id == id) {
                     b.dirty = false;
@@ -2161,10 +2220,8 @@ impl Workspace {
             return;
         };
         let cursor = *cursor;
-        let text = std::fs::read(&path)
-            .ok()
-            .and_then(|b| crate::opener::decode_text(&b))
-            .unwrap_or_default();
+        let encoding = self.buffers[ix].format.encoding;
+        let text = std::fs::read(&path).ok().map(|b| encoding.decode(&b)).unwrap_or_default();
         let language = self.buffers[ix].language.clone();
         let id = self.buffers[ix].id;
         let editor = self.make_editor(text, &language, window, cx);
@@ -2185,8 +2242,9 @@ impl Workspace {
     fn open_as_text(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.buffers.get(ix).and_then(|b| b.path.clone()) else { return };
         let Ok(bytes) = std::fs::read(&path) else { return };
-        let text = crate::opener::decode_text(&bytes)
-            .unwrap_or_else(|| String::from_utf8_lossy(&bytes).replace('\0', "\u{2400}"));
+        let (text, encoding) = crate::textfile::decode(&bytes)
+            .unwrap_or_else(|| (String::from_utf8_lossy(&bytes).replace('\0', "\u{2400}"), crate::textfile::Encoding::Utf8));
+        self.buffers[ix].format = TextFormat { encoding, eol: crate::textfile::Eol::detect(&text, crate::textfile::Eol::from_setting(&Settings::get(cx).eol)) };
         let id = self.buffers[ix].id;
         let language = if matches!(self.buffers[ix].kind, BufferKind::Binary(..)) {
             "text".to_string()
@@ -2226,6 +2284,8 @@ impl Workspace {
                 doc: None,
                 mtime: None,
                 last_shown: std::time::Instant::now(),
+                format: TextFormat::default(),
+
                 _subscription: None,
             },
             window,
@@ -2787,6 +2847,8 @@ impl Workspace {
         c.extend(nav_glue::commands());
         c.extend(vim_glue::commands());
         c.extend(minimap_glue::commands());
+        c.extend(files_glue::commands());
+        c.extend(editor_glue::commands());
         c.extend(notebook_glue::commands());
         c.extend(github_glue::commands());
         c.extend(folders_glue::commands());
@@ -4322,8 +4384,9 @@ impl Workspace {
                 );
                 let tab = b.tab;
                 right.push(
-                    item("sb-indent", if tab.hard_tabs { "Indent with tabs".to_string() } else { format!("Indent with {} spaces", tab.tab_size) }).role(gpui_kit::Role::Status)
+                    item("sb-indent", if tab.hard_tabs { "Indent with tabs. Change".to_string() } else { format!("Indent with {} spaces. Change", tab.tab_size) })
                         .child(if tab.hard_tabs { "Tabs".to_string() } else { format!("Spaces {}", tab.tab_size) })
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(editor_glue::ChangeIndentation), cx))
                         .into_any_element(),
                 );
                 right.push(
@@ -4337,7 +4400,28 @@ impl Workspace {
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSoftWrap), cx))
                         .into_any_element(),
                 );
-                right.push(item("sb-lang", format!("Language: {}", icons::language_label(&b.language))).role(gpui_kit::Role::Status).child(icons::language_label(&b.language)).into_any_element());
+                if b.path.is_some() || b.dirty {
+                    let enc = b.format.encoding.label();
+                    right.push(
+                        item("sb-enc", format!("Encoding {enc}. Change"))
+                            .child(enc)
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(files_glue::ChangeEncoding), cx))
+                            .into_any_element(),
+                    );
+                    let eol = b.format.eol.label();
+                    right.push(
+                        item("sb-eol", format!("Line endings {eol}. Change"))
+                            .child(eol)
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(files_glue::ChangeEol), cx))
+                            .into_any_element(),
+                    );
+                }
+                right.push(
+                    item("sb-lang", format!("Language: {}. Change", icons::language_label(&b.language)))
+                        .child(icons::language_label(&b.language))
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(files_glue::ChangeLanguageMode), cx))
+                        .into_any_element(),
+                );
                 if let Some((spec, _)) = lsp::resolve(&b.language).filter(|_| b.path.is_some()) {
                     let state = match self.lsp.get(spec.name) {
                         Some(LspEntry::Ready(_)) if b.doc.is_some() => Some((spec.name.to_string(), theme.muted_foreground)),
@@ -4511,6 +4595,7 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.nav_track(cx);
         let frame_started = std::time::Instant::now();
         self.sync_doc_views(cx);
         let theme = cx.theme().clone();
@@ -4599,6 +4684,8 @@ impl Render for Workspace {
         let root = self.nav_actions(root, cx);
         let root = self.vim_actions(root, cx);
         let root = self.minimap_actions(root, cx);
+        let root = self.files_actions(root, cx);
+        let root = self.editor_extra_actions(root, cx);
         let root = self.notebook_actions(root, cx);
         let root = self.github_actions(root, cx);
         let root = self.folders_actions(root, cx);

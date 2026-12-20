@@ -49,6 +49,9 @@ impl CodeActionMenuState {
 pub struct HoverPopoverState {
     pub symbol_range: Range<usize>,
     pub hover: Hover,
+    /// QStar patch: shown for the mouse pointer (not by the host at the
+    /// cursor, like signature help); an edit closes these.
+    pub from_pointer: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -104,6 +107,7 @@ impl InputBaseState<EditorMode> {
         self.extras.hover_popover = Some(HoverPopoverState {
             symbol_range,
             hover,
+            from_pointer: false,
         });
         cx.notify();
     }

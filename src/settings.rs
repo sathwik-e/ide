@@ -63,6 +63,13 @@ pub struct Settings {
     /// Minutes before an unused, saved tab goes to sleep.
     pub sleep_after_minutes: f32,
     pub insert_final_newline: bool,
+    /// Line endings for new files: "auto" (the system's), "lf" or "crlf".
+    /// Files that already exist keep their own.
+    pub eol: String,
+    /// Columns to draw a guide line at, like `[80, 120]`.
+    pub rulers: Vec<usize>,
+    /// Show spaces and tabs as faint dots and arrows.
+    pub render_whitespace: bool,
     pub rainbow_indent: bool,
     /// The file's folder path and the symbols around the cursor, above the
     /// editor.
@@ -217,6 +224,9 @@ impl Default for Settings {
             sticky_scroll: true,
             format_on_save: false,
             auto_save: false,
+            eol: "auto".into(),
+            rulers: Vec::new(),
+            render_whitespace: false,
             trim_trailing_whitespace: true,
             sleep_inactive_tabs: true,
             sleep_after_minutes: 5.0,

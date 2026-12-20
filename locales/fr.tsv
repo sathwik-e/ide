@@ -480,3 +480,76 @@ Next Tab	Onglet suivant
 Run & Tools	Exécution et outils
 Windows & Views	Fenêtres et présentation
 Workspace	Espace de travail
+Open a text file first.	Ouvrez d’abord un fichier texte.
+current	actuel
+detected from the file name	détecté d’après le nom du fichier
+Select a language for this file	Sélectionnez un langage pour ce fichier
+Reopen with Encoding	Rouvrir avec l’encodage
+Save with Encoding	Enregistrer avec l’encodage
+This file is {}. Reopen or save it with another encoding?	Ce fichier est en {}. Le rouvrir ou l’enregistrer avec un autre encodage ?
+Save the file first; there's nothing on disk to reopen.	Enregistrez d’abord le fichier ; il n’y a rien sur le disque à rouvrir.
+Save or undo your changes first: reopening reads the file from disk again.	Enregistrez ou annulez d’abord vos modifications : rouvrir relit le fichier sur le disque.
+“{}” can't be stored in {}. Choose an encoding that has it, like UTF-8.	« {} » ne peut pas être enregistré en {}. Choisissez un encodage qui le contient, comme UTF-8.
+Select the line endings for this file	Sélectionnez les fins de ligne de ce fichier
+Change Language Mode	Changer le mode de langage
+Change File Encoding	Changer l’encodage du fichier
+File: Reopen with Encoding…	Fichier : Rouvrir avec l’encodage…
+File: Save with Encoding…	Fichier : Enregistrer avec l’encodage…
+Change End of Line Sequence	Changer la séquence de fin de ligne
+Indent Using Spaces: {}	Indenter avec des espaces : {}
+Indent Using Tabs: width {}	Indenter avec des tabulations : largeur {}
+Convert Indentation to Spaces	Convertir l’indentation en espaces
+Convert Indentation to Tabs	Convertir l’indentation en tabulations
+Tabs, width {}	Tabulations, largeur {}
+{} spaces	{} espaces
+Indentation for this file (now: {})	Indentation de ce fichier (actuellement : {})
+Fold All	Tout replier
+Unfold All	Tout déplier
+Fold	Replier
+Unfold	Déplier
+Toggle Fold	Basculer le repli
+Fold Level 1	Replier le niveau 1
+Fold Level 2	Replier le niveau 2
+Fold Level 3	Replier le niveau 3
+Fold Level 4	Replier le niveau 4
+Fold Level 5	Replier le niveau 5
+View: Toggle Render Whitespace	Affichage : Basculer l’affichage des espaces
+Select All Occurrences	Sélectionner toutes les occurrences
+Add Cursors to Line Ends	Ajouter des curseurs en fin de ligne
+Expand Selection	Étendre la sélection
+Shrink Selection	Réduire la sélection
+Join Lines	Joindre les lignes
+Transpose Characters	Transposer les caractères
+Toggle Block Comment	Basculer le commentaire de bloc
+Go to Bracket	Aller au crochet correspondant
+Change Indentation…	Changer l’indentation…
+Trim Trailing Whitespace	Supprimer les espaces de fin
+Go Back	Précédent
+Go Forward	Suivant
+UTF-8	UTF-8
+UTF-8 with BOM	UTF-8 avec BOM
+UTF-16 LE	UTF-16 LE
+UTF-16 BE	UTF-16 BE
+Western (Windows 1252)	Occidental (Windows 1252)
+Western (ISO 8859-15)	Occidental (ISO 8859-15)
+Central European (Windows 1250)	Europe centrale (Windows 1250)
+Cyrillic (Windows 1251)	Cyrillique (Windows 1251)
+Cyrillic (KOI8-R)	Cyrillique (KOI8-R)
+Greek (Windows 1253)	Grec (Windows 1253)
+Turkish (Windows 1254)	Turc (Windows 1254)
+Hebrew (Windows 1255)	Hébreu (Windows 1255)
+Arabic (Windows 1256)	Arabe (Windows 1256)
+Baltic (Windows 1257)	Balte (Windows 1257)
+Vietnamese (Windows 1258)	Vietnamien (Windows 1258)
+Thai (Windows 874)	Thaï (Windows 874)
+Japanese (Shift JIS)	Japonais (Shift JIS)
+Japanese (EUC-JP)	Japonais (EUC-JP)
+Simplified Chinese (GBK)	Chinois simplifié (GBK)
+Simplified Chinese (GB 18030)	Chinois simplifié (GB 18030)
+Traditional Chinese (Big5)	Chinois traditionnel (Big5)
+Korean (EUC-KR)	Coréen (EUC-KR)
+“{}” can't be stored in {}. Click the encoding in the status bar and choose Save with Encoding (UTF-8 can store everything).	« {} » ne peut pas être enregistré en {}. Cliquez sur l’encodage dans la barre d’état et choisissez Enregistrer avec l’encodage (UTF-8 peut tout contenir).
+Not saved	Non enregistré
+LF (macOS, Linux)	LF (macOS, Linux)
+CRLF (Windows)	CRLF (Windows)
+Selection & Folding	Sélection et repli

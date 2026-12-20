@@ -480,3 +480,76 @@ Next Tab	Nächster Tab
 Run & Tools	Ausführen und Werkzeuge
 Windows & Views	Fenster und Ansichten
 Workspace	Arbeitsbereich
+Open a text file first.	Öffne zuerst eine Textdatei.
+current	aktuell
+detected from the file name	aus dem Dateinamen erkannt
+Select a language for this file	Sprache für diese Datei wählen
+Reopen with Encoding	Mit Codierung erneut öffnen
+Save with Encoding	Mit Codierung speichern
+This file is {}. Reopen or save it with another encoding?	Diese Datei ist {}. Mit einer anderen Codierung erneut öffnen oder speichern?
+Save the file first; there's nothing on disk to reopen.	Speichere die Datei zuerst; auf der Festplatte gibt es nichts zum erneuten Öffnen.
+Save or undo your changes first: reopening reads the file from disk again.	Speichere oder verwirf zuerst deine Änderungen: Beim erneuten Öffnen wird die Datei neu von der Festplatte gelesen.
+“{}” can't be stored in {}. Choose an encoding that has it, like UTF-8.	„{}“ kann in {} nicht gespeichert werden. Wähle eine Codierung, die es enthält, z. B. UTF-8.
+Select the line endings for this file	Zeilenenden für diese Datei wählen
+Change Language Mode	Sprachmodus ändern
+Change File Encoding	Dateicodierung ändern
+File: Reopen with Encoding…	Datei: Mit Codierung erneut öffnen…
+File: Save with Encoding…	Datei: Mit Codierung speichern…
+Change End of Line Sequence	Zeilenendesequenz ändern
+Indent Using Spaces: {}	Mit Leerzeichen einrücken: {}
+Indent Using Tabs: width {}	Mit Tabulatoren einrücken: Breite {}
+Convert Indentation to Spaces	Einrückung in Leerzeichen umwandeln
+Convert Indentation to Tabs	Einrückung in Tabulatoren umwandeln
+Tabs, width {}	Tabulatoren, Breite {}
+{} spaces	{} Leerzeichen
+Indentation for this file (now: {})	Einrückung für diese Datei (jetzt: {})
+Fold All	Alle zuklappen
+Unfold All	Alle aufklappen
+Fold	Zuklappen
+Unfold	Aufklappen
+Toggle Fold	Zuklappen umschalten
+Fold Level 1	Ebene 1 zuklappen
+Fold Level 2	Ebene 2 zuklappen
+Fold Level 3	Ebene 3 zuklappen
+Fold Level 4	Ebene 4 zuklappen
+Fold Level 5	Ebene 5 zuklappen
+View: Toggle Render Whitespace	Ansicht: Leerzeichen anzeigen umschalten
+Select All Occurrences	Alle Vorkommen auswählen
+Add Cursors to Line Ends	Cursor an Zeilenenden hinzufügen
+Expand Selection	Auswahl erweitern
+Shrink Selection	Auswahl verkleinern
+Join Lines	Zeilen verbinden
+Transpose Characters	Zeichen vertauschen
+Toggle Block Comment	Blockkommentar umschalten
+Go to Bracket	Gehe zu Klammer
+Change Indentation…	Einrückung ändern…
+Trim Trailing Whitespace	Nachgestellte Leerzeichen entfernen
+Go Back	Zurück
+Go Forward	Vorwärts
+UTF-8	UTF-8
+UTF-8 with BOM	UTF-8 mit BOM
+UTF-16 LE	UTF-16 LE
+UTF-16 BE	UTF-16 BE
+Western (Windows 1252)	Westeuropäisch (Windows 1252)
+Western (ISO 8859-15)	Westeuropäisch (ISO 8859-15)
+Central European (Windows 1250)	Mitteleuropäisch (Windows 1250)
+Cyrillic (Windows 1251)	Kyrillisch (Windows 1251)
+Cyrillic (KOI8-R)	Kyrillisch (KOI8-R)
+Greek (Windows 1253)	Griechisch (Windows 1253)
+Turkish (Windows 1254)	Türkisch (Windows 1254)
+Hebrew (Windows 1255)	Hebräisch (Windows 1255)
+Arabic (Windows 1256)	Arabisch (Windows 1256)
+Baltic (Windows 1257)	Baltisch (Windows 1257)
+Vietnamese (Windows 1258)	Vietnamesisch (Windows 1258)
+Thai (Windows 874)	Thailändisch (Windows 874)
+Japanese (Shift JIS)	Japanisch (Shift JIS)
+Japanese (EUC-JP)	Japanisch (EUC-JP)
+Simplified Chinese (GBK)	Chinesisch vereinfacht (GBK)
+Simplified Chinese (GB 18030)	Chinesisch vereinfacht (GB 18030)
+Traditional Chinese (Big5)	Chinesisch traditionell (Big5)
+Korean (EUC-KR)	Koreanisch (EUC-KR)
+“{}” can't be stored in {}. Click the encoding in the status bar and choose Save with Encoding (UTF-8 can store everything).	„{}“ kann in {} nicht gespeichert werden. Klicke in der Statusleiste auf die Codierung und wähle Mit Codierung speichern (UTF-8 kann alles speichern).
+Not saved	Nicht gespeichert
+LF (macOS, Linux)	LF (macOS, Linux)
+CRLF (Windows)	CRLF (Windows)
+Selection & Folding	Auswahl und Faltung

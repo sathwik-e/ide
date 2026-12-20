@@ -72,6 +72,7 @@ impl InputBaseState<EditorMode> {
                         editor.extras.hover_popover = Some(HoverPopoverState {
                             symbol_range,
                             hover,
+                            from_pointer: true,
                         });
                     }
                     None => {
@@ -115,6 +116,22 @@ impl InputBaseState<EditorMode> {
         // A pointer hover still on its way would replace it.
         self.extras.lsp._hover_task = Task::ready(Ok(()));
         self.present_hover(symbol_range, hover, cx);
+    }
+
+    /// QStar patch: after an edit, close what the pointer opened (it may
+    /// describe text that's gone) and drop a pointer hover still on its way.
+    /// A popup the host showed at the cursor stays; the host refreshes it.
+    pub(crate) fn clear_pointer_hover(&mut self, cx: &mut Context<Self>) {
+        let pointer = self.extras.hover_popover.as_ref().is_some_and(|h| h.from_pointer);
+        let changed = pointer || !self.extras.hover_definition.is_empty();
+        if pointer {
+            self.extras.hover_popover = None;
+            self.extras.lsp._hover_task = Task::ready(Ok(()));
+        }
+        self.extras.hover_definition.clear();
+        if changed {
+            cx.notify();
+        }
     }
 
     pub fn clear_hover_state(&mut self, cx: &mut Context<Self>) {

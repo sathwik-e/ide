@@ -480,3 +480,76 @@ Next Tab	अगला टैब
 Run & Tools	रन और टूल
 Windows & Views	विंडो और व्यू
 Workspace	वर्कस्पेस
+Open a text file first.	पहले एक टेक्स्ट फ़ाइल खोलें।
+current	वर्तमान
+detected from the file name	फ़ाइल नाम से पहचाना गया
+Select a language for this file	इस फ़ाइल के लिए भाषा चुनें
+Reopen with Encoding	एन्कोडिंग के साथ फिर से खोलें
+Save with Encoding	एन्कोडिंग के साथ सहेजें
+This file is {}. Reopen or save it with another encoding?	यह फ़ाइल {} में है। किसी दूसरी एन्कोडिंग के साथ फिर से खोलें या सहेजें?
+Save the file first; there's nothing on disk to reopen.	पहले फ़ाइल सहेजें; डिस्क पर फिर से खोलने के लिए कुछ नहीं है।
+Save or undo your changes first: reopening reads the file from disk again.	पहले अपने बदलाव सहेजें या पूर्ववत करें: फिर से खोलने पर फ़ाइल डिस्क से दोबारा पढ़ी जाती है।
+“{}” can't be stored in {}. Choose an encoding that has it, like UTF-8.	“{}” को {} में संग्रहीत नहीं किया जा सकता। ऐसी एन्कोडिंग चुनें जिसमें यह हो, जैसे UTF-8।
+Select the line endings for this file	इस फ़ाइल के लिए लाइन एंडिंग चुनें
+Change Language Mode	भाषा मोड बदलें
+Change File Encoding	फ़ाइल एन्कोडिंग बदलें
+File: Reopen with Encoding…	फ़ाइल: एन्कोडिंग के साथ फिर से खोलें…
+File: Save with Encoding…	फ़ाइल: एन्कोडिंग के साथ सहेजें…
+Change End of Line Sequence	लाइन के अंत का क्रम बदलें
+Indent Using Spaces: {}	स्पेस से इंडेंट करें: {}
+Indent Using Tabs: width {}	टैब से इंडेंट करें: चौड़ाई {}
+Convert Indentation to Spaces	इंडेंटेशन को स्पेस में बदलें
+Convert Indentation to Tabs	इंडेंटेशन को टैब में बदलें
+Tabs, width {}	टैब, चौड़ाई {}
+{} spaces	{} स्पेस
+Indentation for this file (now: {})	इस फ़ाइल का इंडेंटेशन (अभी: {})
+Fold All	सभी फ़ोल्ड करें
+Unfold All	सभी अनफ़ोल्ड करें
+Fold	फ़ोल्ड करें
+Unfold	अनफ़ोल्ड करें
+Toggle Fold	फ़ोल्ड टॉगल करें
+Fold Level 1	स्तर 1 फ़ोल्ड करें
+Fold Level 2	स्तर 2 फ़ोल्ड करें
+Fold Level 3	स्तर 3 फ़ोल्ड करें
+Fold Level 4	स्तर 4 फ़ोल्ड करें
+Fold Level 5	स्तर 5 फ़ोल्ड करें
+View: Toggle Render Whitespace	दृश्य: व्हाइटस्पेस दिखाना टॉगल करें
+Select All Occurrences	सभी घटनाएँ चुनें
+Add Cursors to Line Ends	लाइनों के अंत में कर्सर जोड़ें
+Expand Selection	चयन बढ़ाएँ
+Shrink Selection	चयन घटाएँ
+Join Lines	लाइनें जोड़ें
+Transpose Characters	अक्षरों की अदला-बदली करें
+Toggle Block Comment	ब्लॉक टिप्पणी टॉगल करें
+Go to Bracket	कोष्ठक पर जाएँ
+Change Indentation…	इंडेंटेशन बदलें…
+Trim Trailing Whitespace	अंत के व्हाइटस्पेस हटाएँ
+Go Back	पीछे जाएँ
+Go Forward	आगे जाएँ
+UTF-8	UTF-8
+UTF-8 with BOM	UTF-8 (BOM के साथ)
+UTF-16 LE	UTF-16 LE
+UTF-16 BE	UTF-16 BE
+Western (Windows 1252)	पश्चिमी (Windows 1252)
+Western (ISO 8859-15)	पश्चिमी (ISO 8859-15)
+Central European (Windows 1250)	मध्य यूरोपीय (Windows 1250)
+Cyrillic (Windows 1251)	सिरिलिक (Windows 1251)
+Cyrillic (KOI8-R)	सिरिलिक (KOI8-R)
+Greek (Windows 1253)	ग्रीक (Windows 1253)
+Turkish (Windows 1254)	तुर्की (Windows 1254)
+Hebrew (Windows 1255)	हिब्रू (Windows 1255)
+Arabic (Windows 1256)	अरबी (Windows 1256)
+Baltic (Windows 1257)	बाल्टिक (Windows 1257)
+Vietnamese (Windows 1258)	वियतनामी (Windows 1258)
+Thai (Windows 874)	थाई (Windows 874)
+Japanese (Shift JIS)	जापानी (Shift JIS)
+Japanese (EUC-JP)	जापानी (EUC-JP)
+Simplified Chinese (GBK)	सरलीकृत चीनी (GBK)
+Simplified Chinese (GB 18030)	सरलीकृत चीनी (GB 18030)
+Traditional Chinese (Big5)	पारंपरिक चीनी (Big5)
+Korean (EUC-KR)	कोरियाई (EUC-KR)
+“{}” can't be stored in {}. Click the encoding in the status bar and choose Save with Encoding (UTF-8 can store everything).	“{}” को {} में संग्रहीत नहीं किया जा सकता। स्टेटस बार में एन्कोडिंग पर क्लिक करें और एन्कोडिंग के साथ सहेजें चुनें (UTF-8 सब कुछ संग्रहीत कर सकता है)।
+Not saved	सहेजा नहीं गया
+LF (macOS, Linux)	LF (macOS, Linux)
+CRLF (Windows)	CRLF (Windows)
+Selection & Folding	चयन और फ़ोल्डिंग

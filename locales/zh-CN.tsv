@@ -480,3 +480,76 @@ Next Tab	下一个标签页
 Run & Tools	运行与工具
 Windows & Views	窗口与视图
 Workspace	工作区
+Open a text file first.	请先打开一个文本文件。
+current	当前
+detected from the file name	根据文件名检测
+Select a language for this file	为此文件选择语言
+Reopen with Encoding	通过编码重新打开
+Save with Encoding	通过编码保存
+This file is {}. Reopen or save it with another encoding?	此文件为 {}。要用其他编码重新打开或保存吗？
+Save the file first; there's nothing on disk to reopen.	请先保存文件；磁盘上没有可重新打开的内容。
+Save or undo your changes first: reopening reads the file from disk again.	请先保存或撤销更改：重新打开会从磁盘再次读取文件。
+“{}” can't be stored in {}. Choose an encoding that has it, like UTF-8.	“{}”无法以 {} 存储。请选择包含它的编码，例如 UTF-8。
+Select the line endings for this file	为此文件选择行尾序列
+Change Language Mode	更改语言模式
+Change File Encoding	更改文件编码
+File: Reopen with Encoding…	文件: 通过编码重新打开…
+File: Save with Encoding…	文件: 通过编码保存…
+Change End of Line Sequence	更改行尾序列
+Indent Using Spaces: {}	使用空格缩进: {}
+Indent Using Tabs: width {}	使用制表符缩进: 宽度 {}
+Convert Indentation to Spaces	将缩进转换为空格
+Convert Indentation to Tabs	将缩进转换为制表符
+Tabs, width {}	制表符，宽度 {}
+{} spaces	{} 个空格
+Indentation for this file (now: {})	此文件的缩进（当前: {}）
+Fold All	全部折叠
+Unfold All	全部展开
+Fold	折叠
+Unfold	展开
+Toggle Fold	切换折叠
+Fold Level 1	折叠级别 1
+Fold Level 2	折叠级别 2
+Fold Level 3	折叠级别 3
+Fold Level 4	折叠级别 4
+Fold Level 5	折叠级别 5
+View: Toggle Render Whitespace	查看: 切换显示空白字符
+Select All Occurrences	选择所有匹配项
+Add Cursors to Line Ends	在行尾添加光标
+Expand Selection	扩大选区
+Shrink Selection	缩小选区
+Join Lines	合并行
+Transpose Characters	转置字符
+Toggle Block Comment	切换块注释
+Go to Bracket	转到括号
+Change Indentation…	更改缩进…
+Trim Trailing Whitespace	删除尾随空白
+Go Back	后退
+Go Forward	前进
+UTF-8	UTF-8
+UTF-8 with BOM	UTF-8（带 BOM）
+UTF-16 LE	UTF-16 LE
+UTF-16 BE	UTF-16 BE
+Western (Windows 1252)	西欧 (Windows 1252)
+Western (ISO 8859-15)	西欧 (ISO 8859-15)
+Central European (Windows 1250)	中欧 (Windows 1250)
+Cyrillic (Windows 1251)	西里尔文 (Windows 1251)
+Cyrillic (KOI8-R)	西里尔文 (KOI8-R)
+Greek (Windows 1253)	希腊文 (Windows 1253)
+Turkish (Windows 1254)	土耳其文 (Windows 1254)
+Hebrew (Windows 1255)	希伯来文 (Windows 1255)
+Arabic (Windows 1256)	阿拉伯文 (Windows 1256)
+Baltic (Windows 1257)	波罗的海文 (Windows 1257)
+Vietnamese (Windows 1258)	越南文 (Windows 1258)
+Thai (Windows 874)	泰文 (Windows 874)
+Japanese (Shift JIS)	日文 (Shift JIS)
+Japanese (EUC-JP)	日文 (EUC-JP)
+Simplified Chinese (GBK)	简体中文 (GBK)
+Simplified Chinese (GB 18030)	简体中文 (GB 18030)
+Traditional Chinese (Big5)	繁体中文 (Big5)
+Korean (EUC-KR)	韩文 (EUC-KR)
+“{}” can't be stored in {}. Click the encoding in the status bar and choose Save with Encoding (UTF-8 can store everything).	“{}”无法以 {} 存储。请点击状态栏中的编码并选择“通过编码保存”（UTF-8 可以存储所有字符）。
+Not saved	未保存
+LF (macOS, Linux)	LF (macOS, Linux)
+CRLF (Windows)	CRLF (Windows)
+Selection & Folding	选择与折叠

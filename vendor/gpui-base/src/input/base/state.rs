@@ -523,6 +523,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) autocorrect: Option<bool>,
     pub(super) autocapitalize: Option<Autocapitalize>,
     pub(super) show_whitespaces: bool,
+    /// QStar patch: columns to draw a vertical guide line at.
+    pub(crate) rulers: Vec<usize>,
     /// This flag tells the renderer to prefer the end of the current visual line.
     pub(crate) cursor_line_end_affinity: bool,
     /// QStar patch: draw the caret as a block over the character (Vim's
@@ -1036,6 +1038,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             autocorrect: None,
             autocapitalize: None,
             show_whitespaces: false,
+            rulers: Vec::new(),
             loading: false,
             pattern: None,
             validate: None,
@@ -1607,6 +1610,24 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx.notify();
     }
 
+    /// QStar patch: draw a vertical guide line at each of these columns.
+    pub fn set_rulers(&mut self, rulers: Vec<usize>, cx: &mut Context<Self>) {
+        if self.rulers != rulers {
+            self.rulers = rulers;
+            cx.notify();
+        }
+    }
+
+    /// QStar patch: the columns that have a guide line.
+    pub fn rulers(&self) -> &[usize] {
+        &self.rulers
+    }
+
+    /// QStar patch: every selection (one per caret), in the order made.
+    pub fn selection_ranges(&self) -> Vec<Range<usize>> {
+        self.selections.iter().map(|s| s.start..s.end).collect()
+    }
+
     /// Empty rows reserved below the last line of content ("scroll
     /// beyond last line"), code-editor mode only. Mirrors VSCode's
     /// `editor.scrollBeyondLastLine` / Zed's `scroll_beyond_last_line`.
@@ -1725,6 +1746,14 @@ impl<M: InputModeKind> InputBaseState<M> {
                 Self::full_input_edit(&original, &self.text),
                 self.text.clone(),
             )];
+        }
+        // QStar patch: a hover or diagnostic popup opened by the pointer
+        // describes text that may be gone now (as in VS Code, typing closes
+        // them). Signature help the host shows at the cursor stays; the host
+        // asks again after each change and closes it when the call is gone.
+        M::clear_pointer_hover(self, cx);
+        if self.diagnostic_popover.take().is_some() {
+            cx.notify();
         }
         cx.emit(InputEditsEvent {
             edits: self.last_input_edits.clone(),
@@ -7509,6 +7538,53 @@ mod tests {
             input.read_with(&cx, |state, _| state.diagnostic_popover().is_some()),
             "no hover at the bottom of a scrolled editor, bounds {bounds:?}"
         );
+    }
+
+    /// QStar patch: clearing the file (or any edit) closes the hover and
+    /// diagnostic popups, which describe text that may be gone.
+    #[gpui::test]
+    fn test_edit_closes_hover_and_diagnostic_popups(cx: &mut TestAppContext) {
+        use crate::input::{Diagnostic, Position};
+        struct Frame(Entity<crate::input::EditorState>);
+        impl Render for Frame {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                crate::input::InputBase::new("frame").h(px(200.)).child(crate::input::Editor::new(&self.0))
+            }
+        }
+        cx.update(crate::init);
+        let mut input = None;
+        let window = cx.open_window(size(px(400.), px(200.)), |window, cx| {
+            let state = cx.new(|cx| crate::input::EditorState::new(window, cx).default_value("print(1)\n"));
+            input = Some(state.clone());
+            Frame(state)
+        });
+        let input = input.unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        input.update_in(&mut cx, |state, window, cx| {
+            let diagnostic = Diagnostic::new(Position::new(0, 0)..Position::new(0, 8), "Expression value is unused");
+            state.diagnostics_mut().unwrap().push(diagnostic.clone());
+            let entry = state.mode.diagnostics().unwrap().iter().next().unwrap().clone();
+            state.present_diagnostic(entry, cx);
+            let hover = lsp_types::Hover {
+                contents: lsp_types::HoverContents::Scalar(lsp_types::MarkedString::String("def print()".into())),
+                range: None,
+            };
+            // What the pointer opened, as resting on `print` does.
+            state.extras.hover_popover = Some(crate::input::HoverPopoverState { symbol_range: 0..5, hover: hover.clone(), from_pointer: true });
+            assert!(state.diagnostic_popover().is_some() && state.hover_popover().is_some());
+            let len = state.text().len();
+            state.replace_text_in_ranges(&[(0..len, String::new())], window, cx);
+            assert_eq!(state.text().len(), 0);
+            assert!(state.diagnostic_popover().is_none(), "the warning popup must close");
+            assert!(state.hover_popover().is_none(), "the hover popup must close");
+
+            // Signature help the host shows at the cursor stays while typing
+            // in the call; the host decides when it goes.
+            state.replace_text_in_ranges(&[(0..0, "print(".into())], window, cx);
+            state.show_hover(6..6, hover, cx);
+            state.replace_text_in_ranges(&[(6..6, "1".into())], window, cx);
+            assert!(state.hover_popover().is_some(), "signature help must survive typing");
+        });
     }
 
     #[gpui::test]

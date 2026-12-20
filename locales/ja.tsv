@@ -480,3 +480,76 @@ Next Tab	次のタブ
 Run & Tools	実行とツール
 Windows & Views	ウインドウと表示
 Workspace	ワークスペース
+Open a text file first.	まずテキストファイルを開いてください。
+current	現在
+detected from the file name	ファイル名から判定
+Select a language for this file	このファイルの言語を選択
+Reopen with Encoding	エンコードを指定して再度開く
+Save with Encoding	エンコードを指定して保存
+This file is {}. Reopen or save it with another encoding?	このファイルは {} です。別のエンコードで再度開くか保存しますか？
+Save the file first; there's nothing on disk to reopen.	先にファイルを保存してください。ディスク上に再度開くものがありません。
+Save or undo your changes first: reopening reads the file from disk again.	先に変更を保存するか元に戻してください。再度開くとディスクからファイルを読み直します。
+“{}” can't be stored in {}. Choose an encoding that has it, like UTF-8.	「{}」は {} では保存できません。UTF-8 など、この文字を含むエンコードを選んでください。
+Select the line endings for this file	このファイルの改行コードを選択
+Change Language Mode	言語モードの変更
+Change File Encoding	ファイルのエンコードを変更
+File: Reopen with Encoding…	ファイル: エンコードを指定して再度開く…
+File: Save with Encoding…	ファイル: エンコードを指定して保存…
+Change End of Line Sequence	改行コードの変更
+Indent Using Spaces: {}	スペースでインデント: {}
+Indent Using Tabs: width {}	タブでインデント: 幅 {}
+Convert Indentation to Spaces	インデントをスペースに変換
+Convert Indentation to Tabs	インデントをタブに変換
+Tabs, width {}	タブ、幅 {}
+{} spaces	スペース {} 個
+Indentation for this file (now: {})	このファイルのインデント（現在: {}）
+Fold All	すべて折りたたむ
+Unfold All	すべて展開
+Fold	折りたたむ
+Unfold	展開
+Toggle Fold	折りたたみの切り替え
+Fold Level 1	レベル 1 で折りたたむ
+Fold Level 2	レベル 2 で折りたたむ
+Fold Level 3	レベル 3 で折りたたむ
+Fold Level 4	レベル 4 で折りたたむ
+Fold Level 5	レベル 5 で折りたたむ
+View: Toggle Render Whitespace	表示: 空白文字の表示切り替え
+Select All Occurrences	すべての出現箇所を選択
+Add Cursors to Line Ends	行末にカーソルを追加
+Expand Selection	選択範囲を拡大
+Shrink Selection	選択範囲を縮小
+Join Lines	行の結合
+Transpose Characters	文字の入れ替え
+Toggle Block Comment	ブロック コメントの切り替え
+Go to Bracket	対応するかっこへ移動
+Change Indentation…	インデントの変更…
+Trim Trailing Whitespace	末尾の空白をトリミング
+Go Back	戻る
+Go Forward	進む
+UTF-8	UTF-8
+UTF-8 with BOM	UTF-8 (BOM 付き)
+UTF-16 LE	UTF-16 LE
+UTF-16 BE	UTF-16 BE
+Western (Windows 1252)	西ヨーロッパ言語 (Windows 1252)
+Western (ISO 8859-15)	西ヨーロッパ言語 (ISO 8859-15)
+Central European (Windows 1250)	中央ヨーロッパ言語 (Windows 1250)
+Cyrillic (Windows 1251)	キリル言語 (Windows 1251)
+Cyrillic (KOI8-R)	キリル言語 (KOI8-R)
+Greek (Windows 1253)	ギリシャ語 (Windows 1253)
+Turkish (Windows 1254)	トルコ語 (Windows 1254)
+Hebrew (Windows 1255)	ヘブライ語 (Windows 1255)
+Arabic (Windows 1256)	アラビア語 (Windows 1256)
+Baltic (Windows 1257)	バルト言語 (Windows 1257)
+Vietnamese (Windows 1258)	ベトナム語 (Windows 1258)
+Thai (Windows 874)	タイ語 (Windows 874)
+Japanese (Shift JIS)	日本語 (Shift JIS)
+Japanese (EUC-JP)	日本語 (EUC-JP)
+Simplified Chinese (GBK)	簡体字中国語 (GBK)
+Simplified Chinese (GB 18030)	簡体字中国語 (GB 18030)
+Traditional Chinese (Big5)	繁体字中国語 (Big5)
+Korean (EUC-KR)	韓国語 (EUC-KR)
+“{}” can't be stored in {}. Click the encoding in the status bar and choose Save with Encoding (UTF-8 can store everything).	「{}」は {} では保存できません。ステータスバーのエンコードをクリックし、「エンコードを指定して保存」を選んでください（UTF-8 ならすべて保存できます）。
+Not saved	保存されていません
+LF (macOS, Linux)	LF (macOS, Linux)
+CRLF (Windows)	CRLF (Windows)
+Selection & Folding	選択と折りたたみ

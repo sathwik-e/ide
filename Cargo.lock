@@ -6288,6 +6288,7 @@ dependencies = [
  "dirs 6.0.0",
  "dunce",
  "embed-resource",
+ "encoding_rs",
  "env_logger",
  "gpui-kit",
  "gpui-webview",
