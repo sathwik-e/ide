@@ -7,6 +7,7 @@ mod ai;
 mod ai_inline;
 mod assets;
 mod browser;
+mod carry;
 mod cli;
 mod dap;
 mod debug;

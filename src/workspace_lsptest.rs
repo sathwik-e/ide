@@ -104,6 +104,49 @@ impl Workspace {
             let back = until(&this, cx, 20, |w, cx| count_now(w, cx) > 0).await;
             report.push((off && back, format!("turning the setting off and on clears and brings back the colors in the open file (off {off}, on {back})")));
 
+            // Colors while typing and through a reformat, checked in the
+            // same update as the edit: before clangd could answer.
+            let seamless = this.update_in(cx, |w, window, cx| {
+                let e = w.active_editor()?.clone();
+                let ix = w.active?;
+                let covers = |e: &super::EditorState, word: &str| {
+                    let text = e.text().to_string();
+                    e.semantic_tokens().iter().filter(|(r, _)| text.get(r.clone()) == Some(word)).count()
+                };
+                let at = SHAPES.find("double helper").unwrap() + "double helper".len();
+                let typed = e.update(cx, |e, cx| {
+                    e.set_selected_range(at..at, cx);
+                    e.replace_text_in_range(None, "s", window, cx);
+                    let grew = covers(e, "helpers") == 1;
+                    e.set_selected_range(at..at + 1, cx);
+                    e.replace_text_in_range(None, "", window, cx);
+                    grew && e.text().to_string() == SHAPES
+                });
+                let before = e.read(cx).semantic_token_count();
+                let helpers_before = covers(e.read(cx), "helper");
+                // What a formatter does: the same code, re-wrapped and re-indented.
+                let formatted = SHAPES.replace("double helper(double x) { return x * 2; }", "double helper(double x)\n{\n    return x * 2;\n}");
+                let id = w.buffers[ix].id;
+                w.ext_replace_text(id, formatted, window, cx);
+                let after = e.read(cx).semantic_token_count();
+                let helpers_after = covers(e.read(cx), "helper");
+                // Back to the file as it is on disk, for the checks below.
+                w.ext_replace_text(id, SHAPES.to_string(), window, cx);
+                w.buffers[ix].dirty = false;
+                Some((typed, before, after, helpers_before, helpers_after))
+            });
+            let (typed, before, after, hb, ha) = seamless.ok().flatten().unwrap_or_default();
+            report.push((typed, "a letter typed at the end of a colored name takes the name's color at once".into()));
+            report.push((
+                before > 0 && after == before && ha == hb && hb > 0,
+                format!("a reformat keeps every color in place until clangd answers ({before} before, {after} after; helper {hb} → {ha})"),
+            ));
+            // The checks below start from the cursor in Square, with clangd
+            // caught up on the text.
+            let _ = open_at(&this, cx, &cpp, SHAPES.find("Square :").unwrap() + 2).await;
+            let _ = until(&this, cx, 20, |w, cx| count_now(w, cx) > 0).await;
+            wait(1500).await;
+
             let (head, rows) = ask(&this, cx, || Box::new(ShowSupertypes), "Shape").await;
             report.push((rows.iter().any(|r| r.starts_with("Shape")) && head.contains("Square"), format!("Supertypes of Square lists Shape ({head:?} {rows:?})")));
 

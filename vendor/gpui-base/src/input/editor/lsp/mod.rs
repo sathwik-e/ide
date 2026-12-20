@@ -128,6 +128,16 @@ impl Lsp {
         self.update_semantic_tokens(text, window, cx);
     }
 
+    /// A step of an input method's composition: answers in flight were asked
+    /// for the text before it, so they're dropped, but the semantic tokens
+    /// follow the edit like any other and stay, so colors don't flash off
+    /// while composing.
+    pub(crate) fn reset_for_composition(&mut self) {
+        let tokens = std::mem::take(&mut self.semantic_tokens);
+        self.reset();
+        self.semantic_tokens = tokens;
+    }
+
     /// Reset all LSP states.
     pub(crate) fn reset(&mut self) {
         self.document_colors.clear();
@@ -140,6 +150,36 @@ impl Lsp {
 }
 
 impl InputBaseState<EditorMode> {
+    /// The semantic tokens being shown: UTF-8 byte ranges of the text, in
+    /// order and not overlapping, with each one's token type name.
+    pub fn semantic_tokens(&self) -> &[(std::ops::Range<usize>, SharedString)] {
+        &self.extras.lsp.semantic_tokens
+    }
+
+    /// Show `tokens` until the language server's next answer replaces them.
+    /// For a caller that replaced the whole text (formatting, a reload) and
+    /// moved the old tokens onto the new text itself, so the colors don't
+    /// flash off while the server re-analyzes. Ranges outside the text, not
+    /// on character boundaries, empty or overlapping an earlier one are
+    /// dropped.
+    pub fn carry_semantic_tokens(
+        &mut self,
+        mut tokens: Vec<(std::ops::Range<usize>, SharedString)>,
+        cx: &mut Context<Self>,
+    ) {
+        let len = self.text.len();
+        tokens.retain(|(range, _)| {
+            range.start < range.end
+                && range.end <= len
+                && self.text.is_char_boundary(range.start)
+                && self.text.is_char_boundary(range.end)
+        });
+        tokens.sort_by_key(|(range, _)| range.start);
+        tokens.dedup_by(|next, prev| next.0.start < prev.0.end);
+        self.extras.lsp.semantic_tokens = tokens;
+        cx.notify();
+    }
+
     /// Apply a list of [`lsp_types::TextEdit`] to mutate the text.
     pub fn apply_lsp_edits(
         &mut self,

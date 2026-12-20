@@ -5352,7 +5352,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         // Collapse any extra cursors so we never leave stale secondary cursors behind.
         self.selections.remove_all_but_active();
 
-        M::reset_language_features(self);
+        M::reset_language_features_for_composition(self);
 
         // See the same NOTE in `replace_text_in_range`.
         let new_text = if self.replaying_history {

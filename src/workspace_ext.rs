@@ -356,9 +356,19 @@ impl Workspace {
         let path = b.path.clone();
         let bookmarks = self.ext_bookmark_lines(id, cx);
         let pos = editor.read(cx).cursor_position();
+        // The semantic colors, moved onto the new text so they don't flash
+        // off while the language server re-analyzes it.
+        let colors = {
+            let e = editor.read(cx);
+            let tokens = e.semantic_tokens();
+            (!tokens.is_empty()).then(|| crate::carry::carry_ranges(&e.text().to_string(), &text, tokens))
+        };
         editor.update(cx, |e, cx| {
             e.set_value(text, window, cx);
             e.set_cursor_position(pos, window, cx);
+            if let Some(colors) = colors {
+                e.carry_semantic_tokens(colors, cx);
+            }
         });
         if !bookmarks.is_empty() {
             self.ext_set_bookmark_lines(id, &bookmarks, cx);

@@ -98,21 +98,49 @@ impl Lsp {
     /// Move the cached tokens with an edit, so they stay on their text until
     /// the server's next answer replaces them. A token the edit covers
     /// shrinks to the edit; one that ends up empty is dropped.
+    ///
+    /// Letters typed against either end of a name join it, so a word keeps
+    /// one color while it's typed (`tot` + `al` is colored as one name, not
+    /// two colors) until the server says what the new word is. `text` is the
+    /// text after the edit.
     pub(crate) fn adjust_semantic_tokens_for_edit(
         &mut self,
         edited_range: &Range<usize>,
         inserted_len: usize,
+        text: &Rope,
     ) {
+        let at = edited_range.start;
         // Tokens wholly before the edit don't move.
         let first = self
             .semantic_tokens
-            .partition_point(|(range, _)| range.end < edited_range.start);
+            .partition_point(|(range, _)| range.end < at);
         if first == self.semantic_tokens.len() {
             return;
         }
+        let typed_word = edited_range.is_empty()
+            && inserted_len > 0
+            && inserted_len <= MAX_WORD_INSERT
+            && is_word(&text.slice(at..at + inserted_len).to_string());
         let mut tail = self.semantic_tokens.split_off(first);
+        let mut grew_at_end = false;
         tail.retain_mut(|(range, _)| {
+            let before = range.clone();
             *range = crate::input::decorations::adjust_range(range, edited_range, inserted_len);
+            if typed_word {
+                if before.end == at && before.start < at && !grew_at_end {
+                    // Typed right after the name: it grows over the letters.
+                    if ends_with_word_char(text, before.start..at) {
+                        range.end = at + inserted_len;
+                        grew_at_end = true;
+                    }
+                } else if before.start == at && !grew_at_end {
+                    // Typed right before the name: it grows back over them.
+                    let moved = range.clone();
+                    if starts_with_word_char(text, moved) {
+                        range.start = at;
+                    }
+                }
+            }
             range.start < range.end
         });
         self.semantic_tokens.append(&mut tail);
@@ -161,6 +189,26 @@ impl Lsp {
             }
         });
     }
+}
+
+/// Typing longer than this at once (a paste) doesn't join a name.
+const MAX_WORD_INSERT: usize = 64;
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn is_word(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(is_word_char)
+}
+
+fn ends_with_word_char(text: &Rope, range: Range<usize>) -> bool {
+    text.slice(range).to_string().chars().last().is_some_and(is_word_char)
+}
+
+fn starts_with_word_char(text: &Rope, range: Range<usize>) -> bool {
+    range.start < range.end
+        && text.slice(range).to_string().chars().next().is_some_and(is_word_char)
 }
 
 /// Decode the LSP delta-encoding of `tokens` into absolute
@@ -340,24 +388,111 @@ mod tests {
 
     #[test]
     fn test_tokens_follow_edits() {
+        // Apply an edit to the text and the tokens, as the editor does.
+        fn edit(lsp: &mut Lsp, text: &mut Rope, range: Range<usize>, new: &str) {
+            text.remove(range.clone());
+            text.insert(range.start, new);
+            lsp.adjust_semantic_tokens_for_edit(&range, new.len(), text);
+        }
+        fn shown(lsp: &Lsp, text: &Rope) -> Vec<String> {
+            lsp.semantic_tokens.iter().map(|t| text.slice(t.0.clone()).to_string()).collect()
+        }
+        let mut text = Rope::from("let total = count;\n");
         let mut lsp = Lsp::default();
         lsp.semantic_tokens = vec![
             (0..3, SharedString::from("keyword")),
-            (8..11, SharedString::from("keyword")),
-            (16..19, SharedString::from("keyword")),
+            (4..9, SharedString::from("variable")),
+            (12..17, SharedString::from("variable")),
         ];
-        // A new line typed at the end of the first line moves the rest.
-        lsp.adjust_semantic_tokens_for_edit(&(7..7), 5);
+        // Letters typed at a name's end join it; so do letters typed inside.
+        edit(&mut lsp, &mut text, 17..17, "s");
+        edit(&mut lsp, &mut text, 6..6, "T");
+        assert_eq!(shown(&lsp, &text), ["let", "toTtal", "counts"]);
+        // A space or punctuation doesn't, and the names after it move.
+        edit(&mut lsp, &mut text, 10..10, " ");
+        edit(&mut lsp, &mut text, 20..20, "(");
+        assert_eq!(text.to_string(), "let toTtal  = counts(;\n");
+        assert_eq!(shown(&lsp, &text), ["let", "toTtal", "counts"]);
+        // Letters typed right before a name join it.
+        edit(&mut lsp, &mut text, 4..4, "my_");
+        assert_eq!(shown(&lsp, &text), ["let", "my_toTtal", "counts"]);
+        // A paste is longer than typing and joins nothing.
+        let paste = "x".repeat(MAX_WORD_INSERT + 1);
+        let end = text.to_string().find("counts").unwrap() + 6;
+        edit(&mut lsp, &mut text, end..end, &paste);
+        assert_eq!(shown(&lsp, &text), ["let", "my_toTtal", "counts"]);
+        // A new line moves everything after it.
+        edit(&mut lsp, &mut text, 0..0, "\n");
+        assert_eq!(shown(&lsp, &text), ["let", "my_toTtal", "counts"]);
+        // Deleting a name's text drops it.
+        let start = text.to_string().find("my_toTtal").unwrap();
+        edit(&mut lsp, &mut text, start..start + 9, "");
+        assert_eq!(shown(&lsp, &text), ["let", "counts"]);
+    }
+
+    #[gpui::test]
+    fn test_composing_text_keeps_the_colors(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, EntityInputHandler as _, px, size};
+        cx.update(crate::init);
+        let mut editor = None;
+        let window = cx.open_window(size(px(400.), px(100.)), |window, cx| {
+            editor = Some(cx.new(|cx| crate::input::EditorState::new(window, cx).default_value(" let total = 1;")));
+            gpui::EmptyView
+        });
+        let editor = editor.unwrap();
+        window
+            .update(cx, |_, window, cx| {
+                editor.update(cx, |state, cx| {
+                    // Out of order, overlapping and past the end: sorted,
+                    // and the overlap and the one past the end dropped.
+                    state.carry_semantic_tokens(
+                        vec![
+                            (5..10, "variable".into()),
+                            (1..4, "keyword".into()),
+                            (3..5, "overlap".into()),
+                            (100..200, "past the end".into()),
+                        ],
+                        cx,
+                    );
+                    assert_eq!(state.semantic_token_count(), 2);
+                    // An input method composing 你 at the start, step by step
+                    // (a space away from the first name: typed against a name,
+                    // it would join it, as letters do).
+                    state.set_cursor_to(0);
+                    state.replace_and_mark_text_in_range(None, "n", None, window, cx);
+                    assert_eq!(state.semantic_token_count(), 2);
+                    state.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+                    state.replace_and_mark_text_in_range(None, "你", None, window, cx);
+                    state.unmark_text(window, cx);
+                    let text = state.value().to_string();
+                    assert_eq!(text, "你 let total = 1;");
+                    let shown: Vec<String> = state
+                        .semantic_tokens()
+                        .iter()
+                        .map(|(range, _)| text[range.clone()].to_string())
+                        .collect();
+                    assert_eq!(shown, ["let", "total"]);
+                });
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn test_typing_between_two_names_grows_only_the_first() {
+        let mut text = Rope::from("ab");
+        let mut lsp = Lsp::default();
+        lsp.semantic_tokens = vec![(0..1, SharedString::from("a")), (1..2, SharedString::from("b"))];
+        text.insert(1, "x");
+        lsp.adjust_semantic_tokens_for_edit(&(1..1), 1, &text);
         let ranges: Vec<_> = lsp.semantic_tokens.iter().map(|t| t.0.clone()).collect();
-        assert_eq!(ranges, vec![0..3, 13..16, 21..24]);
-        // Typing at a token's end leaves it alone; inside it, it grows.
-        lsp.adjust_semantic_tokens_for_edit(&(3..3), 1);
-        lsp.adjust_semantic_tokens_for_edit(&(15..15), 2);
-        let ranges: Vec<_> = lsp.semantic_tokens.iter().map(|t| t.0.clone()).collect();
-        assert_eq!(ranges, vec![0..3, 14..19, 24..27]);
-        // Deleting a token's text drops it.
-        lsp.adjust_semantic_tokens_for_edit(&(14..19), 0);
-        let ranges: Vec<_> = lsp.semantic_tokens.iter().map(|t| t.0.clone()).collect();
-        assert_eq!(ranges, vec![0..3, 19..22]);
+        assert_eq!(ranges, vec![0..2, 2..3]);
+    }
+
+    #[test]
+    fn test_only_word_characters_join() {
+        assert!(is_word("abc_1é"));
+        assert!(!is_word("a b"));
+        assert!(!is_word("("));
+        assert!(!is_word(""));
     }
 }

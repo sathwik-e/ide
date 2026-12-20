@@ -248,6 +248,12 @@ pub trait InputModeKind: sealed::Sealed + Sized + 'static {
     /// Drops cached language-server results, e.g. after the text is replaced.
     fn reset_language_features(_state: &mut InputBaseState<Self>) {}
 
+    /// Drops language-server answers in flight before a step of an input
+    /// method's composition. Results that follow edits may stay.
+    fn reset_language_features_for_composition(state: &mut InputBaseState<Self>) {
+        Self::reset_language_features(state);
+    }
+
     /// Drops decorations and hover state when the text is replaced wholesale.
     fn reset_annotations(_state: &mut InputBaseState<Self>) {}
 

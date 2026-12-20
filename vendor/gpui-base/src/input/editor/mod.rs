@@ -129,6 +129,10 @@ impl InputModeKind for EditorMode {
         state.extras.lsp.reset();
     }
 
+    fn reset_language_features_for_composition(state: &mut InputBaseState<Self>) {
+        state.extras.lsp.reset_for_composition();
+    }
+
     fn reset_annotations(state: &mut InputBaseState<Self>) {
         state.extras.hover_popover = None;
         state.extras.decorations.clear();
@@ -154,7 +158,8 @@ impl InputModeKind for EditorMode {
             }
         }
         state.extras.decorations.adjust_for_edit(range, new_len);
-        state.extras.lsp.adjust_semantic_tokens_for_edit(range, new_len);
+        let text = state.text.clone();
+        state.extras.lsp.adjust_semantic_tokens_for_edit(range, new_len, &text);
         state
             .extras
             .range_decorations
