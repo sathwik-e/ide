@@ -462,6 +462,14 @@ vendor/
   gpui-component   GPUI Kit components, patched: tree-sitter + syntect highlighting, transparent root
 ```
 
+## License
+
+QStar is free software, licensed under the [GNU General Public License v3.0 or later](LICENSE). You can use, study, change and share it. If you share a modified version, it must stay under the GPL, with its source code available.
+
+The license doesn't cover the QStar name or logo: please don't use them for a modified version.
+
+Copyright © 2026 Sathwik Elaprolu.
+
 ## Credits and licenses
 
 - GPUI Kit (`gpui-base`, `gpui-component`, `gpui-webview`): Apache-2.0, © Longbridge. Vendored copies carry their license and are marked where patched.

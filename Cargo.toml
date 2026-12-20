@@ -3,7 +3,7 @@ name = "qstar"
 version = "0.9.5"
 edition = "2024"
 description = "QStar: a fast, native code editor written in Rust."
-license = "Apache-2.0"
+license = "GPL-3.0-or-later"
 publish = false
 
 [[bin]]
