@@ -659,3 +659,8 @@ Debug: Edit Breakpoint…	调试：编辑断点…
 Debug: Run to Cursor	调试：运行到光标处
 Debug: Add Watch Expression…	调试：添加监视表达式…
 Debug: Select and Start Debugging	调试：选择并开始调试
+QStar didn't close properly last time. It brought back your unsaved changes to {}.	QStar 上次没有正常关闭。已恢复你对 {} 的未保存更改。
+QStar didn't close properly last time. It brought back your unsaved changes to {} files.	QStar 上次没有正常关闭。已恢复你对 {} 个文件的未保存更改。
+Unsaved changes restored	已恢复未保存的更改
+Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.	玻璃效果需要能模糊背后窗口的桌面，例如 Wayland 上的 KDE Plasma。当前桌面不支持，因此 QStar 保持不透明。
+Paste a key first.	请先粘贴密钥。

@@ -1,5 +1,5 @@
 use crate::root::WindowState;
-use gpui::{App, Bounds, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Window};
+use gpui::{App, Bounds, Entity, EntityId, FocusHandle, Focusable as _, Pixels, SharedString, WeakEntity, Window};
 use gpui_base::OtpState;
 use ropey::Rope;
 
@@ -262,6 +262,62 @@ impl From<Entity<EditorState>> for TextInputState {
     }
 }
 
+/// A focused input as the window remembers it: weakly, so an input that is
+/// dropped while focused (a closed editor tab) is freed rather than kept
+/// alive, with everything it holds, until another input takes focus.
+#[derive(Debug, Clone)]
+pub(crate) enum WeakAnyInputState {
+    Input(WeakEntity<InputState>),
+    Textarea(WeakEntity<TextareaState>),
+    Editor(WeakEntity<EditorState>),
+    Otp(WeakEntity<OtpState>),
+}
+
+impl WeakAnyInputState {
+    pub(crate) fn upgrade(&self) -> Option<AnyInputState> {
+        Some(match self {
+            Self::Input(w) => AnyInputState::Input(w.upgrade()?),
+            Self::Textarea(w) => AnyInputState::Textarea(w.upgrade()?),
+            Self::Editor(w) => AnyInputState::Editor(w.upgrade()?),
+            Self::Otp(w) => AnyInputState::Otp(w.upgrade()?),
+        })
+    }
+
+    pub(crate) fn entity_id(&self) -> EntityId {
+        match self {
+            Self::Input(w) => w.entity_id(),
+            Self::Textarea(w) => w.entity_id(),
+            Self::Editor(w) => w.entity_id(),
+            Self::Otp(w) => w.entity_id(),
+        }
+    }
+
+    /// Whether this is `state`.
+    pub(crate) fn is(&self, state: &AnyInputState) -> bool {
+        self.entity_id() == state.any_entity_id()
+    }
+}
+
+impl AnyInputState {
+    pub(crate) fn downgrade(&self) -> WeakAnyInputState {
+        match self {
+            Self::Input(e) => WeakAnyInputState::Input(e.downgrade()),
+            Self::Textarea(e) => WeakAnyInputState::Textarea(e.downgrade()),
+            Self::Editor(e) => WeakAnyInputState::Editor(e.downgrade()),
+            Self::Otp(e) => WeakAnyInputState::Otp(e.downgrade()),
+        }
+    }
+
+    pub(crate) fn any_entity_id(&self) -> EntityId {
+        match self {
+            Self::Input(e) => e.entity_id(),
+            Self::Textarea(e) => e.entity_id(),
+            Self::Editor(e) => e.entity_id(),
+            Self::Otp(e) => e.entity_id(),
+        }
+    }
+}
+
 impl AnyInputState {
     pub(crate) fn input_bounds(&self, cx: &App) -> Option<Bounds<Pixels>> {
         match self {
@@ -379,14 +435,14 @@ pub(super) fn sync_focused_input_registry(
     // changes the registry, and notifying the window state otherwise would
     // draw the whole window again on every frame an input renders in.
     let unchanged = WindowState::try_read(window, cx)
-        .is_some_and(|root| (root.focused_input.as_ref() == Some(&state)) == focused);
+        .is_some_and(|root| root.focused_input.as_ref().is_some_and(|w| w.is(&state)) == focused);
     if unchanged {
         return;
     }
     WindowState::try_update(window, cx, |root, _, cx| {
         if focused {
-            root.focused_input = Some(state.clone());
-        } else if root.focused_input.as_ref() == Some(&state) {
+            root.focused_input = Some(state.downgrade());
+        } else if root.focused_input.as_ref().is_some_and(|w| w.is(&state)) {
             root.focused_input = None;
         }
         cx.notify();

@@ -659,3 +659,8 @@ Debug: Edit Breakpoint…	Déboguer : Modifier le point d’arrêt…
 Debug: Run to Cursor	Déboguer : Exécuter jusqu’au curseur
 Debug: Add Watch Expression…	Déboguer : Ajouter une expression espion…
 Debug: Select and Start Debugging	Déboguer : Choisir et démarrer le débogage
+QStar didn't close properly last time. It brought back your unsaved changes to {}.	QStar ne s’est pas fermé correctement la dernière fois. Il a récupéré vos modifications non enregistrées de {}.
+QStar didn't close properly last time. It brought back your unsaved changes to {} files.	QStar ne s’est pas fermé correctement la dernière fois. Il a récupéré vos modifications non enregistrées de {} fichiers.
+Unsaved changes restored	Modifications non enregistrées récupérées
+Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.	Le verre nécessite un bureau qui floute les fenêtres situées derrière, comme KDE Plasma sous Wayland. Ce n’est pas le cas ici, donc QStar reste opaque.
+Paste a key first.	Collez d’abord une clé.

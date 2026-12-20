@@ -374,6 +374,11 @@ impl Settings {
         cx.set_global(settings);
     }
 
+    /// Glass as it's shown: only where the desktop blurs what's behind it.
+    pub fn glass_on(&self) -> bool {
+        self.glass && glass_supported()
+    }
+
     /// Opacity of the window tint behind glass chrome.
     pub fn glass_tint(&self) -> f32 {
         match self.glass_strength.as_str() {
@@ -690,4 +695,22 @@ pub fn describe(report: &LoadReport) -> (String, String) {
         message.push_str(&format!(" The original is saved next to it as {copy}."));
     }
     (format!("Part of {name} couldn't be read"), message)
+}
+
+/// Whether the desktop blurs what's behind a translucent window. macOS and
+/// Windows do; on Linux only Wayland compositors with a blur protocol do
+/// (KDE Plasma). On X11, and on GNOME, Cinnamon or XFCE, "glass" would just
+/// be see-through, other windows sharp and readable behind QStar's panels.
+pub fn glass_supported() -> bool {
+    if !cfg!(target_os = "linux") {
+        return true;
+    }
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        let kde = ["XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP"]
+            .iter()
+            .any(|k| std::env::var(k).is_ok_and(|d| d.to_ascii_uppercase().contains("KDE")));
+        wayland && kde
+    })
 }

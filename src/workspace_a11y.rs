@@ -125,7 +125,7 @@ impl Workspace {
         self.open_path(main, window, cx);
         // A window in the background gets fewer frames, and menus close when
         // it isn't the key window; VoiceOver users have it in front.
-        cx.activate(true);
+        crate::util::activate_app(cx);
         window.activate_window();
         cx.spawn_in(window, async move |this, cx| {
             let mut report: Vec<(bool, String)> = Vec::new();

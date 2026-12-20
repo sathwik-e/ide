@@ -11,6 +11,69 @@ use std::{
 
 use wry::http::{Request, Response, header};
 
+/// A viewer tab is a native web view, which takes the keyboard while it's
+/// focused: QStar's tab shortcuts never reach QStar. This passes them back
+/// (as a keystroke QStar then handles). Copy, select all and the like stay
+/// with the page.
+pub const KEYS_SCRIPT: &str = r#"
+(() => {
+  const named = { Tab: 'tab', PageUp: 'pageup', PageDown: 'pagedown' };
+  window.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const key = named[e.key] || (e.key.length === 1 ? e.key.toLowerCase() : null);
+    if (!key) return;
+    const parts = [];
+    if (e.ctrlKey) parts.push('ctrl');
+    if (e.metaKey) parts.push('cmd');
+    if (e.altKey) parts.push('alt');
+    if (e.shiftKey) parts.push('shift');
+    parts.push(key);
+    const stroke = parts.join('-');
+    if (!/^(ctrl|cmd)-(shift-)?(w|tab|pageup|pagedown|p|t|n)$/.test(stroke)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.ipc.postMessage(stroke);
+  }, true);
+})();
+"#;
+
+/// The shortcuts a viewer may pass on (anything else it sends is ignored).
+const PASSED_KEYS: &[&str] = &[
+    "ctrl-w",
+    "ctrl-tab",
+    "ctrl-pageup",
+    "ctrl-pagedown",
+    "ctrl-p",
+    "ctrl-t",
+    "ctrl-n",
+    "ctrl-shift-w",
+    "ctrl-shift-tab",
+    "ctrl-shift-pageup",
+    "ctrl-shift-pagedown",
+    "ctrl-shift-p",
+    "ctrl-shift-t",
+    "ctrl-shift-n",
+    "cmd-w",
+    "cmd-tab",
+    "cmd-pageup",
+    "cmd-pagedown",
+    "cmd-p",
+    "cmd-t",
+    "cmd-n",
+    "cmd-shift-w",
+    "cmd-shift-tab",
+    "cmd-shift-pageup",
+    "cmd-shift-pagedown",
+    "cmd-shift-p",
+    "cmd-shift-t",
+    "cmd-shift-n",
+];
+
+/// The keystroke a message from a viewer stands for, if it's one it may pass on.
+pub fn passed_key(message: &str) -> Option<&'static str> {
+    PASSED_KEYS.iter().copied().find(|k| *k == message)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DocKind {
     Pdf,
@@ -718,6 +781,16 @@ pub fn parse_range(header: &str, len: u64) -> Option<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_tab_shortcuts_are_passed_back() {
+        for ok in ["ctrl-w", "cmd-w", "ctrl-tab", "ctrl-shift-tab", "ctrl-pagedown", "ctrl-shift-p", "ctrl-p", "ctrl-shift-t"] {
+            assert_eq!(passed_key(ok), Some(ok), "{ok}");
+        }
+        for no in ["ctrl-c", "ctrl-a", "w", "ctrl-alt-w", "shift-w", "ctrl-shift-r", "ctrl-w; rm", "alt-f4", ""] {
+            assert_eq!(passed_key(no), None, "{no}");
+        }
+    }
 
     #[test]
     fn decode_percent_before_multibyte_char() {

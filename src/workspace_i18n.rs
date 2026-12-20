@@ -9,7 +9,7 @@ impl Workspace {
         use std::time::Duration;
         // Drawn frames are what ask for the texts: be in front, where macOS
         // doesn't hold back a window's frames.
-        cx.activate(true);
+        crate::util::activate_app(cx);
         window.activate_window();
         crate::i18n::set("en");
         crate::i18n::record(true);

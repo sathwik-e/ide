@@ -128,6 +128,7 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
         replace_mode: bool,
         visible_range_offset: Option<Range<usize>>,
         focus: bool,
+        typed_ahead: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -142,7 +143,14 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
             if selected_text.len() > 0 {
                 this.set_value(selected_text.to_string(), window, cx);
             }
-            this.select_all(window, cx);
+            if typed_ahead {
+                // The query was typed before the field had focus: carry on
+                // typing after it rather than over it.
+                let end = this.text().len();
+                this.set_selected_range(end..end, cx);
+            } else {
+                this.select_all(window, cx);
+            }
         });
 
         // The `set_value` does not emit `InputEvent::Change`, so update the query

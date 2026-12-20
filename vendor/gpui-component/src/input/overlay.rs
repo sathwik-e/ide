@@ -327,6 +327,9 @@ impl<M: OverlayMode> InputOverlayHost<M> {
         cx: &mut App,
     ) -> InputOverlays {
         let snapshot = M::lsp_snapshot(state.read(cx), cx);
+        // Taken every frame: it only covers the time until the panel is
+        // drawn, focused, after search opens.
+        let typed_ahead = state.update(cx, |state, _| state.take_search_typed_ahead()).is_some_and(|t| !t.is_empty());
         let (search_open, replace_mode, activation_revision, search_session) = {
             let state = state.read(cx);
             let search = state.search_session();
@@ -377,6 +380,7 @@ impl<M: OverlayMode> InputOverlayHost<M> {
                             replace_mode,
                             visible,
                             !cfg!(test),
+                            typed_ahead,
                             window,
                             cx,
                         );

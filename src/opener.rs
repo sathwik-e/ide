@@ -314,7 +314,7 @@ pub fn deliver(cx: &mut App) {
         return;
     }
 
-    cx.activate(true);
+    crate::util::activate_app(cx);
     for batch in batches(items) {
         let target = if batch.new_window { None } else { Windows::front(cx) };
         let Some((window, workspace)) = target else {
@@ -349,7 +349,7 @@ pub fn deliver(cx: &mut App) {
 
 /// Activate QStar and its front window.
 pub fn bring_to_front(cx: &mut App) {
-    cx.activate(true);
+    crate::util::activate_app(cx);
     if let Some((window, _)) = Windows::front(cx) {
         let _ = window.update(cx, |_, window, _| window.activate_window());
     }

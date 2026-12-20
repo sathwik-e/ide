@@ -659,3 +659,8 @@ Debug: Edit Breakpoint…	डीबग: ब्रेकपॉइंट संप
 Debug: Run to Cursor	डीबग: कर्सर तक चलाएँ
 Debug: Add Watch Expression…	डीबग: वॉच एक्सप्रेशन जोड़ें…
 Debug: Select and Start Debugging	डीबग: चुनें और डीबगिंग शुरू करें
+QStar didn't close properly last time. It brought back your unsaved changes to {}.	पिछली बार QStar ठीक से बंद नहीं हुआ था। इसने {} में आपके बिना सहेजे बदलाव वापस ला दिए हैं।
+QStar didn't close properly last time. It brought back your unsaved changes to {} files.	पिछली बार QStar ठीक से बंद नहीं हुआ था। इसने {} फ़ाइलों में आपके बिना सहेजे बदलाव वापस ला दिए हैं।
+Unsaved changes restored	बिना सहेजे बदलाव वापस लाए गए
+Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.	ग्लास के लिए ऐसा डेस्कटॉप चाहिए जो पीछे की विंडो को धुंधला कर सके, जैसे Wayland पर KDE Plasma। यह डेस्कटॉप ऐसा नहीं करता, इसलिए QStar ठोस रहता है।
+Paste a key first.	पहले एक कुंजी पेस्ट करें।

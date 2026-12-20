@@ -659,3 +659,8 @@ Debug: Edit Breakpoint…	デバッグ: ブレークポイントを編集…
 Debug: Run to Cursor	デバッグ: カーソル位置まで実行
 Debug: Add Watch Expression…	デバッグ: ウォッチ式を追加…
 Debug: Select and Start Debugging	デバッグ: 選択してデバッグを開始
+QStar didn't close properly last time. It brought back your unsaved changes to {}.	前回 QStar は正しく終了しませんでした。{} の未保存の変更を復元しました。
+QStar didn't close properly last time. It brought back your unsaved changes to {} files.	前回 QStar は正しく終了しませんでした。{} 個のファイルの未保存の変更を復元しました。
+Unsaved changes restored	未保存の変更を復元しました
+Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.	ガラス効果には、背後のウインドウをぼかせるデスクトップ（Wayland 上の KDE Plasma など）が必要です。このデスクトップは対応していないため、QStar は不透明のままです。
+Paste a key first.	先にキーを貼り付けてください。

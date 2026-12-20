@@ -133,6 +133,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx.notify();
     }
 
+    /// What was typed after opening search, before its panel had focus
+    /// (see `search_typed_ahead`); the panel takes it once, as it's shown.
+    pub fn take_search_typed_ahead(&mut self) -> Option<String> {
+        self.search_typed_ahead.take()
+    }
+
     pub fn search_session(&self) -> &SearchSession {
         &self.search_session
     }
@@ -200,6 +206,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// End the search: hide the built-in panel and the match highlights. The
     /// query is kept so the next [`InputBaseState::open_search`] resumes it.
     pub fn close_search(&mut self, cx: &mut Context<Self>) {
+        self.search_typed_ahead = None;
         self.search_session.close();
         cx.notify();
     }
@@ -305,6 +312,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         }
         self.open_search(false, cx);
+        self.search_typed_ahead = Some(String::new());
     }
 
     pub(super) fn on_action_replace(
@@ -318,6 +326,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         }
         self.open_search(true, cx);
+        self.search_typed_ahead = Some(String::new());
     }
 }
 

@@ -94,6 +94,10 @@ pub struct Minimap {
 }
 
 impl Minimap {
+    pub fn editor(&self) -> &Entity<EditorState> {
+        &self.editor
+    }
+
     pub fn new(editor: Entity<EditorState>, cx: &mut Context<Self>) -> Self {
         let sub = cx.observe(&editor, |_, _, cx| cx.notify());
         Self { editor, bounds: Rc::default(), dragging: false, _sub: sub }

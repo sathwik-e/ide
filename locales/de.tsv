@@ -659,3 +659,8 @@ Debug: Edit Breakpoint…	Debuggen: Haltepunkt bearbeiten…
 Debug: Run to Cursor	Debuggen: Bis zum Cursor ausführen
 Debug: Add Watch Expression…	Debuggen: Überwachungsausdruck hinzufügen…
 Debug: Select and Start Debugging	Debuggen: Auswählen und Debuggen starten
+QStar didn't close properly last time. It brought back your unsaved changes to {}.	QStar wurde letztes Mal nicht richtig beendet. Deine ungespeicherten Änderungen an {} sind wieder da.
+QStar didn't close properly last time. It brought back your unsaved changes to {} files.	QStar wurde letztes Mal nicht richtig beendet. Deine ungespeicherten Änderungen an {} Dateien sind wieder da.
+Unsaved changes restored	Ungespeicherte Änderungen wiederhergestellt
+Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.	Glas braucht einen Desktop, der die Fenster dahinter weichzeichnet, etwa KDE Plasma unter Wayland. Dieser tut das nicht, daher bleibt QStar deckend.
+Paste a key first.	Füge zuerst einen Schlüssel ein.

@@ -146,6 +146,10 @@ pub struct Tour {
     /// After "Save key": whether it worked, and what to say.
     key_note: Option<(bool, SharedString)>,
     focus_handle: FocusHandle,
+    /// Whether the tour has had keyboard focus yet. Until it has, it takes
+    /// it back from whatever the window focuses while it starts up, so
+    /// ← → and Esc work without clicking first.
+    had_focus: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -171,6 +175,7 @@ impl Tour {
                 key_input,
                 key_note: None,
                 focus_handle: cx.focus_handle(),
+                had_focus: false,
                 _subscriptions: vec![cx.observe_global::<Settings>(|_, cx| cx.notify()), enter],
             }
         });
@@ -183,6 +188,16 @@ impl Tour {
         let handle = tour.read(cx).focus_handle.clone();
         window.focus(&handle, cx);
         tour
+    }
+
+    /// The step shown (for the self-test).
+    pub fn step(&self) -> usize {
+        self.step
+    }
+
+    /// Whether the keyboard is in the tour (for the self-test).
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus_handle.contains_focused(window, cx)
     }
 
     /// Show `step`, sliding in from the side it's on.
@@ -269,12 +284,14 @@ impl Tour {
             .gap_3()
             .child(theme_cards(92., cx))
             .child(row("Accent color", "Buttons, links and highlights", accent_swatches(cx), cx))
-            .child(row(
-                "Window",
-                "Translucent glass shows your desktop through; solid doesn't",
-                segmented("tour-material", &[(true, "Glass"), (false, "Solid")], s.glass, |s, v| s.glass = v),
-                cx,
-            ))
+            .when(crate::settings::glass_supported(), |d| {
+                d.child(row(
+                    "Window",
+                    "Translucent glass shows your desktop through; solid doesn't",
+                    segmented("tour-material", &[(true, "Glass"), (false, "Solid")], s.glass, |s, v| s.glass = v),
+                    cx,
+                ))
+            })
             .into_any_element()
     }
 
@@ -640,6 +657,13 @@ impl Tour {
 
 impl Render for Tour {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.had_focus {
+            if self.focus_handle.contains_focused(window, cx) {
+                self.had_focus = true;
+            } else {
+                window.focus(&self.focus_handle, cx);
+            }
+        }
         let theme = cx.theme().clone();
         let (title, about) = STEPS[self.step];
         let last = self.step + 1 == STEPS.len();

@@ -411,3 +411,11 @@ impl Canonical for std::path::Path {
         dunce::canonicalize(self)
     }
 }
+
+/// Bring QStar to the front. Linux has no such thing for an app (each
+/// window is raised on its own), and GPUI logs that on every call there.
+pub fn activate_app(cx: &mut gpui_kit::App) {
+    if !cfg!(target_os = "linux") {
+        cx.activate(true);
+    }
+}

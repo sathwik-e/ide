@@ -483,13 +483,23 @@ impl Render for SettingsView {
                                 ),
                                 cx,
                             ))
-                            .child(row(
-                                "Window",
-                                "Translucent glass or a solid background",
-                                segmented("material", &[(true, "Glass"), (false, "Solid")], s.glass, |s, v| s.glass = v),
-                                cx,
-                            ))
-                            .when(s.glass, |d| {
+                            .when(crate::settings::glass_supported(), |d| {
+                                d.child(row(
+                                    "Window",
+                                    "Translucent glass or a solid background",
+                                    segmented("material", &[(true, "Glass"), (false, "Solid")], s.glass, |s, v| s.glass = v),
+                                    cx,
+                                ))
+                            })
+                            .when(!crate::settings::glass_supported(), |d| {
+                                d.child(row(
+                                    "Window",
+                                    "Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.",
+                                    div(),
+                                    cx,
+                                ))
+                            })
+                            .when(s.glass_on(), |d| {
                                 d.child(row(
                                     "Glass strength",
                                     "How much of your desktop shows through",

@@ -188,7 +188,7 @@ pub struct TypographyTokens {
 impl Default for TypographyTokens {
     fn default() -> Self {
         Self {
-            sans: ".SystemUIFont".into(),
+            sans: system_ui_font(),
             mono: default_mono_font_family(),
             xs: text_style(12., 16.),
             sm: text_style(14., 20.),
@@ -223,6 +223,34 @@ fn text_style(size: f32, line_height: f32) -> TextStyleToken {
         size: px(size),
         line_height: px(line_height),
         weight: FontWeight::NORMAL,
+    }
+}
+
+/// The desktop's interface font. `.SystemUIFont` only means something on
+/// macOS; elsewhere asking for it fails (and logs so) on every launch.
+pub fn system_ui_font() -> SharedString {
+    if cfg!(target_os = "macos") {
+        ".SystemUIFont".into()
+    } else if cfg!(target_os = "windows") {
+        "Segoe UI".into()
+    } else {
+        static FAMILY: std::sync::OnceLock<SharedString> = std::sync::OnceLock::new();
+        FAMILY
+            .get_or_init(|| {
+                // The desktop's own choice, as fontconfig has it.
+                std::process::Command::new("fc-match")
+                    .args(["-f", "%{family}", "sans-serif"])
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .and_then(|o| {
+                        let family = String::from_utf8_lossy(&o.stdout).split(',').next()?.trim().to_string();
+                        (!family.is_empty()).then_some(family)
+                    })
+                    .unwrap_or_else(|| "DejaVu Sans".into())
+                    .into()
+            })
+            .clone()
     }
 }
 

@@ -51,7 +51,7 @@ pub use gutter_style::GutterStyle;
 #[doc(hidden)]
 mod editor;
 mod group;
-mod state;
+pub(crate) mod state;
 mod textarea;
 pub use editor::Editor;
 pub use gpui_base::input::{

@@ -66,7 +66,7 @@ pub fn describe(u: &Unsaved) -> String {
 /// quit with edits on purpose.
 fn skip_checks() -> bool {
     std::env::args().any(|a| {
-        matches!(a.as_str(), "--selftest-features" | "--selftest-ext" | "--selftest-update" | "--selftest-restore" | "--selftest-collab-host" | "--selftest-collab-guest" | "--bench-tabs")
+        matches!(a.as_str(), "--selftest-features" | "--selftest-recovery" | "--selftest-ext" | "--selftest-update" | "--selftest-restore" | "--selftest-collab-host" | "--selftest-collab-guest" | "--bench-tabs")
     })
 }
 
@@ -116,6 +116,11 @@ fn unsaved_in(scope: Scope, cx: &mut App) -> Unsaved {
 }
 
 fn finish(scope: Scope, cx: &mut App) {
+    // Unsaved tabs were saved or deliberately not saved: their crash
+    // backups aren't wanted any more.
+    for (_, ws) in workspaces(scope, cx) {
+        ws.update(cx, |ws, _| ws.recovery_discard_all());
+    }
     match scope {
         Scope::Quit => crate::quit_now(cx),
         Scope::Window(handle) => {

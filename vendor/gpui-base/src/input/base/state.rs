@@ -470,6 +470,10 @@ pub struct InputBaseState<M: InputModeKind> {
     /// Advances every time search is explicitly invoked. See
     /// [`InputBaseState::search_activation_revision`].
     pub(super) search_activation_revision: u64,
+    /// Text typed between opening search and its panel taking focus (the
+    /// panel is focused when it's next drawn, which in a large file can be
+    /// a moment later). It's the query, not an edit to the document.
+    pub(super) search_typed_ahead: Option<String>,
     pub(super) searchable: bool,
     pub(super) replaceable: bool,
     pub(super) soft_wrap: bool,
@@ -1002,6 +1006,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             display_map: DisplayMap::new(text_style.font(), window.rem_size(), None),
             search_session: super::SearchSession::default(),
             search_activation_revision: 0,
+            search_typed_ahead: None,
             searchable: false,
             replaceable: true,
             soft_wrap: true,
@@ -5063,6 +5068,16 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.search_session.open
+            && self.ime_marked_range.is_none()
+            && let Some(typed) = self.search_typed_ahead.as_mut()
+        {
+            typed.push_str(new_text);
+            let query = typed.clone();
+            let case_insensitive = self.search_session.case_insensitive;
+            self.set_search_query(query, case_insensitive, cx);
+            return;
+        }
         let requested_intent = self.undo_manager.take_pending_intent();
         if !self.is_editable() {
             return;

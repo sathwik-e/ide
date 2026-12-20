@@ -34,6 +34,7 @@ mod http_client;
 mod icons;
 mod live_server;
 mod launch;
+mod recovery;
 mod lsp;
 mod opener;
 mod package;
@@ -297,7 +298,7 @@ fn main() {
                 async {}
             })
             .detach();
-            cx.activate(true);
+            crate::util::activate_app(cx);
             restore_windows(cx);
             if std::env::args().any(|a| a == "--selftest-restore") {
                 selftest_restore(cx);
@@ -393,7 +394,7 @@ pub fn open_workspace_window(start: workspace::Start, cx: &mut App) {
 }
 
 fn open_window_at(start: workspace::Start, saved_bounds: Option<WindowBounds>, cx: &mut App) {
-    let glass = Settings::get(cx).glass;
+    let glass = Settings::get(cx).glass_on();
     let mut bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
     if let Some((front, _)) = opener::Windows::front(cx)
         && let Ok(front_bounds) = front.update(cx, |_, window, _| window.bounds())
@@ -434,7 +435,7 @@ fn open_window_at(start: workspace::Start, saved_bounds: Option<WindowBounds>, c
             let _ = handle.update(cx, |_, window, cx| {
                 window.on_window_should_close(cx, move |_, cx| workspace::should_close(handle, cx));
             });
-            cx.activate(true);
+            crate::util::activate_app(cx);
             let _ = handle.update(cx, |_, window, _| window.activate_window());
             log::info!("window opened ({} open)", opener::Windows::count(cx));
             cx.defer(opener::Windows::save_layout);

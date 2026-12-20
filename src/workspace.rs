@@ -59,6 +59,12 @@ mod compare_glue;
 mod replace_glue;
 #[path = "workspace_outline.rs"]
 mod outline_glue;
+#[path = "workspace_recovery.rs"]
+mod recovery_glue;
+#[path = "workspace_memory.rs"]
+mod memory_glue;
+#[path = "workspace_reportfix.rs"]
+mod reportfix_glue;
 #[path = "workspace_terms.rs"]
 mod terms_glue;
 #[path = "workspace_notebook.rs"]
@@ -570,6 +576,7 @@ pub struct Workspace {
     vim: vim_glue::VimState,
     editor_extra: editor_glue::EditorExtras,
     outline: outline_glue::OutlineState,
+    recovery: recovery_glue::RecoveryState,
     notebooks: notebook_glue::NotebookState,
     gh: github_glue::GitHubState,
     /// Minimap and sticky scroll views, by buffer id.
@@ -842,6 +849,7 @@ impl Workspace {
             vim: vim_glue::VimState::default(),
             editor_extra: editor_glue::EditorExtras::default(),
             outline: outline_glue::OutlineState::default(),
+            recovery: recovery_glue::RecoveryState::default(),
             notebooks: notebook_glue::NotebookState::default(),
             gh: github_glue::GitHubState::default(),
             chrome: Default::default(),
@@ -868,6 +876,14 @@ impl Workspace {
             if !scripted && !Settings::get(cx).tour_seen && crate::opener::Windows::count(cx) <= 1 {
                 crate::tour::Tour::open(cx.entity().downgrade(), window, cx);
             }
+            // Back up unsaved tabs, in case QStar doesn't get to close.
+            cx.spawn(async move |this, cx| loop {
+                smol::Timer::after(std::time::Duration::from_secs(2)).await;
+                if this.update(cx, |this, cx| this.recovery_tick(cx)).is_err() {
+                    break;
+                }
+            })
+            .detach();
             let restore = matches!(start, Start::Restore(_));
             let (mut requested, folder): (Vec<crate::opener::Request>, Option<PathBuf>) = match start {
                 Start::Restore(folder) => (
@@ -941,6 +957,22 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-java") {
                 this.java_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-rough-edges") {
+                this.rough_edges_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-memory") {
+                this.memory_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-recovery-crash") {
+                this.recovery_crash_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-recovery") {
+                this.recovery_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-debugger") {
@@ -1031,6 +1063,10 @@ impl Workspace {
                 .or(requested.first())
                 .map(|r| r.path.clone());
             this.open_requests(requested, window, cx);
+            // Unsaved tabs from a QStar that didn't close properly.
+            if restore {
+                this.recovery_restore(window, cx);
+            }
             if go_live {
                 // `qstar --live [file.html | folder]`
                 this.start_live(live_target, window, cx);
@@ -1227,6 +1263,7 @@ impl Workspace {
                 this.collab_on_change(id, cx);
                 this.ext_on_change(id, window, cx);
                 this.peek_on_change(id, cx);
+                this.recovery.changed.insert(id);
                 if let Some(b) = this.buffers.iter_mut().find(|b| b.id == id) {
                     if !b.dirty {
                         b.dirty = true;
@@ -1764,12 +1801,32 @@ impl Workspace {
                 mono: theme.mono_font_family.to_string(),
             };
             let url = crate::viewer::view_url(&path);
+            let (keys_tx, keys_rx) = smol::channel::unbounded::<String>();
             let view = cx.new(|cx| {
                 let builder = wry::WebViewBuilder::new()
                     .with_custom_protocol("qstar".into(), move |_, request| crate::viewer::handle(request, &palette))
+                    .with_initialization_script(crate::viewer::KEYS_SCRIPT)
+                    .with_ipc_handler(move |request| {
+                        let _ = keys_tx.try_send(request.body().clone());
+                    })
                     .with_url(url);
                 gpui_webview::WebView::build(builder, window, cx).expect("failed to create document view")
             });
+            // Tab shortcuts pressed while the viewer has the keyboard.
+            cx.spawn_in(window, async move |this, cx| {
+                while let Ok(stroke) = keys_rx.recv().await {
+                    let Some(stroke) = crate::viewer::passed_key(&stroke) else { continue };
+                    let Ok(keystroke) = Keystroke::parse(stroke) else { continue };
+                    let Ok(handle) = this.update(cx, |this, _| this.focus_handle.clone()) else { break };
+                    // Outside the workspace's update: the shortcut's handler
+                    // updates the workspace itself.
+                    let _ = cx.update(|window, cx| {
+                        handle.focus(window, cx);
+                        window.dispatch_keystroke(keystroke, cx);
+                    });
+                }
+            })
+            .detach();
             Buffer {
                 id,
                 pane: 0,
@@ -1923,7 +1980,7 @@ impl Workspace {
                 path: Some(path),
                 kind: BufferKind::Text(editor),
                 language,
-                dirty: true,
+                dirty: false,
                 tab: detect_indent("", Settings::get(cx).tab_size),
                 doc: None,
                 mtime: None,
@@ -1959,6 +2016,11 @@ impl Workspace {
             window.defer(cx, move |window, cx| {
                 editor.update(cx, |e, cx| e.focus(window, cx));
             });
+        } else {
+            // A viewer or image tab: the window's shortcuts (⌘W, ⌃Tab) still
+            // need somewhere focused to start from.
+            let handle = self.focus_handle.clone();
+            window.defer(cx, move |window, cx| handle.focus(window, cx));
         }
         self.save_tabs(cx);
         if self.tool == Some(Tool::Preview) {
@@ -1971,11 +2033,21 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Drop the minimap and sticky scroll of tabs that are closed or asleep
+    /// (they keep the editor, and all its memory, alive).
+    fn prune_chrome(&self, cx: &App) {
+        self.chrome.borrow_mut().retain(|k, (minimap, _)| {
+            let editor = minimap.read(cx).editor().clone();
+            self.buffers.iter().any(|b| b.id == *k && b.editor() == Some(&editor))
+        });
+    }
+
     fn remove_buffer(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix >= self.buffers.len() {
             return;
         }
         let removed_id = self.buffers[ix].id;
+        self.recovery_forget(removed_id);
         self.ext_persist_bookmarks(removed_id, cx);
         self.dbg_detach(removed_id, cx);
         self.ext_detach(removed_id);
@@ -1983,6 +2055,8 @@ impl Workspace {
         if let Some(doc) = &removed.doc {
             doc.close();
         }
+        self.prune_chrome(cx);
+        memory_glue::release_freed_memory_soon(cx);
         if let (Some(p), BufferKind::Text(_)) = (&removed.path, &removed.kind) {
             self.closed.retain(|c| c != p);
             self.closed.push(p.clone());
@@ -2232,6 +2306,8 @@ impl Workspace {
         }
         if slept > 0 {
             log::info!("slept {slept} idle tab(s)");
+            self.prune_chrome(cx);
+            memory_glue::release_freed_memory_soon(cx);
             // Confirm the editors were actually freed, not just hidden.
             cx.spawn(async move |_, _| {
                 smol::Timer::after(std::time::Duration::from_secs(2)).await;
@@ -3597,11 +3673,13 @@ impl Workspace {
             BufferKind::Text(editor) => Editor::new(editor)
                 .aria_label(format!("Editor, {}", buffer.title()))
                 .context_menu({
-                    let editor = editor.clone();
+                    // Weak: the editor keeps this menu, so a strong handle
+                    // here would keep a closed tab's editor alive for good.
+                    let editor = editor.downgrade();
                     let smart = buffer.doc.is_some();
                     move |menu, _, cx| {
                         use gpui_kit::component::input as i;
-                        let selected = !editor.read(cx).selected_range().is_empty();
+                        let selected = editor.upgrade().is_some_and(|e| !e.read(cx).selected_range().is_empty());
                         menu.menu_with_disabled("Go to Definition", !smart, Box::new(i::GoToDefinition))
                             .menu_with_disabled("Find All References", !smart, Box::new(code_glue::FindReferences))
                             .menu_with_disabled("Rename Symbol…", !smart, Box::new(code_glue::RenameSymbol))
@@ -3775,8 +3853,8 @@ impl Workspace {
         }
         let id = buffer.id;
         let (minimap, pinned) = {
+            self.prune_chrome(cx);
             let mut chrome = self.chrome.borrow_mut();
-            chrome.retain(|k, _| self.buffers.iter().any(|b| b.id == *k && matches!(b.kind, BufferKind::Text(_))));
             let entry = chrome.entry(id).or_insert_with(|| {
                 (cx.new(|cx| crate::minimap::Minimap::new(editor.clone(), cx)), cx.new(|cx| crate::minimap::StickyScroll::new(editor.clone(), cx)))
             });
@@ -4645,7 +4723,7 @@ impl Render for Workspace {
         self.sync_doc_views(cx);
         let theme = cx.theme().clone();
         let (_, chrome_line) = chrome(&theme);
-        let glass = Settings::get(cx).glass;
+        let glass = Settings::get(cx).glass_on();
         let tint = if glass { theme.sidebar } else { Hsla { a: 1.0, ..theme.sidebar } };
         let tool_open = self.tool.is_some();
         let sidebar = self.sidebar_visible;

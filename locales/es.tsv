@@ -659,3 +659,8 @@ Debug: Edit Breakpoint…	Depurar: Editar punto de interrupción…
 Debug: Run to Cursor	Depurar: Ejecutar hasta el cursor
 Debug: Add Watch Expression…	Depurar: Añadir expresión de inspección…
 Debug: Select and Start Debugging	Depurar: Elegir e iniciar la depuración
+QStar didn't close properly last time. It brought back your unsaved changes to {}.	QStar no se cerró bien la última vez. Ha recuperado tus cambios sin guardar en {}.
+QStar didn't close properly last time. It brought back your unsaved changes to {} files.	QStar no se cerró bien la última vez. Ha recuperado tus cambios sin guardar en {} archivos.
+Unsaved changes restored	Cambios sin guardar recuperados
+Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.	El cristal necesita un escritorio que desenfoque las ventanas de detrás, como KDE Plasma en Wayland. Este no lo hace, así que QStar se queda opaco.
+Paste a key first.	Pega primero una clave.

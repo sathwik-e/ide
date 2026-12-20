@@ -156,6 +156,12 @@ USAGE
     exit 0 ;;
   -v|--version) exec "$QSTAR" --version ;;
 esac
+for arg do
+  case "$arg" in
+    -n|--new-window) ;;
+    -?*) echo "qstar: unknown option: $arg (qstar --help lists the options)" >&2; exit 2 ;;
+  esac
+done
 if command -v setsid >/dev/null 2>&1; then
   setsid "$QSTAR" "$@" </dev/null >/dev/null 2>&1 &
 else
@@ -361,6 +367,10 @@ mod tests {
         let run = |args: &[&str]| crate::util::cmd(&target).args(args).current_dir(&dir).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&run(&["-v"]).stdout).trim(), "9.9.9");
         assert!(String::from_utf8_lossy(&run(&["--help"]).stdout).contains("Usage: qstar"));
+        let bogus = run(&["--bogus-flag", "x.txt"]);
+        assert_eq!(bogus.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&bogus.stderr).contains("unknown option: --bogus-flag"), "{bogus:?}");
+        assert!(!log.exists(), "QStar isn't started for a mistyped option");
         assert!(run(&["-n", "a b.txt:3"]).status.success());
         let mut got = String::new();
         for _ in 0..50 {
