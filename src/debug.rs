@@ -48,6 +48,9 @@ pub enum BuildKind {
     Single { output: PathBuf },
     /// `dotnet build`: the program is the `… -> path.dll` it reports.
     Dotnet,
+    /// launch.json's `preLaunchTask` (a shell line); the program is the
+    /// configuration's own.
+    Task { label: String },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +81,8 @@ pub enum Missing {
     Jdtls,
     Tool(&'static str, &'static str),
     Unsupported(String),
+    /// Something about a launch.json configuration, said as is.
+    Config(String),
 }
 
 impl Missing {
@@ -90,6 +95,7 @@ impl Missing {
             Missing::Jdtls => "Debugging Java needs the Eclipse Java language server and Microsoft's java-debug plugin. QStar can download them into its own folder (about 50 MB).".into(),
             Missing::Tool(tool, hint) if tool.starts_with("JDK") => hint.to_string(),
             Missing::Tool(tool, hint) => format!("Debugging needs {tool}. {hint}"),
+            Missing::Config(message) => message.clone(),
             Missing::Unsupported(lang) => format!("QStar can't debug {lang} files yet. Debugging works for Python, JavaScript, TypeScript, Rust, C, C++, Go, C# and Java."),
         }
     }
@@ -569,6 +575,142 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
     }
 }
 
+/// Run `line` in the platform's shell before debugging (a launch.json
+/// `preLaunchTask`).
+pub fn task_build(label: &str, line: &str, cwd: &Path) -> Build {
+    let (program, args) = if cfg!(windows) {
+        (find_tool("pwsh").unwrap_or_else(|| PathBuf::from("powershell")), vec!["-NoProfile".to_string(), "-Command".to_string(), line.to_string()])
+    } else {
+        (PathBuf::from("/bin/sh"), vec!["-c".to_string(), line.to_string()])
+    };
+    Build { program, args, cwd: cwd.to_path_buf(), kind: BuildKind::Task { label: label.to_string() } }
+}
+
+/// netcoredbg for a launch.json `coreclr` configuration (its program built
+/// by a task beforehand).
+fn coreclr_plan(cwd: &Path) -> Result<Plan, Missing> {
+    let netcoredbg = netcoredbg().ok_or(Missing::Netcoredbg)?;
+    Ok(Plan {
+        name: ".NET",
+        adapter_id: "coreclr",
+        adapter: Adapter::Stdio { program: netcoredbg, args: vec!["--interpreter=vscode".into()] },
+        config: json!({ "type": "coreclr", "request": "launch", "cwd": cwd, "console": "internalConsole", "stopAtEntry": false }),
+        build: None,
+        cwd: cwd.to_path_buf(),
+        request: "launch",
+        target: None,
+    })
+}
+
+/// `p` against `folder` when relative.
+fn absolute(folder: &Path, p: &str) -> PathBuf {
+    let p = PathBuf::from(p);
+    if p.is_absolute() { p } else { folder.join(p) }
+}
+
+/// A launch.json configuration (variables already filled in) as a plan:
+/// the debugger QStar would use for that kind of program, with the
+/// configuration's own settings over QStar's. `active` is the focused file
+/// and its language (Java finds the main class from it).
+pub fn plan_from_launch(config: &Value, folder: &Path, active: Option<(&Path, &str)>) -> Result<Plan, Missing> {
+    let name = config["name"].as_str().unwrap_or("launch.json").to_string();
+    let ty = config["type"].as_str().unwrap_or("");
+    let request = if config["request"].as_str() == Some("attach") { "attach" } else { "launch" };
+    let program = config["program"].as_str().filter(|p| !p.is_empty()).map(|p| absolute(folder, p));
+    let cwd = config["cwd"].as_str().filter(|c| !c.is_empty()).map(|c| absolute(folder, c)).unwrap_or_else(|| folder.to_path_buf());
+    let (mut plan, adapter_type) = match ty {
+        "python" | "debugpy" => (plan(&program.clone().unwrap_or_else(|| folder.join("__main__.py")), "python", Some(folder))?, "python"),
+        "node" | "pwa-node" => (plan(&program.clone().unwrap_or_else(|| folder.join("index.js")), "javascript", Some(folder))?, "pwa-node"),
+        "go" => {
+            let file = program.clone().map(|p| if p.is_dir() { p.join("main.go") } else { p }).unwrap_or_else(|| folder.join("main.go"));
+            (plan(&file, "go", Some(folder))?, "go")
+        }
+        "lldb" | "lldb-dap" | "codelldb" | "cppdbg" | "rust-lldb" => {
+            if request == "attach" {
+                let pid = config["pid"]
+                    .as_u64()
+                    .or_else(|| config["processId"].as_u64())
+                    .or_else(|| config["pid"].as_str().or(config["processId"].as_str()).and_then(|p| p.trim().parse().ok()))
+                    .ok_or_else(|| Missing::Config(format!("\u{201c}{name}\u{201d} attaches, but gives no process id (pid).")))?;
+                (attach_plan(pid as u32, &name, &cwd, None)?, "lldb-dap")
+            } else {
+                let program = program.clone().ok_or_else(|| Missing::Config(format!("\u{201c}{name}\u{201d} gives no program to launch.")))?;
+                let args: Vec<String> = config["args"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                (launch_plan(&program, &args, &cwd, None)?, "lldb-dap")
+            }
+        }
+        "coreclr" => (coreclr_plan(&cwd)?, "coreclr"),
+        "java" => match active {
+            Some((file, "java")) => (plan(file, "java", Some(folder))?, "java"),
+            _ => return Err(Missing::Config(format!("Open the Java file with main, then start \u{201c}{name}\u{201d}."))),
+        },
+        "" => return Err(Missing::Config(format!("\u{201c}{name}\u{201d} in launch.json has no type."))),
+        other => {
+            return Err(Missing::Config(format!(
+                "QStar can't run \u{201c}{name}\u{201d}: launch configurations of type \u{201c}{other}\u{201d} aren't supported yet. It runs python, node, lldb, codelldb, cppdbg, go, coreclr and java ones."
+            )));
+        }
+    };
+    let user = config.as_object().cloned().unwrap_or_default();
+    let mut merged = plan.config.as_object().cloned().unwrap_or_default();
+    for (k, v) in &user {
+        if !matches!(k.as_str(), "type" | "preLaunchTask" | "postDebugTask" | "presentation" | "internalConsoleOptions" | "serverReadyAction") {
+            merged.insert(k.clone(), v.clone());
+        }
+    }
+    merged.insert("type".into(), json!(adapter_type));
+    merged.insert("request".into(), json!(request));
+    merged.insert("cwd".into(), json!(cwd));
+    match adapter_type {
+        // QStar shows the program's output in its debug console.
+        "python" | "pwa-node" => {
+            merged.insert("console".into(), json!("internalConsole"));
+            if !user.contains_key("program") {
+                merged.remove("program");
+            }
+            if request == "attach" {
+                merged.remove("python");
+                merged.remove("runtimeExecutable");
+            }
+        }
+        "lldb-dap" => {
+            if let Some(stop) = user.get("stopAtEntry") {
+                merged.insert("stopOnEntry".into(), stop.clone());
+            }
+            // codelldb's env is an object, cppdbg's an array of {name, value};
+            // lldb-dap takes "NAME=value" strings.
+            let env: Vec<String> = match user.get("env").or(user.get("environment")) {
+                Some(Value::Object(m)) => m.iter().map(|(k, v)| format!("{k}={}", v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))).collect(),
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .filter_map(|e| match e {
+                        Value::String(s) => Some(s.clone()),
+                        Value::Object(o) => Some(format!("{}={}", o.get("name")?.as_str()?, o.get("value").and_then(Value::as_str).unwrap_or(""))),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            merged.remove("environment");
+            if env.is_empty() {
+                merged.remove("env");
+            } else {
+                merged.insert("env".into(), json!(env));
+            }
+            if let Some(p) = &program {
+                merged.insert("program".into(), json!(p));
+            }
+        }
+        _ => {}
+    }
+    plan.config = Value::Object(merged);
+    plan.request = request;
+    plan.cwd = cwd;
+    plan.build = None;
+    plan.target = Some(name);
+    Ok(plan)
+}
+
 fn lldb_missing() -> Missing {
     if cfg!(target_os = "macos") {
         Missing::Tool("lldb-dap", "Install the Xcode Command Line Tools: xcode-select --install")
@@ -638,7 +780,14 @@ pub fn run_build(build: &Build, log: &smol::channel::Sender<String>) -> Result<P
     {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = log.try_send(format!("$ {} {}", build.program.file_name().unwrap_or_default().to_string_lossy(), build.args.join(" ")));
+    match &build.kind {
+        BuildKind::Task { label } => {
+            let _ = log.try_send(format!("> {label}: {}", build.args.last().cloned().unwrap_or_default()));
+        }
+        _ => {
+            let _ = log.try_send(format!("$ {} {}", build.program.file_name().unwrap_or_default().to_string_lossy(), build.args.join(" ")));
+        }
+    }
     let mut command = crate::util::cmd(&build.program);
     if matches!(build.kind, BuildKind::Dotnet) {
         // .NET's first run would make an HTTPS certificate (a keychain
@@ -676,7 +825,7 @@ pub fn run_build(build: &Build, log: &smol::channel::Sender<String>) -> Result<P
                     stdout.push('\n');
                     let _ = log.try_send(line);
                 }
-                BuildKind::Single { .. } => {
+                BuildKind::Single { .. } | BuildKind::Task { .. } => {
                     let _ = log.try_send(line);
                 }
             }
@@ -685,9 +834,13 @@ pub fn run_build(build: &Build, log: &smol::channel::Sender<String>) -> Result<P
     let status = child.wait().map_err(|e| e.to_string())?;
     let _ = errors.join();
     if !status.success() {
+        if let BuildKind::Task { label } = &build.kind {
+            return Err(format!("The task \u{201c}{label}\u{201d} failed ({status}), so debugging didn't start."));
+        }
         return Err("The build failed. Fix the errors above and start again.".into());
     }
     match &build.kind {
+        BuildKind::Task { .. } => Ok(PathBuf::new()),
         BuildKind::Single { output } => Ok(output.clone()),
         BuildKind::Cargo { file } => cargo_executable(&stdout, file)
             .ok_or_else(|| "The build produced no program to run (is this a library? Open the file with main).".to_string()),

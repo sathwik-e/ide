@@ -32,6 +32,7 @@ use super::{BottomTab, Workspace};
 use crate::{
     dap::{self, Incoming},
     debug::{self, Adapter, Missing, Plan},
+    settings::BreakpointMeta,
 };
 
 actions!(
@@ -47,6 +48,12 @@ actions!(
         ToggleBreakpoint,
         RemoveAllBreakpoints,
         ShowDebug,
+        AddConditionalBreakpoint,
+        AddLogpoint,
+        EditBreakpoint,
+        RunToCursor,
+        AddWatch,
+        SelectAndStartDebugging,
     ]
 );
 
@@ -75,10 +82,56 @@ pub fn commands() -> Vec<(&'static str, Option<&'static str>, Box<dyn Action>)> 
         ("Debug: Toggle Breakpoint", Some("f9"), Box::new(ToggleBreakpoint)),
         ("Debug: Remove All Breakpoints", None, Box::new(RemoveAllBreakpoints)),
         ("Debug: Show Panel", None, Box::new(ShowDebug)),
+        ("Debug: Add Conditional Breakpoint…", None, Box::new(AddConditionalBreakpoint)),
+        ("Debug: Add Logpoint…", None, Box::new(AddLogpoint)),
+        ("Debug: Edit Breakpoint…", None, Box::new(EditBreakpoint)),
+        ("Debug: Run to Cursor", None, Box::new(RunToCursor)),
+        ("Debug: Add Watch Expression…", None, Box::new(AddWatch)),
+        ("Debug: Select and Start Debugging", None, Box::new(SelectAndStartDebugging)),
     ]
 }
 
 const BREAKPOINT: u32 = 0xe5484d;
+/// A breakpoint with a condition or hit count.
+const CONDITIONAL: u32 = 0xd0559f;
+/// A logpoint: logs instead of pausing.
+const LOGPOINT: u32 = 0x4c9fd6;
+
+/// One of a breakpoint's settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BpSetting {
+    Condition,
+    Hit,
+    Log,
+}
+
+/// A breakpoint: its 1-based line and settings.
+pub type Bp = (u32, BreakpointMeta);
+
+fn bp_color(meta: &BreakpointMeta) -> Hsla {
+    rgb(if meta.log.is_some() {
+        LOGPOINT
+    } else if meta.condition.is_some() || meta.hit.is_some() {
+        CONDITIONAL
+    } else {
+        BREAKPOINT
+    }).into()
+}
+
+/// How a breakpoint's settings read in the Breakpoints list.
+pub fn bp_summary(meta: &BreakpointMeta) -> String {
+    let mut parts = Vec::new();
+    if let Some(c) = &meta.condition {
+        parts.push(crate::i18n::tr("when {}").replacen("{}", c, 1));
+    }
+    if let Some(h) = &meta.hit {
+        parts.push(crate::i18n::tr("hit {}").replacen("{}", h, 1));
+    }
+    if let Some(l) = &meta.log {
+        parts.push(crate::i18n::tr("log {}").replacen("{}", l, 1));
+    }
+    parts.join(" · ")
+}
 const EXEC: u32 = 0xf5a524;
 /// Console lines kept.
 const CONSOLE_LIMIT: usize = 5000;
@@ -95,6 +148,8 @@ pub enum LineKind {
 /// Per text buffer: breakpoint dots and the current-line marks.
 pub struct Marks {
     bp: GutterDecorationCollection,
+    /// Each dot's settings, in the dots' order.
+    meta: Vec<BreakpointMeta>,
     exec_gutter: GutterDecorationCollection,
     exec_line: RangeDecorationCollection,
 }
@@ -157,6 +212,11 @@ pub struct Session {
     port: Option<u16>,
     /// Bumped on each stop, so late replies for an old stop are dropped.
     stop_gen: u64,
+    /// Run to Cursor's one-time stop, until the program next stops.
+    run_to: Option<(PathBuf, u32)>,
+    /// Watch expressions' values at this stop: (value, children reference)
+    /// or the error.
+    pub watch: HashMap<String, Result<(String, i64), String>>,
 }
 
 impl Drop for Session {
@@ -239,6 +299,7 @@ impl Workspace {
         let marks = editor.update(cx, |e, cx| {
             let marks = Marks {
                 bp: e.create_gutter_decorations_collection(Vec::new(), cx),
+                meta: Vec::new(),
                 exec_gutter: e.create_gutter_decorations_collection(Vec::new(), cx),
                 exec_line: e.create_range_decorations_collection(Vec::new(), cx),
             };
@@ -254,9 +315,9 @@ impl Workspace {
             marks
         });
         self.debug.marks.insert(id, marks);
-        let saved = path.and_then(|p| self.session.borrow().breakpoints.get(p).cloned());
-        if let Some(lines) = saved {
-            self.dbg_set_marks(id, &lines, cx);
+        let saved = path.map(|p| self.dbg_stored(p)).filter(|b| !b.is_empty());
+        if let Some(bps) = saved {
+            self.dbg_set_marks(id, &bps, cx);
         }
     }
 
@@ -265,88 +326,166 @@ impl Workspace {
         if let Some(path) = self.buffers.iter().find(|b| b.id == id).and_then(|b| b.path.clone())
             && self.debug.marks.contains_key(&id)
         {
-            let lines = self.dbg_editor_lines(id, cx);
-            self.dbg_store(path, lines);
+            let bps = self.dbg_editor_bps(id, cx);
+            self.dbg_store(path, bps);
         }
         self.debug.marks.remove(&id);
     }
 
+    /// `path`'s breakpoints as last stored.
+    fn dbg_stored(&self, path: &Path) -> Vec<Bp> {
+        let session = self.session.borrow();
+        let meta = session.breakpoint_meta.get(path);
+        session
+            .breakpoints
+            .get(path)
+            .map(|lines| lines.iter().map(|l| (*l, meta.and_then(|m| m.get(l)).cloned().unwrap_or_default())).collect())
+            .unwrap_or_default()
+    }
+
     /// Remember `path`'s breakpoints in the session shared by all windows
     /// (one file at a time, so windows don't overwrite each other).
-    fn dbg_store(&mut self, path: PathBuf, lines: Vec<u32>) {
+    fn dbg_store(&mut self, path: PathBuf, bps: Vec<Bp>) {
+        let lines: Vec<u32> = bps.iter().map(|b| b.0).collect();
+        let meta: BTreeMap<u32, BreakpointMeta> = bps.into_iter().filter(|b| !b.1.is_plain()).collect();
         let mut session = self.session.borrow_mut();
-        let changed = if lines.is_empty() {
+        let mut changed = if lines.is_empty() {
             session.breakpoints.remove(&path).is_some()
         } else {
-            session.breakpoints.insert(path, lines.clone()) != Some(lines)
+            session.breakpoints.insert(path.clone(), lines.clone()) != Some(lines)
+        };
+        changed |= if meta.is_empty() {
+            session.breakpoint_meta.remove(&path).is_some()
+        } else {
+            session.breakpoint_meta.insert(path, meta.clone()) != Some(meta)
         };
         if changed {
             session.save();
         }
     }
 
-    fn dbg_editor_lines(&self, id: u64, cx: &App) -> Vec<u32> {
+    /// An open editor's breakpoints, where its dots are now (they follow
+    /// edits, and each keeps its settings).
+    fn dbg_editor_bps(&self, id: u64, cx: &App) -> Vec<Bp> {
         let (Some(marks), Some(editor)) = (self.debug.marks.get(&id), self.buffers.iter().find(|b| b.id == id).and_then(|b| b.editor())) else {
             return Vec::new();
         };
         let text = editor.read(cx).text();
-        let mut lines: Vec<u32> = marks
+        let mut bps: Vec<Bp> = marks
             .bp
             .get_ranges(cx)
             .into_iter()
-            .map(|r| text.offset_to_point(r.start.min(text.len())).row as u32 + 1)
+            .enumerate()
+            .map(|(i, r)| (text.offset_to_point(r.start.min(text.len())).row as u32 + 1, marks.meta.get(i).cloned().unwrap_or_default()))
             .collect();
-        lines.sort_unstable();
-        lines.dedup();
-        lines
+        // Dots never pass each other; two that met on one line (the lines
+        // between them deleted) become one, keeping any settings.
+        bps.sort_by_key(|b| b.0);
+        let mut out: Vec<Bp> = Vec::with_capacity(bps.len());
+        for bp in bps {
+            match out.last_mut() {
+                Some(last) if last.0 == bp.0 => {
+                    if last.1.is_plain() {
+                        last.1 = bp.1;
+                    }
+                }
+                _ => out.push(bp),
+            }
+        }
+        out
     }
 
-    fn dbg_set_marks(&mut self, id: u64, lines: &[u32], cx: &mut Context<Self>) {
+    fn dbg_set_marks(&mut self, id: u64, bps: &[Bp], cx: &mut Context<Self>) {
         let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
         let Some(editor) = b.editor().cloned() else { return };
         let path = b.path.clone();
         let text = editor.read(cx).text().clone();
-        let color: Hsla = rgb(BREAKPOINT).into();
         let active = self.debug.session.is_some();
-        let marks: Vec<GutterDecoration> = lines
+        let mut kept: Vec<Bp> = bps.iter().filter(|b| b.0 >= 1 && (b.0 as usize) <= text.lines_len()).cloned().collect();
+        kept.sort_by_key(|b| b.0);
+        kept.dedup_by_key(|b| b.0);
+        let marks: Vec<GutterDecoration> = kept
             .iter()
-            .filter(|l| **l >= 1 && (**l as usize) <= text.lines_len())
-            .map(|l| {
+            .map(|(l, meta)| {
                 let start = text.line_start_offset(*l as usize - 1);
                 let end = (start + 1).min(text.len()).max(start);
                 let unverified = active && path.as_ref().is_some_and(|p| self.debug.unverified.contains(&(p.clone(), *l)));
-                let mark = GutterDecoration::new(start..end).with_color(color);
+                let mark = GutterDecoration::new(start..end).with_color(bp_color(meta));
                 if unverified { mark.with_ring() } else { mark.with_dot() }
             })
             .collect();
-        if let Some(m) = self.debug.marks.get(&id) {
+        if let Some(m) = self.debug.marks.get_mut(&id) {
             m.bp.set(marks, cx);
+            m.meta = kept.into_iter().map(|b| b.1).collect();
         }
         cx.notify();
     }
 
-    /// Breakpoint lines for `path`: from its editor if open, else stored.
-    pub(super) fn dbg_lines(&self, path: &Path, cx: &App) -> Vec<u32> {
-        match self.buffers.iter().find(|b| b.path.as_deref() == Some(path) && self.debug.marks.contains_key(&b.id)) {
-            Some(b) if b.editor().is_some() => self.dbg_editor_lines(b.id, cx),
-            _ => self.session.borrow().breakpoints.get(path).cloned().unwrap_or_default(),
+    /// The open editor showing `path` with breakpoint marks, if any.
+    fn dbg_editor_for(&self, path: &Path) -> Option<u64> {
+        self.buffers
+            .iter()
+            .find(|b| b.path.as_deref() == Some(path) && self.debug.marks.contains_key(&b.id) && b.editor().is_some())
+            .map(|b| b.id)
+    }
+
+    /// `path`'s breakpoints: from its editor if open, else stored.
+    pub(super) fn dbg_bps(&self, path: &Path, cx: &App) -> Vec<Bp> {
+        match self.dbg_editor_for(path) {
+            Some(id) => self.dbg_editor_bps(id, cx),
+            None => self.dbg_stored(path),
         }
     }
 
-    /// Every file with breakpoints and their lines.
-    fn dbg_all(&self, cx: &App) -> BTreeMap<PathBuf, Vec<u32>> {
-        let mut all = self.session.borrow().breakpoints.clone();
+    /// Breakpoint lines for `path`.
+    pub(super) fn dbg_lines(&self, path: &Path, cx: &App) -> Vec<u32> {
+        self.dbg_bps(path, cx).into_iter().map(|b| b.0).collect()
+    }
+
+    /// Every file with breakpoints, and its breakpoints.
+    fn dbg_all(&self, cx: &App) -> BTreeMap<PathBuf, Vec<Bp>> {
+        let mut all: BTreeMap<PathBuf, Vec<Bp>> = self.session.borrow().breakpoints.keys().map(|p| (p.clone(), self.dbg_stored(p))).collect();
         for b in &self.buffers {
             if let (Some(path), true) = (&b.path, self.debug.marks.contains_key(&b.id)) {
-                let lines = self.dbg_editor_lines(b.id, cx);
-                if lines.is_empty() {
+                let bps = self.dbg_editor_bps(b.id, cx);
+                if bps.is_empty() {
                     all.remove(path);
                 } else {
-                    all.insert(path.clone(), lines);
+                    all.insert(path.clone(), bps);
                 }
             }
         }
         all
+    }
+
+    /// Add, change or remove the breakpoint on `path`'s 1-based `line`:
+    /// `change` gets its settings (None: no breakpoint there) and returns
+    /// the new ones (None: remove it).
+    pub(super) fn dbg_modify(&mut self, path: &Path, line: u32, change: impl FnOnce(Option<BreakpointMeta>) -> Option<BreakpointMeta>, cx: &mut Context<Self>) {
+        let id = self.dbg_editor_for(path);
+        let mut bps = match id {
+            Some(id) => self.dbg_editor_bps(id, cx),
+            None => self.dbg_stored(path),
+        };
+        let pos = bps.iter().position(|b| b.0 == line);
+        match (pos, change(pos.map(|p| bps[p].1.clone()))) {
+            (Some(p), Some(meta)) => bps[p].1 = meta,
+            (Some(p), None) => {
+                bps.remove(p);
+            }
+            (None, Some(meta)) => {
+                bps.push((line, meta));
+                bps.sort_by_key(|b| b.0);
+            }
+            (None, None) => return,
+        }
+        self.debug.unverified.remove(&(path.to_path_buf(), line));
+        if let Some(id) = id {
+            self.dbg_set_marks(id, &bps, cx);
+        }
+        self.dbg_store(path.to_path_buf(), bps);
+        self.dbg_send_breakpoints(path, cx);
+        cx.notify();
     }
 
     /// F9 or a click in the gutter's dot lane.
@@ -356,18 +495,18 @@ impl Workspace {
         if !debug::supports(&b.language) {
             return;
         }
-        let line = line0 + 1;
-        let mut lines = self.dbg_editor_lines(id, cx);
-        if let Some(pos) = lines.iter().position(|l| *l == line) {
-            lines.remove(pos);
-        } else {
-            lines.push(line);
-            lines.sort_unstable();
+        self.dbg_modify(&path, line0 + 1, |old| if old.is_some() { None } else { Some(BreakpointMeta::default()) }, cx);
+    }
+
+    /// The focused file and the cursor's 1-based line, where it can have
+    /// breakpoints.
+    fn dbg_cursor(&self, cx: &App) -> Option<(PathBuf, u32)> {
+        let b = self.active.and_then(|ix| self.buffers.get(ix))?;
+        if !debug::supports(&b.language) {
+            return None;
         }
-        self.debug.unverified.remove(&(path.clone(), line));
-        self.dbg_set_marks(id, &lines, cx);
-        self.dbg_store(path.clone(), lines);
-        self.dbg_send_breakpoints(&path, cx);
+        let line = b.editor()?.read(cx).cursor_position().line + 1;
+        Some((b.path.clone()?, line))
     }
 
     fn dbg_toggle_at_cursor(&mut self, cx: &mut Context<Self>) {
@@ -388,6 +527,7 @@ impl Workspace {
         {
             let mut session = self.session.borrow_mut();
             session.breakpoints.clear();
+            session.breakpoint_meta.clear();
             session.save();
         }
         for f in files {
@@ -400,10 +540,24 @@ impl Workspace {
     pub(super) fn dbg_saved(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(path) = self.buffers.iter().find(|b| b.id == id).and_then(|b| b.path.clone()) else { return };
         if self.debug.marks.contains_key(&id) {
-            let lines = self.dbg_editor_lines(id, cx);
-            self.dbg_store(path.clone(), lines);
+            let bps = self.dbg_editor_bps(id, cx);
+            self.dbg_store(path.clone(), bps);
         }
         self.dbg_send_breakpoints(&path, cx);
+    }
+
+    /// `path`'s breakpoints as the adapter should have them: with a Run to
+    /// Cursor stop added while one is pending.
+    fn dbg_bps_to_send(&self, path: &Path, cx: &App) -> Vec<Bp> {
+        let mut bps = self.dbg_bps(path, cx);
+        if let Some((p, line)) = self.debug.session.as_ref().and_then(|s| s.run_to.clone())
+            && p == path
+            && !bps.iter().any(|b| b.0 == line)
+        {
+            bps.push((line, BreakpointMeta::default()));
+            bps.sort_by_key(|b| b.0);
+        }
+        bps
     }
 
     /// Tell every connection of the running session about `path`'s breakpoints.
@@ -413,16 +567,65 @@ impl Workspace {
         if clients.is_empty() {
             return;
         }
-        let lines = self.dbg_lines(path, cx);
+        let bps = self.dbg_bps_to_send(path, cx);
         for client in clients {
-            self.dbg_set_breakpoints_on(&client, path.to_path_buf(), lines.clone(), cx);
+            self.dbg_set_breakpoints_on(&client, path.to_path_buf(), bps.clone(), cx);
         }
     }
 
-    fn dbg_set_breakpoints_on(&mut self, client: &Arc<dap::Client>, path: PathBuf, lines: Vec<u32>, cx: &mut Context<Self>) -> smol::channel::Receiver<dap::Reply> {
+    /// The `setBreakpoints` entries for `bps`, with only the settings the
+    /// adapter says it supports; the others are named in `unsupported`.
+    fn dbg_breakpoint_args(caps: &Value, bps: &[Bp], unsupported: &mut Vec<&'static str>) -> Vec<Value> {
+        let can = |key: &str| caps[key].as_bool().unwrap_or(false);
+        bps.iter()
+            .filter_map(|(line, meta)| {
+                let mut bp = json!({ "line": line });
+                if let Some(c) = &meta.condition {
+                    if can("supportsConditionalBreakpoints") {
+                        bp["condition"] = json!(c);
+                    } else {
+                        unsupported.push("conditions");
+                    }
+                }
+                if let Some(h) = &meta.hit {
+                    if can("supportsHitConditionalBreakpoints") {
+                        bp["hitCondition"] = json!(h);
+                    } else {
+                        unsupported.push("hit counts");
+                    }
+                }
+                if let Some(m) = &meta.log {
+                    if can("supportsLogPoints") {
+                        bp["logMessage"] = json!(m);
+                    } else {
+                        // Never pause where only a log line was asked for.
+                        unsupported.push("logpoints");
+                        return None;
+                    }
+                }
+                Some(bp)
+            })
+            .collect()
+    }
+
+    fn dbg_set_breakpoints_on(&mut self, client: &Arc<dap::Client>, path: PathBuf, bps: Vec<Bp>, cx: &mut Context<Self>) -> smol::channel::Receiver<dap::Reply> {
+        let caps = self.debug.session.as_ref().and_then(|s| s.caps.get(&client.id)).cloned().unwrap_or(Value::Null);
+        let mut unsupported = Vec::new();
+        let breakpoints = Self::dbg_breakpoint_args(&caps, &bps, &mut unsupported);
+        unsupported.sort_unstable();
+        unsupported.dedup();
+        if !unsupported.is_empty() {
+            let adapter = self.debug.session.as_ref().map(|s| s.name).unwrap_or("This debugger");
+            let note = format!("{adapter} doesn't support breakpoint {}; those settings are left out.", unsupported.join(", "));
+            if self.debug.console.last().is_none_or(|(_, t)| *t != note) {
+                self.dbg_log(LineKind::Err, &note);
+            }
+        }
+        // The lines actually sent, in the order the reply lists them.
+        let lines: Vec<u32> = breakpoints.iter().filter_map(|b| b["line"].as_u64().map(|l| l as u32)).collect();
         let args = json!({
             "source": { "path": path, "name": path.file_name().map(|n| n.to_string_lossy().to_string()) },
-            "breakpoints": lines.iter().map(|l| json!({ "line": l })).collect::<Vec<_>>(),
+            "breakpoints": breakpoints,
             "lines": lines,
             "sourceModified": false,
         });
@@ -454,9 +657,243 @@ impl Workspace {
     }
 
     fn dbg_refresh_marks(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if let Some(id) = self.buffers.iter().find(|b| b.path.as_deref() == Some(path) && self.debug.marks.contains_key(&b.id)).map(|b| b.id) {
-            let lines = self.dbg_editor_lines(id, cx);
-            self.dbg_set_marks(id, &lines, cx);
+        if let Some(id) = self.dbg_editor_for(path) {
+            let bps = self.dbg_editor_bps(id, cx);
+            self.dbg_set_marks(id, &bps, cx);
+        }
+    }
+
+    // ------------------------------------------- breakpoint settings
+
+    /// "Debug: Edit Breakpoint…" on the cursor's line (adding one there if
+    /// there's none), or a row's pencil in the Breakpoints list.
+    pub(super) fn dbg_edit_breakpoint(&mut self, path: PathBuf, line: u32, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::i18n::tr;
+        let meta = self.dbg_bps(&path, cx).into_iter().find(|b| b.0 == line).map(|b| b.1).unwrap_or_default();
+        let show = |v: &Option<String>| v.clone().unwrap_or_else(|| tr("none").to_string());
+        let items = vec![
+            (format!("{}: {}", tr("Condition"), show(&meta.condition)), "condition".to_string()),
+            (format!("{}: {}", tr("Hit Count"), show(&meta.hit)), "hit".to_string()),
+            (format!("{}: {}", tr("Log Message"), show(&meta.log)), "log".to_string()),
+            (tr("Remove Breakpoint").to_string(), "remove".to_string()),
+        ];
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let prompt = crate::palette::Prompt {
+            placeholder: tr("Breakpoint at {} line {}").replacen("{}", &name, 1).replacen("{}", &line.to_string(), 1),
+            icon: Some(Lucide::Pencil),
+            ..Default::default()
+        };
+        self.ask_with(
+            prompt,
+            items,
+            move |this, answer, window, cx| {
+                if let super::prompt_glue::Answer::Picked(v) = answer {
+                    match v.as_str() {
+                        "remove" => this.dbg_modify(&path, line, |_| None, cx),
+                        "condition" => this.dbg_ask_setting(path, line, BpSetting::Condition, window, cx),
+                        "hit" => this.dbg_ask_setting(path, line, BpSetting::Hit, window, cx),
+                        _ => this.dbg_ask_setting(path, line, BpSetting::Log, window, cx),
+                    }
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Ask for one of a breakpoint's settings; empty clears it. A
+    /// breakpoint is added on that line if there's none.
+    pub(super) fn dbg_ask_setting(&mut self, path: PathBuf, line: u32, which: BpSetting, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::i18n::tr;
+        let meta = self.dbg_bps(&path, cx).into_iter().find(|b| b.0 == line).map(|b| b.1).unwrap_or_default();
+        let (current, placeholder) = match which {
+            BpSetting::Condition => (meta.condition, tr("Pause only when this is true, e.g. i == 3")),
+            BpSetting::Hit => (meta.hit, tr("Pause on this hit, e.g. 3, or >= 5 where the debugger allows it")),
+            BpSetting::Log => (meta.log, tr("Log this instead of pausing; {name} shows a value")),
+        };
+        let prompt = crate::palette::Prompt {
+            placeholder: placeholder.to_string(),
+            empty_hint: tr("Press Enter to save; leave it empty to clear it").to_string(),
+            free_text: true,
+            initial: current.unwrap_or_default(),
+            icon: Some(Lucide::Pencil),
+            typed_verb: Some(tr("Set").to_string()),
+        };
+        self.ask_with(
+            prompt,
+            Vec::new(),
+            move |this, answer, _, cx| {
+                let (super::prompt_glue::Answer::Typed(text) | super::prompt_glue::Answer::Picked(text)) = answer;
+                let value = Some(text.trim().to_string()).filter(|t| !t.is_empty());
+                this.dbg_set_setting(&path, line, which, value, cx);
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Set one setting of the breakpoint on `line` (adding the breakpoint).
+    pub(super) fn dbg_set_setting(&mut self, path: &Path, line: u32, which: BpSetting, value: Option<String>, cx: &mut Context<Self>) {
+        self.dbg_modify(
+            path,
+            line,
+            move |old| {
+                let mut meta = old.unwrap_or_default();
+                match which {
+                    BpSetting::Condition => meta.condition = value,
+                    BpSetting::Hit => meta.hit = value,
+                    BpSetting::Log => meta.log = value,
+                }
+                Some(meta)
+            },
+            cx,
+        );
+    }
+
+    fn dbg_setting_at_cursor(&mut self, which: Option<BpSetting>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((path, line)) = self.dbg_cursor(cx) else {
+            window.push_notification(crate::i18n::tr("Put the cursor on a line of a file QStar can debug."), cx);
+            return;
+        };
+        match which {
+            Some(which) => self.dbg_ask_setting(path, line, which, window, cx),
+            None => self.dbg_edit_breakpoint(path, line, window, cx),
+        }
+    }
+
+    // ------------------------------------------------------- run to cursor
+
+    /// Continue until the cursor's line (once; breakpoints on the way still
+    /// stop it).
+    pub(super) fn dbg_run_to_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paused = self.debug.session.as_ref().is_some_and(|s| matches!(s.status, Status::Paused(_)));
+        if !paused {
+            let message = if self.debug.session.is_some() { "Run to Cursor works while the program is paused." } else { "Start debugging (F5) and pause first, then Run to Cursor." };
+            window.push_notification(crate::i18n::tr(message), cx);
+            return;
+        }
+        let Some((path, line)) = self.dbg_cursor(cx) else {
+            window.push_notification(crate::i18n::tr("Put the cursor on a line of a file QStar can debug."), cx);
+            return;
+        };
+        if let Some(s) = self.debug.session.as_mut() {
+            s.run_to = Some((path.clone(), line));
+        }
+        // The adapter handles requests in order: the stop is in place
+        // before it continues.
+        self.dbg_send_breakpoints(&path, cx);
+        self.dbg_command("continue", window, cx);
+    }
+
+    /// Take Run to Cursor's stop away again (the program stopped, wherever).
+    fn dbg_clear_run_to(&mut self, cx: &mut Context<Self>) {
+        let Some((path, line)) = self.debug.session.as_mut().and_then(|s| s.run_to.take()) else { return };
+        if !self.dbg_bps(&path, cx).iter().any(|b| b.0 == line) {
+            self.debug.unverified.remove(&(path.clone(), line));
+        }
+        self.dbg_send_breakpoints(&path, cx);
+    }
+
+    // -------------------------------------------------------------- watch
+
+    pub(super) fn dbg_watches(&self) -> Vec<String> {
+        self.session.borrow().watches.clone()
+    }
+
+    pub(super) fn dbg_add_watch(&mut self, expression: &str, cx: &mut Context<Self>) {
+        let expression = expression.trim().to_string();
+        if expression.is_empty() {
+            return;
+        }
+        {
+            let mut session = self.session.borrow_mut();
+            if !session.watches.contains(&expression) {
+                session.watches.push(expression);
+                session.save();
+            }
+        }
+        self.dbg_eval_watches(cx);
+        cx.notify();
+    }
+
+    pub(super) fn dbg_remove_watch(&mut self, expression: &str, cx: &mut Context<Self>) {
+        {
+            let mut session = self.session.borrow_mut();
+            session.watches.retain(|w| w != expression);
+            session.save();
+        }
+        if let Some(s) = self.debug.session.as_mut() {
+            s.watch.remove(expression);
+        }
+        cx.notify();
+    }
+
+    /// Ask for an expression to watch: the selection or the word at the
+    /// cursor to start with.
+    pub(super) fn dbg_ask_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::i18n::tr;
+        let initial = self
+            .active_editor()
+            .map(|e| {
+                let e = e.read(cx);
+                let text = e.value().to_string();
+                let sel = e.selected_range();
+                if sel.start < sel.end && sel.end <= text.len() && text.is_char_boundary(sel.start) && text.is_char_boundary(sel.end) {
+                    text[sel.clone()].to_string()
+                } else {
+                    crate::edit_ops::word_at(&text, sel.start).map(|r| text[r].to_string()).unwrap_or_default()
+                }
+            })
+            .filter(|t| !t.contains('\n'))
+            .unwrap_or_default();
+        let prompt = crate::palette::Prompt {
+            placeholder: tr("Expression to watch").to_string(),
+            empty_hint: tr("Its value shows in the Watch list each time the program pauses").to_string(),
+            free_text: true,
+            initial,
+            icon: Some(Lucide::Eye),
+            typed_verb: Some(tr("Watch").to_string()),
+        };
+        self.ask_with(
+            prompt,
+            Vec::new(),
+            |this, answer, _, cx| {
+                let (super::prompt_glue::Answer::Typed(text) | super::prompt_glue::Answer::Picked(text)) = answer;
+                this.dbg_add_watch(&text, cx);
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Evaluate every watch in the selected frame (while paused).
+    fn dbg_eval_watches(&mut self, cx: &mut Context<Self>) {
+        let watches = self.dbg_watches();
+        let Some(s) = self.debug.session.as_ref() else { return };
+        if !matches!(s.status, Status::Paused(_)) {
+            return;
+        }
+        let (Some(client), Some(frame)) = (s.active.clone(), s.frame) else { return };
+        let stop_gen = s.stop_gen;
+        for expression in watches {
+            let rx = client.request("evaluate", json!({ "expression": expression, "frameId": frame, "context": "watch" }));
+            cx.spawn(async move |this, cx| {
+                let value = match rx.recv().await {
+                    Ok(Ok(body)) => Ok((body["result"].as_str().unwrap_or_default().to_string(), body["variablesReference"].as_i64().unwrap_or(0))),
+                    Ok(Err(err)) => Err(err),
+                    Err(_) => return,
+                };
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(s) = this.debug.session.as_mut()
+                        && s.stop_gen == stop_gen
+                        && s.frame == Some(frame)
+                    {
+                        s.watch.insert(expression, value);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
     }
 
@@ -514,8 +951,197 @@ impl Workspace {
         }
     }
 
-    /// Debug the focused file.
+    /// F5: the folder's launch.json configuration (the one picked last, or
+    /// the first) when it has one, else the focused file.
     pub(super) fn dbg_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(root) = self.root(cx) {
+            match crate::launch::launch_configs(&root) {
+                Err(err) => {
+                    self.dbg_show_panel(window, cx);
+                    self.dbg_log(LineKind::Err, &err);
+                    cx.notify();
+                    return;
+                }
+                Ok(configs) if !configs.is_empty() => {
+                    let choice = self.session.borrow().launch_choice.get(&root.to_string_lossy().to_string()).cloned();
+                    match choice.as_deref() {
+                        Some("") => {}
+                        Some(name) if configs.iter().any(|c| c.name == name) => {
+                            let config = configs.into_iter().find(|c| c.name == name).unwrap();
+                            return self.dbg_start_config(root, config, window, cx);
+                        }
+                        _ => return self.dbg_start_config(root, configs.into_iter().next().unwrap(), window, cx),
+                    }
+                }
+                Ok(_) => {}
+            }
+        }
+        self.dbg_start_file(window, cx);
+    }
+
+    /// "Debug: Select and Start Debugging": pick a launch.json
+    /// configuration (or the current file); F5 starts that one from then on.
+    pub(super) fn dbg_select_and_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::i18n::tr;
+        let Some(root) = self.root(cx) else {
+            return self.dbg_start_file(window, cx);
+        };
+        let configs = match crate::launch::launch_configs(&root) {
+            Ok(c) => c,
+            Err(err) => {
+                self.dbg_show_panel(window, cx);
+                self.dbg_log(LineKind::Err, &err);
+                cx.notify();
+                return;
+            }
+        };
+        let mut items: Vec<(String, String)> = configs.iter().map(|c| (c.name.clone(), format!("config:{}", c.name))).collect();
+        items.push((tr("Debug the Current File").to_string(), "file".into()));
+        let prompt = crate::palette::Prompt {
+            placeholder: if configs.is_empty() { tr("No launch.json in this folder: debug the current file").to_string() } else { tr("Pick what F5 debugs").to_string() },
+            icon: Some(Lucide::Play),
+            ..Default::default()
+        };
+        self.ask_with(
+            prompt,
+            items,
+            move |this, answer, window, cx| {
+                let super::prompt_glue::Answer::Picked(v) = answer else { return };
+                let name = v.strip_prefix("config:").map(str::to_string);
+                {
+                    let mut session = this.session.borrow_mut();
+                    session.launch_choice.insert(root.to_string_lossy().to_string(), name.clone().unwrap_or_default());
+                    session.save();
+                }
+                match name.and_then(|n| configs.into_iter().find(|c| c.name == n)) {
+                    Some(config) => this.dbg_start_config(root, config, window, cx),
+                    None => this.dbg_start_file(window, cx),
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The `${…}` variables as things stand.
+    pub(super) fn launch_vars(&self, root: &Path, cx: &App) -> crate::launch::Vars {
+        let b = self.active.and_then(|ix| self.buffers.get(ix));
+        let editor = b.and_then(|b| b.editor()).map(|e| e.read(cx));
+        crate::launch::Vars {
+            folder: root.to_path_buf(),
+            file: b.and_then(|b| b.path.clone()),
+            line: editor.map(|e| e.cursor_position().line + 1),
+            selection: editor.and_then(|e| {
+                let text = e.value();
+                let r = e.selected_range();
+                (r.start < r.end && r.end <= text.len() && text.is_char_boundary(r.start) && text.is_char_boundary(r.end)).then(|| text[r].to_string())
+            }),
+        }
+    }
+
+    /// Start a launch.json configuration: fill in its variables, run its
+    /// preLaunchTask, then debug. The first time a folder's launch.json and
+    /// tasks.json (as they are now) are used, ask: they come with the
+    /// project and run commands.
+    pub(super) fn dbg_start_config(&mut self, root: PathBuf, config: crate::launch::LaunchConfig, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::i18n::tr;
+        self.dbg_show_panel(window, cx);
+        let vars = self.launch_vars(&root, cx);
+        let prepared = (|| -> Result<(Value, Option<debug::Build>, Option<String>), String> {
+            let filled = crate::launch::substitute_value(&config.config, &vars)?;
+            let task = match filled["preLaunchTask"].as_str().filter(|t| !t.is_empty()) {
+                Some(label) => {
+                    let defs = crate::launch::task_defs(&root)?;
+                    let chain = crate::launch::task_chain(&defs, label, &vars, crate::runner::Shell::LOCAL)?;
+                    if let Some(bg) = chain.iter().find(|t| t.background) {
+                        return Err(format!("QStar can't wait for the background task \u{201c}{}\u{201d} before debugging yet.", bg.label));
+                    }
+                    let line = crate::launch::chain_line(&chain, crate::runner::Shell::LOCAL);
+                    Some((debug::task_build(label, &line, &root), line))
+                }
+                None => None,
+            };
+            let (build, line) = task.map(|(b, l)| (Some(b), Some(l))).unwrap_or((None, None));
+            Ok((filled, build, line))
+        })();
+        let (filled, build, task_line) = match prepared {
+            Ok(p) => p,
+            Err(err) => {
+                self.dbg_log(LineKind::Err, &err);
+                cx.notify();
+                return;
+            }
+        };
+        let fingerprint = crate::launch::fingerprint(&root);
+        if !self.session.borrow().trusted_launch.contains(&fingerprint) {
+            let what = filled["program"].as_str().or(filled["module"].as_str()).map(str::to_string).unwrap_or_else(|| config.name.clone());
+            let mut description = tr("It starts {}.").replacen("{}", &what, 1);
+            if let Some(line) = &task_line {
+                description.push(' ');
+                description.push_str(&tr("First it runs: {}").replacen("{}", line, 1));
+            }
+            description.push(' ');
+            description.push_str(tr("These come with the project: only run them if you trust it."));
+            let title = tr("Run \u{201c}{}\u{201d} from this project's launch.json?").replacen("{}", &config.name, 1);
+            let ws = cx.entity();
+            let (root, config) = (std::rc::Rc::new(root), std::rc::Rc::new(config));
+            window.open_alert_dialog(cx, move |dialog, _, _| {
+                let (ws, root, config, fingerprint) = (ws.clone(), root.clone(), config.clone(), fingerprint.clone());
+                dialog.title(title.clone()).description(description.clone()).confirm().ok_text(tr("Run")).on_ok(move |_, window, cx| {
+                    ws.update(cx, |this, cx| {
+                        {
+                            let mut session = this.session.borrow_mut();
+                            session.trusted_launch.push(fingerprint.clone());
+                            session.save();
+                        }
+                        this.dbg_start_config((*root).clone(), (*config).clone(), window, cx);
+                    });
+                    true
+                })
+            });
+            return;
+        }
+        let dirty: Vec<usize> = self.buffers.iter().enumerate().filter(|(_, b)| b.dirty && b.path.is_some()).map(|(i, _)| i).collect();
+        for ix in dirty {
+            self.save_buffer(ix, false, window, cx);
+        }
+        let active = self.active.and_then(|ix| self.buffers.get(ix)).and_then(|b| Some((b.path.clone()?, b.language.clone())));
+        let plan = debug::plan_from_launch(&filled, &root, active.as_ref().map(|(p, l)| (p.as_path(), l.as_str()))).map(|mut plan| {
+            plan.build = build;
+            plan
+        });
+        let file = vars.file.clone().unwrap_or_else(|| root.clone());
+        self.dbg_run_plan(plan, file, window, cx);
+    }
+
+    /// Run Task's list: tasks.json's tasks first (each with what it depends
+    /// on), then the scripts QStar finds in the project.
+    pub(super) fn all_tasks(&self, root: &Path, cx: &App) -> Vec<crate::tasks::ProjectTask> {
+        let shell = crate::runner::Shell::LOCAL;
+        let vars = self.launch_vars(root, cx);
+        let defs = crate::launch::task_defs(root).unwrap_or_else(|err| {
+            log::warn!("{err}");
+            Vec::new()
+        });
+        let mut out: Vec<crate::tasks::ProjectTask> = defs
+            .iter()
+            .filter_map(|t| {
+                let label = crate::launch::task_label(t)?;
+                match crate::launch::task_chain(&defs, &label, &vars, shell) {
+                    Ok(chain) => Some(crate::tasks::ProjectTask { label, command: crate::launch::chain_line(&chain, shell) }),
+                    Err(err) => {
+                        log::info!("task {label}: {err}");
+                        None
+                    }
+                }
+            })
+            .collect();
+        out.extend(crate::tasks::detect(root));
+        out
+    }
+
+    /// Debug the focused file.
+    pub(super) fn dbg_start_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(b) = self.active.and_then(|ix| self.buffers.get(ix)) else {
             window.push_notification("Open the file you want to debug, then press F5.", cx);
             return;
@@ -578,6 +1204,8 @@ impl Workspace {
             jdtls: None,
             port: None,
             stop_gen: 0,
+            run_to: None,
+            watch: HashMap::new(),
         });
         cx.notify();
 
@@ -616,7 +1244,9 @@ impl Workspace {
             let mut plan = plan;
             if let Some(build) = plan.build.clone() {
                 let program = debug::run_build(&build, &log_tx)?;
-                plan.config["program"] = json!(program);
+                if !matches!(build.kind, debug::BuildKind::Task { .. }) {
+                    plan.config["program"] = json!(program);
+                }
             }
             let mut jdtls = None;
             let (client, server, port) = match &plan.adapter {
@@ -867,7 +1497,9 @@ impl Workspace {
                     s.frames.clear();
                     s.scopes.clear();
                     s.vars.clear();
+                    s.watch.clear();
                 }
+                self.dbg_clear_run_to(cx);
                 self.dbg_fetch_stack(client, window, cx);
             }
             "continued" => {
@@ -918,8 +1550,8 @@ impl Workspace {
     fn dbg_configure(&mut self, client: Arc<dap::Client>, window: &mut Window, cx: &mut Context<Self>) {
         let all = self.dbg_all(cx);
         let mut replies = Vec::new();
-        for (path, lines) in all {
-            replies.push(self.dbg_set_breakpoints_on(&client, path, lines, cx));
+        for (path, bps) in all {
+            replies.push(self.dbg_set_breakpoints_on(&client, path, bps, cx));
         }
         let wants_done = self
             .debug
@@ -1042,12 +1674,14 @@ impl Workspace {
         s.frame = Some(frame_id);
         s.scopes.clear();
         s.vars.clear();
+        s.watch.clear();
         let stop_gen = s.stop_gen;
         if let Some(path) = frame.path.clone().filter(|p| p.is_file()) {
             self.open_path(path.clone(), window, cx);
             self.go_to(frame.line.max(1), 1, window, cx);
             self.dbg_show_exec(&path, frame.line, cx);
         }
+        self.dbg_eval_watches(cx);
         let scopes_rx = client.request("scopes", json!({ "frameId": frame_id }));
         cx.spawn(async move |this, cx| {
             let scopes: Vec<(String, i64, bool)> = match scopes_rx.recv().await {
@@ -1249,8 +1883,8 @@ impl Workspace {
         self.dbg_clear_exec(cx);
         let ids: Vec<u64> = self.debug.marks.keys().copied().collect();
         for id in ids {
-            let lines = self.dbg_editor_lines(id, cx);
-            self.dbg_set_marks(id, &lines, cx);
+            let bps = self.dbg_editor_bps(id, cx);
+            self.dbg_set_marks(id, &bps, cx);
         }
         cx.notify();
     }
@@ -1279,7 +1913,7 @@ impl Workspace {
                     Some(plan) => this.dbg_run_plan(Ok(plan), file, window, cx),
                     None => {
                         this.open_path(file, window, cx);
-                        this.dbg_start(window, cx);
+                        this.dbg_start_file(window, cx);
                     }
                 }
             });
@@ -1376,6 +2010,12 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &ToggleBreakpoint, _, cx| this.dbg_toggle_at_cursor(cx)))
             .on_action(cx.listener(|this, _: &RemoveAllBreakpoints, _, cx| this.dbg_remove_all(cx)))
             .on_action(cx.listener(|this, _: &ShowDebug, window, cx| this.dbg_show_panel(window, cx)))
+            .on_action(cx.listener(|this, _: &AddConditionalBreakpoint, window, cx| this.dbg_setting_at_cursor(Some(BpSetting::Condition), window, cx)))
+            .on_action(cx.listener(|this, _: &AddLogpoint, window, cx| this.dbg_setting_at_cursor(Some(BpSetting::Log), window, cx)))
+            .on_action(cx.listener(|this, _: &EditBreakpoint, window, cx| this.dbg_setting_at_cursor(None, window, cx)))
+            .on_action(cx.listener(|this, _: &RunToCursor, window, cx| this.dbg_run_to_cursor(window, cx)))
+            .on_action(cx.listener(|this, _: &AddWatch, window, cx| this.dbg_ask_watch(window, cx)))
+            .on_action(cx.listener(|this, _: &SelectAndStartDebugging, window, cx| this.dbg_select_and_start(window, cx)))
     }
 
     // ------------------------------------------------------------- views
@@ -1529,17 +2169,23 @@ impl Workspace {
             .when(breakpoints.is_empty(), |d| {
                 d.child(div().px_2().pb_2().text_xs().text_color(theme.muted_foreground.opacity(0.7)).child("Click left of a line number, or press F9."))
             })
-            .children(breakpoints.into_iter().flat_map(|(path, lines)| {
+            .children(breakpoints.into_iter().flat_map(|(path, bps)| {
                 let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                lines.into_iter().map(move |line| (path.clone(), name.clone(), line))
-            }).map(|(path, name, line)| {
+                bps.into_iter().map(move |(line, meta)| (path.clone(), name.clone(), line, meta))
+            }).map(|(path, name, line, meta)| {
                 let unverified = self.debug.session.is_some() && self.debug.unverified.contains(&(path.clone(), line));
                 let open_path = path.clone();
                 let remove_path = path.clone();
+                let edit_path = path.clone();
+                let color = bp_color(&meta);
+                let summary = bp_summary(&meta);
+                let label = if summary.is_empty() { format!("{name}, line {line}") } else { format!("{name}, line {line}, {summary}") };
                 let key = SharedString::from(format!("bp-{}-{line}", path.display()));
                 h_flex()
                     .id(ElementId::Name(key.clone()))
                     .group(key.clone())
+                    .role(Role::ListItem)
+                    .aria_label(label)
                     .px_2()
                     .h(px(22.))
                     .gap_2()
@@ -1548,16 +2194,33 @@ impl Workspace {
                     .hover(|d| d.bg(theme.list_hover))
                     .child(
                         div()
+                            .flex_none()
                             .size(px(8.))
                             .rounded_full()
-                            .when(!unverified, |d| d.bg(rgb(BREAKPOINT)))
-                            .when(unverified, |d| d.border_1().border_color(rgb(BREAKPOINT))),
+                            .when(!unverified, |d| d.bg(color))
+                            .when(unverified, |d| d.border_1().border_color(color)),
                     )
-                    .child(div().flex_1().truncate().child(name))
-                    .child(div().text_color(theme.muted_foreground).child(line.to_string()))
+                    .child(div().flex_none().max_w(px(140.)).truncate().child(name))
+                    .child(div().flex_1().min_w_0().truncate().font_family(mono.clone()).text_color(theme.muted_foreground).child(summary))
+                    .child(div().flex_none().text_color(theme.muted_foreground).child(line.to_string()))
+                    .child(
+                        div()
+                            .id(ElementId::Name(format!("{key}-edit").into()))
+                            .role(Role::Button)
+                            .aria_label(crate::i18n::tr("Edit Breakpoint"))
+                            .invisible()
+                            .group_hover(key.clone(), |d| d.visible())
+                            .child(gpui_kit::component::Icon::new(Lucide::Pencil).size(px(11.)).text_color(theme.muted_foreground))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.dbg_edit_breakpoint(edit_path.clone(), line, window, cx);
+                            })),
+                    )
                     .child(
                         div()
                             .id(ElementId::Name(format!("{key}-x").into()))
+                            .role(Role::Button)
+                            .aria_label(crate::i18n::tr("Remove Breakpoint"))
                             .invisible()
                             .group_hover(key, |d| d.visible())
                             .child(gpui_kit::component::Icon::new(Lucide::X).size(px(11.)).text_color(theme.muted_foreground))
@@ -1575,16 +2238,7 @@ impl Workspace {
     }
 
     fn dbg_remove_breakpoint(&mut self, path: &Path, line: u32, cx: &mut Context<Self>) {
-        match self.buffers.iter().find(|b| b.path.as_deref() == Some(path) && self.debug.marks.contains_key(&b.id)).map(|b| b.id) {
-            Some(id) => self.dbg_toggle_breakpoint(id, line - 1, cx),
-            None => {
-                let mut lines = self.session.borrow().breakpoints.get(path).cloned().unwrap_or_default();
-                lines.retain(|l| *l != line);
-                self.dbg_store(path.to_path_buf(), lines);
-                self.dbg_send_breakpoints(path, cx);
-                cx.notify();
-            }
-        }
+        self.dbg_modify(path, line, |_| None, cx);
     }
 
     fn render_debug_vars(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1600,16 +2254,108 @@ impl Workspace {
             }
         }
         let empty = rows.is_empty();
+        let watch_rows = self.render_watch_rows(&mono, cx);
         v_flex()
             .id("dbg-vars")
             .size_full()
             .overflow_y_scroll()
             .border_r_1()
             .border_color(theme.border.opacity(0.5))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .pr_1()
+                    .child(self.section_header("Watch", cx))
+                    .child(
+                        Button::new("dbg-add-watch")
+                            .xsmall()
+                            .ghost()
+                            .icon(Lucide::Plus)
+                            .tooltip(crate::i18n::tr("Add Watch Expression"))
+                            .on_click(cx.listener(|this, _, window, cx| this.dbg_ask_watch(window, cx))),
+                    ),
+            )
+            .children(watch_rows)
             .child(self.section_header("Variables", cx))
             .when(empty, |d| d.child(div().px_2().text_xs().text_color(theme.muted_foreground.opacity(0.7)).child("—")))
             .children(rows)
             .into_any_element()
+    }
+
+    /// The Watch list: each expression and its value at this stop.
+    fn render_watch_rows(&self, mono: &SharedString, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        let watches = self.dbg_watches();
+        if watches.is_empty() {
+            return vec![div().px_2().pb_1().text_xs().text_color(theme.muted_foreground.opacity(0.7)).child(crate::i18n::tr("Add an expression to see its value each time the program pauses.")).into_any_element()];
+        }
+        let session = self.debug.session.as_ref();
+        let paused = session.is_some_and(|s| matches!(s.status, Status::Paused(_)));
+        let mut rows = Vec::new();
+        for (ix, expression) in watches.into_iter().enumerate() {
+            let value = session.and_then(|s| s.watch.get(&expression)).cloned();
+            let reference = match &value {
+                Some(Ok((_, r))) if paused => *r,
+                _ => 0,
+            };
+            let open = reference > 0 && session.is_some_and(|s| s.open.contains(&reference));
+            let (shown, failed) = match &value {
+                Some(Ok((v, _))) => (v.replace('\n', " "), false),
+                Some(Err(e)) => (e.replace('\n', " "), true),
+                None if paused => (crate::i18n::tr("Loading…").to_string(), false),
+                None => (crate::i18n::tr("not available").to_string(), true),
+            };
+            let key = SharedString::from(format!("watch-{ix}"));
+            let remove = expression.clone();
+            rows.push(
+                h_flex()
+                    .id(ElementId::Name(key.clone()))
+                    .group(key.clone())
+                    .role(Role::ListItem)
+                    .aria_label(format!("{expression} = {shown}"))
+                    .pl(px(6.))
+                    .pr_2()
+                    .h(px(21.))
+                    .gap_1()
+                    .text_xs()
+                    .when(reference > 0, |d| d.cursor_pointer())
+                    .hover(|d| d.bg(theme.list_hover))
+                    .child(div().w(px(12.)).flex_shrink_0().when(reference > 0, |d| {
+                        d.child(gpui_kit::component::Icon::new(if open { Lucide::ChevronDown } else { Lucide::ChevronRight }).size(px(11.)).text_color(theme.muted_foreground))
+                    }))
+                    .child(div().flex_shrink_0().max_w(px(160.)).truncate().font_family(mono.clone()).text_color(theme.primary).child(expression.clone()))
+                    .child(div().text_color(theme.muted_foreground).child("="))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(mono.clone())
+                            .when(failed, |d| d.text_color(theme.muted_foreground.opacity(0.75)).italic())
+                            .when(!paused && !failed, |d| d.opacity(0.55))
+                            .child(shown),
+                    )
+                    .child(
+                        div()
+                            .id(ElementId::Name(format!("{key}-x").into()))
+                            .role(Role::Button)
+                            .aria_label(crate::i18n::tr("Remove Watch Expression"))
+                            .invisible()
+                            .group_hover(key, |d| d.visible())
+                            .child(gpui_kit::component::Icon::new(Lucide::X).size(px(11.)).text_color(theme.muted_foreground))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.dbg_remove_watch(&remove, cx);
+                            })),
+                    )
+                    .when(reference > 0, |d| d.on_click(cx.listener(move |this, _, _, cx| this.dbg_toggle_var(reference, cx))))
+                    .into_any_element(),
+            );
+            if open {
+                self.push_vars(&mut rows, reference, 1, mono, 0, cx);
+            }
+        }
+        rows
     }
 
     fn push_vars(&self, rows: &mut Vec<AnyElement>, reference: i64, depth: usize, mono: &SharedString, guard: usize, cx: &mut Context<Self>) {
@@ -1702,5 +2448,30 @@ impl Workspace {
                 d.child(div().p_1p5().border_t_1().border_color(theme.border.opacity(0.5)).child(Input::new(&input).small()))
             })
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BreakpointMeta, Workspace};
+    use serde_json::json;
+
+    #[test]
+    fn settings_go_only_to_adapters_that_take_them() {
+        let bps = vec![
+            (3, BreakpointMeta::default()),
+            (5, BreakpointMeta { condition: Some("i == 3".into()), hit: Some("2".into()), log: None }),
+            (7, BreakpointMeta { log: Some("i is {i}".into()), ..Default::default() }),
+        ];
+        let all = json!({"supportsConditionalBreakpoints": true, "supportsHitConditionalBreakpoints": true, "supportsLogPoints": true});
+        let mut missing = Vec::new();
+        let sent = Workspace::dbg_breakpoint_args(&all, &bps, &mut missing);
+        assert!(missing.is_empty());
+        assert_eq!(sent, vec![json!({"line": 3}), json!({"line": 5, "condition": "i == 3", "hitCondition": "2"}), json!({"line": 7, "logMessage": "i is {i}"})]);
+        let mut missing = Vec::new();
+        let sent = Workspace::dbg_breakpoint_args(&json!({"supportsConditionalBreakpoints": true}), &bps, &mut missing);
+        // A logpoint isn't sent as a plain breakpoint: the program would pause.
+        assert_eq!(sent, vec![json!({"line": 3}), json!({"line": 5, "condition": "i == 3"})]);
+        assert_eq!(missing, vec!["hit counts", "logpoints"]);
     }
 }

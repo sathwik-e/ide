@@ -417,6 +417,25 @@ impl SharedSession {
     }
 }
 
+/// What a breakpoint does besides pausing: pause only when `condition` is
+/// true or on the `hit`-th time, or log `log` instead of pausing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BreakpointMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<String>,
+}
+
+impl BreakpointMeta {
+    /// A plain breakpoint.
+    pub fn is_plain(&self) -> bool {
+        self.condition.is_none() && self.hit.is_none() && self.log.is_none()
+    }
+}
+
 /// Small persisted state that is not a preference: recent folders, layout.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -434,6 +453,20 @@ pub struct Session {
     /// Debugger breakpoints (1-based lines) per file.
     #[serde(default)]
     pub breakpoints: std::collections::BTreeMap<PathBuf, Vec<u32>>,
+    /// Conditions, hit counts and log messages of those breakpoints, by
+    /// file and line (plain breakpoints have none).
+    #[serde(default)]
+    pub breakpoint_meta: std::collections::BTreeMap<PathBuf, std::collections::BTreeMap<u32, BreakpointMeta>>,
+    /// Debugger watch expressions.
+    #[serde(default)]
+    pub watches: Vec<String>,
+    /// The launch.json configuration F5 starts, per folder ("" debugs the
+    /// current file).
+    #[serde(default)]
+    pub launch_choice: std::collections::BTreeMap<String, String>,
+    /// launch.json and tasks.json contents (hashed) the user agreed to run.
+    #[serde(default)]
+    pub trusted_launch: Vec<String>,
     /// The windows open when QStar last quit, front window last.
     #[serde(default)]
     pub windows: Vec<SavedWindow>,

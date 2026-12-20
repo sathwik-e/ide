@@ -33,6 +33,7 @@ mod instance;
 mod http_client;
 mod icons;
 mod live_server;
+mod launch;
 mod lsp;
 mod opener;
 mod package;

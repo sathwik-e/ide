@@ -65,6 +65,8 @@ mod terms_glue;
 mod notebook_glue;
 #[path = "workspace_dbgmore.rs"]
 mod dbgmore_glue;
+#[path = "workspace_dbgtest.rs"]
+mod dbgtest_glue;
 #[path = "workspace_github.rs"]
 mod github_glue;
 #[path = "workspace_folders.rs"]
@@ -100,7 +102,6 @@ use crate::{
     runner,
     search::{SearchEvent, SearchPanel},
     symbols,
-    tasks,
     settings::{Session, Settings},
     settings_view::SettingsView,
     terminal::{TerminalEvent, TerminalView},
@@ -940,6 +941,10 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-java") {
                 this.java_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-debugger") {
+                this.debugger_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-csharp") {
@@ -2921,7 +2926,7 @@ impl Workspace {
         }
         let (task_list, prompt) = match pending {
             Some(p) => (Some(p.items), Some(p.prompt)),
-            None => ((initial == "!task").then(|| root.as_deref().map(tasks::detect).unwrap_or_default()), None),
+            None => ((initial == "!task").then(|| root.as_deref().map(|r| self.all_tasks(r, cx)).unwrap_or_default()), None),
         };
         let initial = if task_list.is_some() { String::new() } else { initial.to_string() };
         let palette = cx.new(|cx| {

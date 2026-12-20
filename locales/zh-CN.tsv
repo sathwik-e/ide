@@ -622,3 +622,40 @@ Replace {} matches in 1 file with “{}”?	将 {} 个匹配项（1 个文件）
 The files are saved now; their old versions stay in local history.	文件会立即保存；旧版本保留在本地历史记录中。
 The files are saved now.	文件会立即保存。
 Replaced 1 match.	已替换 1 个匹配项。
+when {}	条件 {}
+hit {}	命中 {}
+log {}	日志 {}
+none	无
+Condition	条件
+Hit Count	命中次数
+Log Message	日志消息
+Remove Breakpoint	删除断点
+Breakpoint at {} line {}	{} 第 {} 行的断点
+Pause only when this is true, e.g. i == 3	仅当此条件为真时暂停，例如 i == 3
+Pause on this hit, e.g. 3, or >= 5 where the debugger allows it	在第几次命中时暂停，例如 3，或在调试器支持时用 >= 5
+Log this instead of pausing; {name} shows a value	记录此消息而不暂停；{name} 显示一个值
+Press Enter to save; leave it empty to clear it	按 Enter 保存；留空则清除
+Set	设置
+Put the cursor on a line of a file QStar can debug.	请把光标放在 QStar 可以调试的文件的某一行上。
+Expression to watch	要监视的表达式
+Its value shows in the Watch list each time the program pauses	每次程序暂停时，其值会显示在监视列表中
+Watch	监视
+Debug the Current File	调试当前文件
+No launch.json in this folder: debug the current file	此文件夹中没有 launch.json：调试当前文件
+Pick what F5 debugs	选择 F5 要调试的内容
+It starts {}.	它会启动 {}。
+First it runs: {}	首先运行：{}
+These come with the project: only run them if you trust it.	这些来自项目本身：仅在信任该项目时运行。
+Run “{}” from this project's launch.json?	运行此项目 launch.json 中的“{}”？
+Edit Breakpoint	编辑断点
+Add Watch Expression	添加监视表达式
+Add an expression to see its value each time the program pauses.	添加一个表达式，每次程序暂停时查看它的值。
+Loading…	正在加载…
+not available	不可用
+Remove Watch Expression	删除监视表达式
+Debug: Add Conditional Breakpoint…	调试：添加条件断点…
+Debug: Add Logpoint…	调试：添加日志点…
+Debug: Edit Breakpoint…	调试：编辑断点…
+Debug: Run to Cursor	调试：运行到光标处
+Debug: Add Watch Expression…	调试：添加监视表达式…
+Debug: Select and Start Debugging	调试：选择并开始调试

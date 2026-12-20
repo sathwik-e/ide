@@ -622,3 +622,40 @@ Replace {} matches in 1 file with “{}”?	Remplacer {} correspondances dans 1 
 The files are saved now; their old versions stay in local history.	Les fichiers sont enregistrés maintenant ; leurs anciennes versions restent dans l’historique local.
 The files are saved now.	Les fichiers sont enregistrés maintenant.
 Replaced 1 match.	1 correspondance remplacée.
+when {}	si {}
+hit {}	passage {}
+log {}	journal {}
+none	aucun
+Condition	Condition
+Hit Count	Nombre de passages
+Log Message	Message de journal
+Remove Breakpoint	Supprimer le point d’arrêt
+Breakpoint at {} line {}	Point d’arrêt dans {}, ligne {}
+Pause only when this is true, e.g. i == 3	S’arrêter seulement si ceci est vrai, p. ex. i == 3
+Pause on this hit, e.g. 3, or >= 5 where the debugger allows it	S’arrêter à ce passage, p. ex. 3, ou >= 5 si le débogueur le permet
+Log this instead of pausing; {name} shows a value	Journaliser ceci au lieu de s’arrêter ; {name} affiche une valeur
+Press Enter to save; leave it empty to clear it	Appuyez sur Entrée pour enregistrer ; laissez vide pour l’effacer
+Set	Définir
+Put the cursor on a line of a file QStar can debug.	Placez le curseur sur une ligne d’un fichier que QStar peut déboguer.
+Expression to watch	Expression à surveiller
+Its value shows in the Watch list each time the program pauses	Sa valeur s’affiche dans la liste Espion à chaque pause du programme
+Watch	Espion
+Debug the Current File	Déboguer le fichier actuel
+No launch.json in this folder: debug the current file	Pas de launch.json dans ce dossier : déboguer le fichier actuel
+Pick what F5 debugs	Choisissez ce que F5 débogue
+It starts {}.	Lance {}.
+First it runs: {}	Exécute d’abord : {}
+These come with the project: only run them if you trust it.	Ils viennent avec le projet : ne les exécutez que si vous lui faites confiance.
+Run “{}” from this project's launch.json?	Exécuter « {} » depuis le launch.json de ce projet ?
+Edit Breakpoint	Modifier le point d’arrêt
+Add Watch Expression	Ajouter une expression espion
+Add an expression to see its value each time the program pauses.	Ajoutez une expression pour voir sa valeur à chaque pause du programme.
+Loading…	Chargement…
+not available	non disponible
+Remove Watch Expression	Supprimer l’expression espion
+Debug: Add Conditional Breakpoint…	Déboguer : Ajouter un point d’arrêt conditionnel…
+Debug: Add Logpoint…	Déboguer : Ajouter un point de journalisation…
+Debug: Edit Breakpoint…	Déboguer : Modifier le point d’arrêt…
+Debug: Run to Cursor	Déboguer : Exécuter jusqu’au curseur
+Debug: Add Watch Expression…	Déboguer : Ajouter une expression espion…
+Debug: Select and Start Debugging	Déboguer : Choisir et démarrer le débogage

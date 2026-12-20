@@ -622,3 +622,40 @@ Replace {} matches in 1 file with “{}”?	{} Treffer in 1 Datei durch „{}“
 The files are saved now; their old versions stay in local history.	Die Dateien werden jetzt gespeichert; ihre alten Versionen bleiben im lokalen Verlauf.
 The files are saved now.	Die Dateien werden jetzt gespeichert.
 Replaced 1 match.	1 Treffer ersetzt.
+when {}	wenn {}
+hit {}	Treffer {}
+log {}	protokolliere {}
+none	keine
+Condition	Bedingung
+Hit Count	Trefferanzahl
+Log Message	Protokollnachricht
+Remove Breakpoint	Haltepunkt entfernen
+Breakpoint at {} line {}	Haltepunkt in {}, Zeile {}
+Pause only when this is true, e.g. i == 3	Nur anhalten, wenn dies wahr ist, z. B. i == 3
+Pause on this hit, e.g. 3, or >= 5 where the debugger allows it	Bei diesem Treffer anhalten, z. B. 3, oder >= 5, wo der Debugger es erlaubt
+Log this instead of pausing; {name} shows a value	Dies protokollieren statt anzuhalten; {name} zeigt einen Wert
+Press Enter to save; leave it empty to clear it	Eingabe zum Speichern; leer lassen zum Entfernen
+Set	Setzen
+Put the cursor on a line of a file QStar can debug.	Setze den Cursor in eine Zeile einer Datei, die QStar debuggen kann.
+Expression to watch	Zu überwachender Ausdruck
+Its value shows in the Watch list each time the program pauses	Sein Wert erscheint in der Überwachungsliste, wann immer das Programm anhält
+Watch	Überwachen
+Debug the Current File	Aktuelle Datei debuggen
+No launch.json in this folder: debug the current file	Keine launch.json in diesem Ordner: aktuelle Datei debuggen
+Pick what F5 debugs	Wähle, was F5 debuggt
+It starts {}.	Es startet {}.
+First it runs: {}	Vorher führt es aus: {}
+These come with the project: only run them if you trust it.	Diese kommen mit dem Projekt: führe sie nur aus, wenn du ihm vertraust.
+Run “{}” from this project's launch.json?	„{}“ aus der launch.json dieses Projekts ausführen?
+Edit Breakpoint	Haltepunkt bearbeiten
+Add Watch Expression	Überwachungsausdruck hinzufügen
+Add an expression to see its value each time the program pauses.	Füge einen Ausdruck hinzu, um seinen Wert bei jedem Anhalten des Programms zu sehen.
+Loading…	Wird geladen…
+not available	nicht verfügbar
+Remove Watch Expression	Überwachungsausdruck entfernen
+Debug: Add Conditional Breakpoint…	Debuggen: Bedingten Haltepunkt hinzufügen…
+Debug: Add Logpoint…	Debuggen: Protokollpunkt hinzufügen…
+Debug: Edit Breakpoint…	Debuggen: Haltepunkt bearbeiten…
+Debug: Run to Cursor	Debuggen: Bis zum Cursor ausführen
+Debug: Add Watch Expression…	Debuggen: Überwachungsausdruck hinzufügen…
+Debug: Select and Start Debugging	Debuggen: Auswählen und Debuggen starten

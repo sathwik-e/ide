@@ -622,3 +622,40 @@ Replace {} matches in 1 file with “{}”?	¿Reemplazar {} coincidencias en 1 a
 The files are saved now; their old versions stay in local history.	Los archivos se guardan ahora; sus versiones anteriores quedan en el historial local.
 The files are saved now.	Los archivos se guardan ahora.
 Replaced 1 match.	Se reemplazó 1 coincidencia.
+when {}	cuando {}
+hit {}	parada {}
+log {}	registrar {}
+none	ninguno
+Condition	Condición
+Hit Count	Número de paradas
+Log Message	Mensaje de registro
+Remove Breakpoint	Quitar punto de interrupción
+Breakpoint at {} line {}	Punto de interrupción en {}, línea {}
+Pause only when this is true, e.g. i == 3	Pausar solo cuando esto sea verdadero, p. ej. i == 3
+Pause on this hit, e.g. 3, or >= 5 where the debugger allows it	Pausar en esta pasada, p. ej. 3, o >= 5 si el depurador lo admite
+Log this instead of pausing; {name} shows a value	Registrar esto en lugar de pausar; {name} muestra un valor
+Press Enter to save; leave it empty to clear it	Pulsa Intro para guardar; déjalo vacío para quitarlo
+Set	Guardar
+Put the cursor on a line of a file QStar can debug.	Pon el cursor en una línea de un archivo que QStar pueda depurar.
+Expression to watch	Expresión a vigilar
+Its value shows in the Watch list each time the program pauses	Su valor aparece en la lista Inspección cada vez que el programa se pausa
+Watch	Inspección
+Debug the Current File	Depurar el archivo actual
+No launch.json in this folder: debug the current file	No hay launch.json en esta carpeta: depurar el archivo actual
+Pick what F5 debugs	Elige qué depura F5
+It starts {}.	Inicia {}.
+First it runs: {}	Primero ejecuta: {}
+These come with the project: only run them if you trust it.	Vienen con el proyecto: ejecútalos solo si confías en él.
+Run “{}” from this project's launch.json?	¿Ejecutar «{}» del launch.json de este proyecto?
+Edit Breakpoint	Editar punto de interrupción
+Add Watch Expression	Añadir expresión de inspección
+Add an expression to see its value each time the program pauses.	Añade una expresión para ver su valor cada vez que el programa se pause.
+Loading…	Cargando…
+not available	no disponible
+Remove Watch Expression	Quitar expresión de inspección
+Debug: Add Conditional Breakpoint…	Depurar: Añadir punto de interrupción condicional…
+Debug: Add Logpoint…	Depurar: Añadir punto de registro…
+Debug: Edit Breakpoint…	Depurar: Editar punto de interrupción…
+Debug: Run to Cursor	Depurar: Ejecutar hasta el cursor
+Debug: Add Watch Expression…	Depurar: Añadir expresión de inspección…
+Debug: Select and Start Debugging	Depurar: Elegir e iniciar la depuración
