@@ -49,7 +49,7 @@ impl Workspace {
     }
 
     /// The active tab, if it's a text file in the editor.
-    fn text_tab(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
+    pub(super) fn text_tab(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
         let ix = self.active.filter(|ix| matches!(self.buffers[*ix].kind, BufferKind::Text(_)));
         if ix.is_none() {
             window.push_notification(Notification::info(tr("Open a text file first.")), cx);

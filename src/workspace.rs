@@ -53,6 +53,8 @@ mod minimap_glue;
 mod files_glue;
 #[path = "workspace_editor.rs"]
 mod editor_glue;
+#[path = "workspace_compare.rs"]
+mod compare_glue;
 #[path = "workspace_terms.rs"]
 mod terms_glue;
 #[path = "workspace_notebook.rs"]
@@ -184,6 +186,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(split_glue::key_bindings());
     cx.bind_keys(debug_glue::key_bindings());
     cx.bind_keys(editor_glue::key_bindings());
+    cx.bind_keys(compare_glue::key_bindings());
     cx.bind_keys([
         KeyBinding::new(crate::util::shortcut("cmd-shift-n"), NewWindow, None),
         KeyBinding::new(crate::util::shortcut("cmd-o"), OpenFolder, None),
@@ -669,6 +672,7 @@ impl Workspace {
                     this.new_terminal(Some(dir.clone()), window, cx);
                 }
                 ExplorerEvent::OpenLive(path) => this.start_live(Some(path.clone()), window, cx),
+                ExplorerEvent::Compare(first, second) => this.compare_files(first.clone(), second.clone(), window, cx),
                 ExplorerEvent::RemoveFolder(path) => this.remove_folder(path.clone(), cx),
                 ExplorerEvent::FilesChanged(paths) => {
                     this.branch = this.root(cx).as_deref().and_then(read_branch);
@@ -939,6 +943,10 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-terms") {
                 this.terms_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-compare") {
+                this.compare_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-editor") {
@@ -1550,7 +1558,7 @@ impl Workspace {
     /// Commands are named as in the palette, so the sheet is translated with
     /// it and shows keys changed in keybindings.json.
     pub(super) const SHORTCUT_SHEET: &'static [(&'static str, &'static [(&'static str, &'static str)])] = &[
-        ("Files", &[("Go to File", "cmd-p"), ("Go to Symbol in File", "cmd-shift-o"), ("Go to Line", "ctrl-g"), ("New File", "cmd-n"), ("Open File or Folder…", "cmd-o"), ("Save", "cmd-s"), ("Close Tab", "cmd-w"), ("Reopen Closed Tab", "cmd-shift-t")]),
+        ("Files", &[("Go to File", "cmd-p"), ("Go to Symbol in File", "cmd-shift-o"), ("Go to Line", "ctrl-g"), ("New File", "cmd-n"), ("Open File or Folder…", "cmd-o"), ("Save", "cmd-s"), ("Close Tab", "cmd-w"), ("Reopen Closed Tab", "cmd-shift-t"), ("File: Compare Active File with Saved", "cmd-k d")]),
         ("Editing", &[("Toggle Comment", "cmd-/"), ("Move Line Up", "alt-up"), ("Move Line Down", "alt-down"), ("Duplicate Line", "shift-alt-down"), ("Delete Line", "cmd-shift-k"), ("Select Next Occurrence", "cmd-d"), ("Add Cursor Above / Below", "cmd-alt-up cmd-alt-down"), ("Find / Replace", "cmd-f cmd-alt-f"), ("Format Document", "shift-alt-f")]),
         ("Selection & Folding", &[("Select All Occurrences", "cmd-shift-l"), ("Add Cursors to Line Ends", "shift-alt-i"), ("Expand Selection", if cfg!(target_os = "macos") { "ctrl-shift-cmd-right" } else { "shift-alt-right" }), ("Shrink Selection", if cfg!(target_os = "macos") { "ctrl-shift-cmd-left" } else { "shift-alt-left" }), ("Go to Bracket", "cmd-shift-\\"), ("Fold", "cmd-alt-["), ("Unfold", "cmd-alt-]"), ("Fold All", "cmd-k cmd-0"), ("Unfold All", "cmd-k cmd-j"), ("Go Back", if cfg!(target_os = "macos") { "ctrl--" } else { "alt-left" }), ("Go Forward", if cfg!(target_os = "macos") { "ctrl-shift--" } else { "alt-right" })]),
         ("Code", &[("Go to Definition", "f12"), ("Go to Implementation", "cmd-f12"), ("Find All References", "shift-f12"), ("Rename Symbol", "f2"), ("Quick Fix…", "cmd-."), ("Show Parameter Hints", "cmd-shift-space"), ("Go to Symbol in Workspace…", "cmd-t"), ("Show Call Hierarchy (Incoming Calls)", "shift-alt-h"), ("Format Selection", "cmd-k cmd-f")]),
@@ -2127,6 +2135,7 @@ impl Workspace {
                 return;
             }
         };
+        let before = self.history_before(path, format.encoding, cx);
         match std::fs::write(path, &bytes) {
             Ok(()) => {
                 if let Some(b) = self.buffers.iter_mut().find(|b| b.id == id) {
@@ -2137,6 +2146,7 @@ impl Workspace {
                         doc.saved();
                     }
                 }
+                self.history_saved(path, before, text, cx);
                 self.git.update(cx, |g, cx| g.refresh(cx));
                 self.dbg_saved(id, cx);
                 self.remote_on_saved(path, cx);
@@ -2849,6 +2859,7 @@ impl Workspace {
         c.extend(minimap_glue::commands());
         c.extend(files_glue::commands());
         c.extend(editor_glue::commands());
+        c.extend(compare_glue::commands());
         c.extend(notebook_glue::commands());
         c.extend(github_glue::commands());
         c.extend(folders_glue::commands());
@@ -4686,6 +4697,7 @@ impl Render for Workspace {
         let root = self.minimap_actions(root, cx);
         let root = self.files_actions(root, cx);
         let root = self.editor_extra_actions(root, cx);
+        let root = self.compare_actions(root, cx);
         let root = self.notebook_actions(root, cx);
         let root = self.github_actions(root, cx);
         let root = self.folders_actions(root, cx);

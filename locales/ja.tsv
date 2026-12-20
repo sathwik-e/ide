@@ -553,3 +553,37 @@ Not saved	保存されていません
 LF (macOS, Linux)	LF (macOS, Linux)
 CRLF (Windows)	CRLF (Windows)
 Selection & Folding	選択と折りたたみ
+Untitled	無題
+{} isn't a text file.	{} はテキストファイルではありません。
+Couldn't show the difference.	差分を表示できませんでした。
+No differences: the two are the same.	差分はありません。両方とも同じです。
+{} (saved ↔ yours)	{} (保存済み ↔ 編集中)
+The clipboard has no text.	クリップボードにテキストがありません。
+Clipboard ↔ {}	クリップボード ↔ {}
+Open a folder first.	まずフォルダーを開いてください。
+Compare with which file?	どのファイルと比較しますか？
+No local history yet: QStar keeps a copy of a file each time you save it.	ローカル履歴はまだありません。QStar はファイルを保存するたびにコピーを保持します。
+Select the file to restore from local history	ローカル履歴から復元するファイルを選択
+Versions of {}	{} のバージョン
+Compare with the File	ファイルと比較
+Restore This Version	このバージョンを復元
+That version is gone.	そのバージョンはもうありません。
+{} (from {} ↔ now)	{}（{} ↔ 現在）
+Restored the version from {}. Undo (⌘Z) brings back what was there.	{} のバージョンを復元しました。元に戻す (⌘Z) で以前の内容に戻せます。
+File: Compare Active File with Saved	ファイル: アクティブなファイルを保存済みと比較
+File: Compare Active File with Clipboard	ファイル: アクティブなファイルをクリップボードと比較
+File: Compare Active File With…	ファイル: アクティブなファイルを比較…
+Local History: Show Versions of This File	ローカル履歴: このファイルのバージョンを表示
+Local History: Find Entry to Restore…	ローカル履歴: 復元するエントリを検索…
+just now	たった今
+Compare with “{}”	「{}」と比較
+Select for Compare	比較対象として選択
+Saved	保存
+Before saving	保存前
+Before restoring	復元前
+1 minute ago	1 分前
+{} minutes ago	{} 分前
+1 hour ago	1 時間前
+{} hours ago	{} 時間前
+1 day ago	1 日前
+{} days ago	{} 日前

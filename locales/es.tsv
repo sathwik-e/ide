@@ -553,3 +553,37 @@ Not saved	No guardado
 LF (macOS, Linux)	LF (macOS, Linux)
 CRLF (Windows)	CRLF (Windows)
 Selection & Folding	Selección y plegado
+Untitled	Sin título
+{} isn't a text file.	{} no es un archivo de texto.
+Couldn't show the difference.	No se pudo mostrar la diferencia.
+No differences: the two are the same.	Sin diferencias: los dos son iguales.
+{} (saved ↔ yours)	{} (guardado ↔ tuyo)
+The clipboard has no text.	El portapapeles no tiene texto.
+Clipboard ↔ {}	Portapapeles ↔ {}
+Open a folder first.	Abre primero una carpeta.
+Compare with which file?	¿Comparar con qué archivo?
+No local history yet: QStar keeps a copy of a file each time you save it.	Aún no hay historial local: QStar guarda una copia del archivo cada vez que lo guardas.
+Select the file to restore from local history	Selecciona el archivo que restaurar del historial local
+Versions of {}	Versiones de {}
+Compare with the File	Comparar con el archivo
+Restore This Version	Restaurar esta versión
+That version is gone.	Esa versión ya no existe.
+{} (from {} ↔ now)	{} (de {} ↔ ahora)
+Restored the version from {}. Undo (⌘Z) brings back what was there.	Se restauró la versión de {}. Deshacer (⌘Z) recupera lo que había.
+File: Compare Active File with Saved	Archivo: Comparar archivo activo con el guardado
+File: Compare Active File with Clipboard	Archivo: Comparar archivo activo con el portapapeles
+File: Compare Active File With…	Archivo: Comparar archivo activo con…
+Local History: Show Versions of This File	Historial local: Mostrar versiones de este archivo
+Local History: Find Entry to Restore…	Historial local: Buscar entrada para restaurar…
+just now	ahora mismo
+Compare with “{}”	Comparar con «{}»
+Select for Compare	Seleccionar para comparar
+Saved	Guardado
+Before saving	Antes de guardar
+Before restoring	Antes de restaurar
+1 minute ago	hace 1 minuto
+{} minutes ago	hace {} minutos
+1 hour ago	hace 1 hora
+{} hours ago	hace {} horas
+1 day ago	hace 1 día
+{} days ago	hace {} días

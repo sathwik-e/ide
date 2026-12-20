@@ -37,6 +37,8 @@ pub enum ExplorerEvent {
     Open(PathBuf),
     OpenTerminalAt(PathBuf),
     OpenLive(PathBuf),
+    /// "Compare with Selected": the file selected for compare, then this one.
+    Compare(PathBuf, PathBuf),
     FilesChanged(Vec<PathBuf>),
     Deleted(PathBuf),
     Renamed(PathBuf, PathBuf),
@@ -53,6 +55,8 @@ pub struct Explorer {
     expanded: HashSet<PathBuf>,
     rows: Vec<Row>,
     selected: Option<PathBuf>,
+    /// "Select for Compare" remembers a file here.
+    compare_base: Option<PathBuf>,
     active_file: Option<PathBuf>,
     context_target: Option<PathBuf>,
     scroll: UniformListScrollHandle,
@@ -97,6 +101,7 @@ impl Explorer {
             expanded: HashSet::new(),
             rows: Vec::new(),
             selected: None,
+            compare_base: None,
             active_file: None,
             context_target: None,
             scroll: UniformListScrollHandle::new(),
@@ -557,6 +562,22 @@ impl Render for Explorer {
                                         move |_, window, cx| {
                                             v.update(cx, |this, cx| this.confirm_delete(p.clone(), window, cx))
                                         },
+                                    ));
+                                }
+                                if path.is_file() {
+                                    menu = menu.separator();
+                                    let base = view.read(cx).compare_base.clone().filter(|b| *b != path && b.is_file());
+                                    if let Some(base) = base {
+                                        let name = base.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                        let (p, v) = (path.clone(), view.clone());
+                                        menu = menu.item(
+                                            PopupMenuItem::new(crate::i18n::tr("Compare with \u{201c}{}\u{201d}").replacen("{}", &name, 1))
+                                                .on_click(move |_, _, cx| v.update(cx, |_, cx| cx.emit(ExplorerEvent::Compare(base.clone(), p.clone())))),
+                                        );
+                                    }
+                                    let (p, v) = (path.clone(), view.clone());
+                                    menu = menu.item(PopupMenuItem::new(crate::i18n::tr("Select for Compare")).on_click(
+                                        move |_, _, cx| v.update(cx, |this, _| this.compare_base = Some(p.clone())),
                                     ));
                                 }
                                 menu = menu.separator();

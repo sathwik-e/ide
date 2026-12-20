@@ -553,3 +553,37 @@ Not saved	Nicht gespeichert
 LF (macOS, Linux)	LF (macOS, Linux)
 CRLF (Windows)	CRLF (Windows)
 Selection & Folding	Auswahl und Faltung
+Untitled	Unbenannt
+{} isn't a text file.	{} ist keine Textdatei.
+Couldn't show the difference.	Der Unterschied konnte nicht angezeigt werden.
+No differences: the two are the same.	Keine Unterschiede: Beide sind gleich.
+{} (saved ↔ yours)	{} (gespeichert ↔ deine)
+The clipboard has no text.	Die Zwischenablage enthält keinen Text.
+Clipboard ↔ {}	Zwischenablage ↔ {}
+Open a folder first.	Öffne zuerst einen Ordner.
+Compare with which file?	Mit welcher Datei vergleichen?
+No local history yet: QStar keeps a copy of a file each time you save it.	Noch kein lokaler Verlauf: QStar behält bei jedem Speichern eine Kopie der Datei.
+Select the file to restore from local history	Datei zum Wiederherstellen aus dem lokalen Verlauf wählen
+Versions of {}	Versionen von {}
+Compare with the File	Mit der Datei vergleichen
+Restore This Version	Diese Version wiederherstellen
+That version is gone.	Diese Version gibt es nicht mehr.
+{} (from {} ↔ now)	{} ({} ↔ jetzt)
+Restored the version from {}. Undo (⌘Z) brings back what was there.	Version von {} wiederhergestellt. Rückgängig (⌘Z) holt zurück, was vorher da war.
+File: Compare Active File with Saved	Datei: Aktive Datei mit gespeicherter vergleichen
+File: Compare Active File with Clipboard	Datei: Aktive Datei mit Zwischenablage vergleichen
+File: Compare Active File With…	Datei: Aktive Datei vergleichen mit…
+Local History: Show Versions of This File	Lokaler Verlauf: Versionen dieser Datei anzeigen
+Local History: Find Entry to Restore…	Lokaler Verlauf: Eintrag zum Wiederherstellen suchen…
+just now	gerade eben
+Compare with “{}”	Mit „{}“ vergleichen
+Select for Compare	Zum Vergleich auswählen
+Saved	Gespeichert
+Before saving	Vor dem Speichern
+Before restoring	Vor dem Wiederherstellen
+1 minute ago	vor 1 Minute
+{} minutes ago	vor {} Minuten
+1 hour ago	vor 1 Stunde
+{} hours ago	vor {} Stunden
+1 day ago	vor 1 Tag
+{} days ago	vor {} Tagen

@@ -553,3 +553,37 @@ Not saved	सहेजा नहीं गया
 LF (macOS, Linux)	LF (macOS, Linux)
 CRLF (Windows)	CRLF (Windows)
 Selection & Folding	चयन और फ़ोल्डिंग
+Untitled	शीर्षकहीन
+{} isn't a text file.	{} टेक्स्ट फ़ाइल नहीं है।
+Couldn't show the difference.	अंतर नहीं दिखाया जा सका।
+No differences: the two are the same.	कोई अंतर नहीं: दोनों एक जैसे हैं।
+{} (saved ↔ yours)	{} (सहेजा गया ↔ आपका)
+The clipboard has no text.	क्लिपबोर्ड में कोई टेक्स्ट नहीं है।
+Clipboard ↔ {}	क्लिपबोर्ड ↔ {}
+Open a folder first.	पहले एक फ़ोल्डर खोलें।
+Compare with which file?	किस फ़ाइल से तुलना करें?
+No local history yet: QStar keeps a copy of a file each time you save it.	अभी कोई स्थानीय इतिहास नहीं: हर बार फ़ाइल सहेजने पर QStar उसकी एक प्रति रखता है।
+Select the file to restore from local history	स्थानीय इतिहास से पुनर्स्थापित करने के लिए फ़ाइल चुनें
+Versions of {}	{} के संस्करण
+Compare with the File	फ़ाइल से तुलना करें
+Restore This Version	यह संस्करण पुनर्स्थापित करें
+That version is gone.	वह संस्करण अब नहीं है।
+{} (from {} ↔ now)	{} ({} ↔ अभी)
+Restored the version from {}. Undo (⌘Z) brings back what was there.	{} का संस्करण पुनर्स्थापित किया गया। पूर्ववत करें (⌘Z) से पहले वाला वापस आ जाता है।
+File: Compare Active File with Saved	फ़ाइल: सक्रिय फ़ाइल की सहेजी गई से तुलना करें
+File: Compare Active File with Clipboard	फ़ाइल: सक्रिय फ़ाइल की क्लिपबोर्ड से तुलना करें
+File: Compare Active File With…	फ़ाइल: सक्रिय फ़ाइल की तुलना करें…
+Local History: Show Versions of This File	स्थानीय इतिहास: इस फ़ाइल के संस्करण दिखाएँ
+Local History: Find Entry to Restore…	स्थानीय इतिहास: पुनर्स्थापित करने के लिए प्रविष्टि खोजें…
+just now	अभी-अभी
+Compare with “{}”	“{}” से तुलना करें
+Select for Compare	तुलना के लिए चुनें
+Saved	सहेजा गया
+Before saving	सहेजने से पहले
+Before restoring	पुनर्स्थापित करने से पहले
+1 minute ago	1 मिनट पहले
+{} minutes ago	{} मिनट पहले
+1 hour ago	1 घंटा पहले
+{} hours ago	{} घंटे पहले
+1 day ago	1 दिन पहले
+{} days ago	{} दिन पहले

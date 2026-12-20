@@ -70,6 +70,8 @@ pub struct Settings {
     pub rulers: Vec<usize>,
     /// Show spaces and tabs as faint dots and arrows.
     pub render_whitespace: bool,
+    /// Keep a copy of each saved version (Local History).
+    pub local_history: bool,
     pub rainbow_indent: bool,
     /// The file's folder path and the symbols around the cursor, above the
     /// editor.
@@ -227,6 +229,7 @@ impl Default for Settings {
             eol: "auto".into(),
             rulers: Vec::new(),
             render_whitespace: false,
+            local_history: true,
             trim_trailing_whitespace: true,
             sleep_inactive_tabs: true,
             sleep_after_minutes: 5.0,

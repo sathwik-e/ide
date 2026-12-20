@@ -553,3 +553,37 @@ Not saved	Non enregistré
 LF (macOS, Linux)	LF (macOS, Linux)
 CRLF (Windows)	CRLF (Windows)
 Selection & Folding	Sélection et repli
+Untitled	Sans titre
+{} isn't a text file.	{} n’est pas un fichier texte.
+Couldn't show the difference.	Impossible d’afficher la différence.
+No differences: the two are the same.	Aucune différence : les deux sont identiques.
+{} (saved ↔ yours)	{} (enregistré ↔ le vôtre)
+The clipboard has no text.	Le presse-papiers ne contient pas de texte.
+Clipboard ↔ {}	Presse-papiers ↔ {}
+Open a folder first.	Ouvrez d’abord un dossier.
+Compare with which file?	Comparer avec quel fichier ?
+No local history yet: QStar keeps a copy of a file each time you save it.	Pas encore d’historique local : QStar garde une copie du fichier à chaque enregistrement.
+Select the file to restore from local history	Sélectionnez le fichier à restaurer depuis l’historique local
+Versions of {}	Versions de {}
+Compare with the File	Comparer avec le fichier
+Restore This Version	Restaurer cette version
+That version is gone.	Cette version n’existe plus.
+{} (from {} ↔ now)	{} ({} ↔ maintenant)
+Restored the version from {}. Undo (⌘Z) brings back what was there.	Version de {} restaurée. Annuler (⌘Z) rétablit ce qu’il y avait.
+File: Compare Active File with Saved	Fichier : Comparer le fichier actif avec la version enregistrée
+File: Compare Active File with Clipboard	Fichier : Comparer le fichier actif avec le presse-papiers
+File: Compare Active File With…	Fichier : Comparer le fichier actif avec…
+Local History: Show Versions of This File	Historique local : Afficher les versions de ce fichier
+Local History: Find Entry to Restore…	Historique local : Trouver une entrée à restaurer…
+just now	à l’instant
+Compare with “{}”	Comparer avec « {} »
+Select for Compare	Sélectionner pour comparer
+Saved	Enregistré
+Before saving	Avant l’enregistrement
+Before restoring	Avant la restauration
+1 minute ago	il y a 1 minute
+{} minutes ago	il y a {} minutes
+1 hour ago	il y a 1 heure
+{} hours ago	il y a {} heures
+1 day ago	il y a 1 jour
+{} days ago	il y a {} jours

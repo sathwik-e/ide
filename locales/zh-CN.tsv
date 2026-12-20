@@ -553,3 +553,37 @@ Not saved	未保存
 LF (macOS, Linux)	LF (macOS, Linux)
 CRLF (Windows)	CRLF (Windows)
 Selection & Folding	选择与折叠
+Untitled	无标题
+{} isn't a text file.	{} 不是文本文件。
+Couldn't show the difference.	无法显示差异。
+No differences: the two are the same.	没有差异：两者相同。
+{} (saved ↔ yours)	{}（已保存 ↔ 你的）
+The clipboard has no text.	剪贴板中没有文本。
+Clipboard ↔ {}	剪贴板 ↔ {}
+Open a folder first.	请先打开一个文件夹。
+Compare with which file?	与哪个文件比较？
+No local history yet: QStar keeps a copy of a file each time you save it.	还没有本地历史记录：每次保存文件时，QStar 都会保留一份副本。
+Select the file to restore from local history	选择要从本地历史记录还原的文件
+Versions of {}	{} 的版本
+Compare with the File	与文件比较
+Restore This Version	还原此版本
+That version is gone.	该版本已不存在。
+{} (from {} ↔ now)	{}（{} ↔ 现在）
+Restored the version from {}. Undo (⌘Z) brings back what was there.	已还原 {} 的版本。撤销 (⌘Z) 可恢复原来的内容。
+File: Compare Active File with Saved	文件: 将活动文件与已保存文件比较
+File: Compare Active File with Clipboard	文件: 将活动文件与剪贴板比较
+File: Compare Active File With…	文件: 将活动文件与其他文件比较…
+Local History: Show Versions of This File	本地历史记录: 显示此文件的版本
+Local History: Find Entry to Restore…	本地历史记录: 查找要还原的条目…
+just now	刚刚
+Compare with “{}”	与“{}”比较
+Select for Compare	选择以进行比较
+Saved	已保存
+Before saving	保存前
+Before restoring	还原前
+1 minute ago	1 分钟前
+{} minutes ago	{} 分钟前
+1 hour ago	1 小时前
+{} hours ago	{} 小时前
+1 day ago	1 天前
+{} days ago	{} 天前
