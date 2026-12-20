@@ -314,13 +314,13 @@ On Windows, the terminal is Windows PowerShell; Run uses Windows commands (`pyth
 One command installs QStar, and running it again updates it:
 
 ```bash
-wget -qO- https://raw.githubusercontent.com/sathwik-e/ide/main/script/install.sh | bash
+wget -4 -qO- https://raw.githubusercontent.com/sathwik-e/ide/main/script/install.sh | bash
 ```
 
 It downloads the latest `QStar-<version>-linux-x64.tar.gz` from [Releases](https://github.com/sathwik-e/ide/releases), checks it against its `.sha256`, puts QStar in `~/.local/share/qstar`, adds it to the app menu (**Programming → QStar**, and **Open With** for text files) and adds the `qstar` command in `~/.local/bin`. Nothing goes outside your home folder, so it needs no password, unless a system library QStar uses (GTK and WebKitGTK, which Linux Mint mostly has already) is missing: then it installs that with `sudo apt`. QStar updates itself after that. To remove it (your settings in `~/.config/qstar` stay):
 
 ```bash
-wget -qO- https://raw.githubusercontent.com/sathwik-e/ide/main/script/install.sh | bash -s -- --uninstall
+wget -4 -qO- https://raw.githubusercontent.com/sathwik-e/ide/main/script/install.sh | bash -s -- --uninstall
 ```
 
 On Linux, the terminal is your login shell (bash on Linux Mint), Run offers `sudo apt install …` for missing tools, opening files from the file manager or the `qstar` command sends them to the QStar that's already open, and **Show in Files** selects a file in Nemo (or your file manager). Settings Sync isn't available on Linux: it goes through iCloud Drive. Every release is installed with this script and started in Linux Mint 21.3 and 22.3 before it's published.
