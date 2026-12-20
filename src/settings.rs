@@ -58,6 +58,9 @@ pub struct Settings {
     /// A single click in the Explorer opens a preview tab, which the next
     /// single click reuses until it's edited or kept.
     pub preview_tabs: bool,
+    /// Color names by what the language server says they are (a parameter,
+    /// a type, a macro), on top of the syntax colors.
+    pub semantic_highlighting: bool,
     pub format_on_save: bool,
     pub auto_save: bool,
     pub trim_trailing_whitespace: bool,
@@ -228,6 +231,7 @@ impl Default for Settings {
             minimap: true,
             sticky_scroll: true,
             preview_tabs: true,
+            semantic_highlighting: true,
             format_on_save: false,
             auto_save: false,
             eol: "auto".into(),

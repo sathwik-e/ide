@@ -706,3 +706,25 @@ Show in File Explorer	在文件资源管理器中显示
 Show in Files	在“文件”中显示
 Preview tabs	预览标签页
 A single click in the Explorer shows the file in a tab the next click reuses; edit it or double-click to keep it	在资源管理器中单击会在标签页中显示文件，下次单击会复用它；编辑或双击即可保留
+type to filter	输入以筛选
+Nothing matches	没有匹配项
+Show Outgoing Calls	显示传出调用
+Show Type Hierarchy: Supertypes	显示类型层次结构：超类型
+Show Type Hierarchy: Subtypes	显示类型层次结构：子类型
+Outgoing Calls	传出调用
+Supertypes	超类型
+Subtypes	子类型
+What “{}” calls	“{}”调用的内容
+What “{}” extends or implements	“{}”继承或实现的内容
+What extends or implements “{}”	继承或实现“{}”的内容
+“{}” calls nothing, or the server can't tell.	“{}”没有调用任何内容，或服务器无法判断。
+“{}” has no supertypes, or the server can't tell.	“{}”没有超类型，或服务器无法判断。
+Nothing extends “{}”, or the server can't tell.	没有内容继承“{}”，或服务器无法判断。
+Couldn't rename	无法重命名
+Updated 1 place that refers to it.	已更新 1 处引用它的位置。
+Updated {} places that refer to it.	已更新 {} 处引用它的位置。
+Renamed	已重命名
+Semantic highlighting	语义高亮
+Color names by what the language server says they are: parameters, types, macros	按语言服务器给出的类别为名称着色：参数、类型、宏
+A folder can't go inside itself.	文件夹不能移到它自身里面。
+“{}” already exists there.	“{}”在那里已存在。

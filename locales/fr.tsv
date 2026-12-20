@@ -706,3 +706,25 @@ Show in File Explorer	Afficher dans l’Explorateur de fichiers
 Show in Files	Afficher dans Fichiers
 Preview tabs	Onglets d’aperçu
 A single click in the Explorer shows the file in a tab the next click reuses; edit it or double-click to keep it	Un clic dans l’explorateur affiche le fichier dans un onglet que le clic suivant réutilise ; modifiez-le ou double-cliquez pour le garder
+type to filter	tapez pour filtrer
+Nothing matches	Aucun résultat
+Show Outgoing Calls	Afficher les appels sortants
+Show Type Hierarchy: Supertypes	Afficher la hiérarchie des types : supertypes
+Show Type Hierarchy: Subtypes	Afficher la hiérarchie des types : sous-types
+Outgoing Calls	Appels sortants
+Supertypes	Supertypes
+Subtypes	Sous-types
+What “{}” calls	Ce que « {} » appelle
+What “{}” extends or implements	Ce que « {} » étend ou implémente
+What extends or implements “{}”	Ce qui étend ou implémente « {} »
+“{}” calls nothing, or the server can't tell.	« {} » n’appelle rien, ou le serveur ne le sait pas.
+“{}” has no supertypes, or the server can't tell.	« {} » n’a pas de supertypes, ou le serveur ne le sait pas.
+Nothing extends “{}”, or the server can't tell.	Rien n’étend « {} », ou le serveur ne le sait pas.
+Couldn't rename	Impossible de renommer
+Updated 1 place that refers to it.	1 endroit qui y fait référence a été mis à jour.
+Updated {} places that refer to it.	{} endroits qui y font référence ont été mis à jour.
+Renamed	Renommé
+Semantic highlighting	Coloration sémantique
+Color names by what the language server says they are: parameters, types, macros	Colore les noms selon ce que le serveur de langage dit qu’ils sont : paramètres, types, macros
+A folder can't go inside itself.	Un dossier ne peut pas aller dans lui-même.
+“{}” already exists there.	« {} » existe déjà à cet endroit.

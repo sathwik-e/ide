@@ -11,7 +11,9 @@ name = "qstar"
 path = "src/main.rs"
 
 [dependencies]
-gpui-kit = { version = "0.11.0", features = ["tree-sitter-languages", "syntect", "gpui-fast"] }
+# "profiler": GPUI times every frame, for `qstar --bench`.
+gpui-kit = { version = "0.11.0", features = ["tree-sitter-languages", "syntect", "gpui-fast", "profiler"] }
+hdrhistogram = { version = "7", default-features = false }
 gpui-webview = { version = "0.11.0", features = ["gpui-fast"] }
 wry = { package = "lb-wry", version = "0.53.3", features = ["devtools"] }
 rust-embed = "8"

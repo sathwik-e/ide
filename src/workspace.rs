@@ -73,6 +73,14 @@ mod stagetest_glue;
 mod tabs_glue;
 #[path = "workspace_tabtest.rs"]
 mod tabtest_glue;
+#[path = "workspace_rename.rs"]
+mod rename_glue;
+#[path = "workspace_lsptest.rs"]
+mod lsptest_glue;
+#[path = "workspace_bench.rs"]
+mod bench_glue;
+#[path = "workspace_shots.rs"]
+mod shots_glue;
 #[path = "workspace_terms.rs"]
 mod terms_glue;
 #[path = "workspace_notebook.rs"]
@@ -693,6 +701,7 @@ impl Workspace {
         let explorer = cx.new(Explorer::new);
         let search = cx.new(|cx| SearchPanel::new(window, cx));
         let mut subs = vec![
+            cx.observe_global_in::<Settings>(window, |this, window, cx| this.apply_semantic_setting(window, cx)),
             cx.subscribe_in(&explorer, window, |this, _, event, window, cx| match event {
                 ExplorerEvent::Open(path) => {
                     this.open_path(path.clone(), window, cx);
@@ -702,6 +711,7 @@ impl Workspace {
                     }
                 }
                 ExplorerEvent::Preview(path) => this.open_preview(path.clone(), window, cx),
+                ExplorerEvent::RenameRequested(from, to) => this.rename_path(from.clone(), to.clone(), window, cx),
                 ExplorerEvent::OpenTerminalAt(dir) => {
                     this.new_terminal(Some(dir.clone()), window, cx);
                 }
@@ -980,6 +990,19 @@ impl Workspace {
             }
             if restore && std::env::args().any(|a| a == "--selftest-tabs") {
                 this.tabs_selftest(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--screenshots") {
+                this.screenshots(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--bench") {
+                Self::bench_mark_first_frame(window);
+                this.bench(window, cx);
+                return;
+            }
+            if restore && std::env::args().any(|a| a == "--selftest-lsp-extras") {
+                this.lsp_extras_selftest(window, cx);
                 return;
             }
             if restore && std::env::args().any(|a| a == "--selftest-stage") {
@@ -1400,6 +1423,33 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Turn semantic highlighting on or off in open files, when the setting
+    /// changes.
+    fn apply_semantic_setting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on = Settings::get(cx).semantic_highlighting;
+        for b in &self.buffers {
+            let (Some(doc), Some(editor)) = (b.doc.clone(), b.editor().cloned()) else { continue };
+            let has = editor.read(cx).lsp().semantic_tokens_provider.is_some();
+            if on == has {
+                continue;
+            }
+            let provider = if on { lsp::SemanticTokens::for_doc(doc) } else { None };
+            if on && provider.is_none() {
+                continue;
+            }
+            editor.update(cx, |e, cx| {
+                e.lsp_mut().semantic_tokens_provider =
+                    provider.map(|p| Rc::new(p) as Rc<dyn gpui_kit::component::input::DocumentRangeSemanticTokensProvider>);
+                if on {
+                    e.refresh_lsp_decorations(window, cx);
+                } else {
+                    e.clear_semantic_tokens();
+                }
+                cx.notify();
+            });
+        }
+    }
+
     fn open_document(&mut self, id: u64, client: Arc<lsp::LspClient>, window: &mut Window, cx: &mut Context<Self>) {
         let ws = cx.weak_entity();
         let Some(b) = self.buffers.iter_mut().find(|b| b.id == id) else { return };
@@ -1421,11 +1471,14 @@ impl Workspace {
                 }
             }),
         });
+        let semantic = Settings::get(cx).semantic_highlighting.then(|| lsp::SemanticTokens::for_doc(doc.clone())).flatten();
+        let has_semantic = semantic.is_some();
         let provider = Rc::new(lsp::Provider(doc));
         editor.update(cx, |e, cx| {
             let l = e.lsp_mut();
             l.hover_provider = Some(provider.clone());
             l.definition_provider = Some(provider);
+            l.semantic_tokens_provider = semantic.map(|s| Rc::new(s) as Rc<dyn gpui_kit::component::input::DocumentRangeSemanticTokensProvider>);
             l.code_action_providers.retain(|p| p.id() != "lsp");
             l.code_action_providers.push(quick_fixes);
             // Definitions in other files open in a tab.
@@ -1440,9 +1493,11 @@ impl Workspace {
                 });
                 true
             }));
+            if has_semantic {
+                e.refresh_lsp_decorations(window, cx);
+            }
             cx.notify();
         });
-        let _ = window;
         self.ext_set_completions(id, cx);
         if let Some(diags) = self.diagnostics.get(&path).cloned() {
             self.apply_diagnostics(&path, &diags, cx);

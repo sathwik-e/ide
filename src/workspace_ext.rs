@@ -116,6 +116,13 @@ impl Workspace {
     pub(super) fn ext_setup(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.buffers.iter().position(|b| b.id == id) else { return };
         let Some(editor) = self.buffers[ix].editor().cloned() else { return };
+        // Cmd-click opens web addresses in any file; a language server's
+        // provider, once attached, does that too.
+        editor.update(cx, |e, _| {
+            if e.lsp().definition_provider.is_none() {
+                e.lsp_mut().definition_provider = Some(std::rc::Rc::new(crate::lsp::Links));
+            }
+        });
         // Breakpoints and gutter clicks (debugger, change peek).
         if !self.debug.marks.contains_key(&id) {
             let language = self.buffers[ix].language.clone();

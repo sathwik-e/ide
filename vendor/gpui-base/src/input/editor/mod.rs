@@ -366,6 +366,23 @@ impl EditorState {
         &mut self.extras.lsp
     }
 
+    /// Fetch the providers' document colors and semantic tokens now, as an
+    /// edit would: for providers installed after the text was set.
+    pub fn refresh_lsp_decorations(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
+        let text = self.text().clone();
+        self.extras.lsp.update(&text, window, cx);
+    }
+
+    /// Forget the cached semantic tokens (after removing their provider).
+    pub fn clear_semantic_tokens(&mut self) {
+        self.extras.lsp.semantic_tokens.clear();
+    }
+
+    /// How many semantic tokens are cached (for tests).
+    pub fn semantic_token_count(&self) -> usize {
+        self.extras.lsp.semantic_tokens.len()
+    }
+
     /// Syntax context at `offset`, or `Code` when the language has no provider.
     pub(crate) fn syntax_context_at(&self, offset: usize) -> super::SyntaxContext {
         self.mode.syntax_context_at(&self.text, offset)

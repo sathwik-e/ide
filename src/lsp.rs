@@ -20,7 +20,8 @@ use std::{
 
 use anyhow::{Result, anyhow};
 use gpui_kit::component::input::{
-    CodeActionProvider, CompletionProvider, DefinitionProvider, EditorState, HoverProvider, Rope, RopeExt,
+    CodeActionProvider, CompletionProvider, DefinitionProvider, DocumentRangeSemanticTokensProvider, EditorState, HoverProvider, Rope,
+    RopeExt,
 };
 use gpui_kit::{App, AppContext as _, Entity, SharedString, Task, Window};
 use lsp_types::{
@@ -150,22 +151,37 @@ fn find_on_path(bin: &str) -> Option<PathBuf> {
 /// The first installed server for `language`, with its resolved binary.
 pub fn resolve(language: &str) -> Option<(&'static ServerSpec, PathBuf)> {
     // Cached: the status line asks every frame, and finding a server means
-    // scanning PATH (and, for rust-analyzer, running it).
-    type Entry = (std::time::Instant, Option<(&'static ServerSpec, PathBuf)>);
-    static CACHE: std::sync::OnceLock<Mutex<HashMap<String, Entry>>> = std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    if let Ok(map) = cache.lock() {
-        if let Some((at, found)) = map.get(language) {
-            if at.elapsed() < Duration::from_secs(30) {
-                return found.clone();
-            }
-        }
+    // scanning PATH (and, for rust-analyzer, running it). A stale answer is
+    // still given at once and refreshed on a background thread, so the UI
+    // never waits on that more than the first time.
+    struct Entry {
+        at: std::time::Instant,
+        found: Option<(&'static ServerSpec, PathBuf)>,
+        refreshing: bool,
     }
-    let found = candidates(language)
-        .iter()
-        .find_map(|s| find_on_path(s.command).map(|p| (s, p)));
+    static CACHE: std::sync::OnceLock<Mutex<HashMap<String, Entry>>> = std::sync::OnceLock::new();
+    fn look(language: &str) -> Option<(&'static ServerSpec, PathBuf)> {
+        candidates(language).iter().find_map(|s| find_on_path(s.command).map(|p| (s, p)))
+    }
+    let cache = CACHE.get_or_init(Default::default);
+    if let Ok(mut map) = cache.lock()
+        && let Some(entry) = map.get_mut(language)
+    {
+        if entry.at.elapsed() >= Duration::from_secs(30) && !entry.refreshing {
+            entry.refreshing = true;
+            let language = language.to_string();
+            let _ = std::thread::Builder::new().name("lsp-resolve".into()).spawn(move || {
+                let found = look(&language);
+                if let Ok(mut map) = cache.lock() {
+                    map.insert(language, Entry { at: std::time::Instant::now(), found, refreshing: false });
+                }
+            });
+        }
+        return entry.found.clone();
+    }
+    let found = look(language);
     if let Ok(mut map) = cache.lock() {
-        map.insert(language.to_string(), (std::time::Instant::now(), found.clone()));
+        map.insert(language.to_string(), Entry { at: std::time::Instant::now(), found: found.clone(), refreshing: false });
     }
     found
 }
@@ -250,6 +266,8 @@ pub struct LspClient {
     next_id: AtomicU64,
     pending: Pending,
     child: Mutex<Child>,
+    /// What the server said it can do, in its initialize answer.
+    pub caps: std::sync::OnceLock<Value>,
 }
 
 impl Drop for LspClient {
@@ -314,6 +332,7 @@ impl LspClient {
             next_id: AtomicU64::new(1),
             pending: pending.clone(),
             child: Mutex::new(child),
+            caps: std::sync::OnceLock::new(),
         });
 
         // Reader: route responses to waiters, answer server requests,
@@ -432,7 +451,8 @@ impl LspClient {
                         "applyEdit": true,
                         "workspaceEdit": { "documentChanges": true },
                         "symbol": {},
-                        "inlayHint": { "refreshSupport": false }
+                        "inlayHint": { "refreshSupport": false },
+                        "fileOperations": { "willRename": true, "didRename": true }
                     },
                     "textDocument": {
                         "synchronization": { "didSave": true, "dynamicRegistration": false },
@@ -452,6 +472,18 @@ impl LspClient {
                         "documentHighlight": {},
                         "rangeFormatting": {},
                         "callHierarchy": {},
+                        "typeHierarchy": {},
+                        "semanticTokens": {
+                            "requests": { "range": true, "full": true },
+                            "tokenTypes": ["namespace", "type", "class", "enum", "interface", "struct", "typeParameter", "parameter",
+                                           "variable", "property", "enumMember", "event", "function", "method", "macro", "keyword",
+                                           "modifier", "comment", "string", "number", "regexp", "operator", "decorator"],
+                            "tokenModifiers": ["declaration", "definition", "readonly", "static", "deprecated", "abstract",
+                                               "async", "modification", "documentation", "defaultLibrary"],
+                            "formats": ["relative"],
+                            "multilineTokenSupport": false,
+                            "overlappingTokenSupport": false
+                        },
                         "inlayHint": {},
                         "signatureHelp": {
                             "signatureInformation": {
@@ -481,7 +513,7 @@ impl LspClient {
             params["initializationOptions"] = init_options;
         }
         let init = client.request_blocking("initialize", params, Duration::from_secs(60))?;
-        let _ = init;
+        let _ = client.caps.set(init.get("capabilities").cloned().unwrap_or(Value::Null));
         client.notify("initialized", json!({}))?;
         Ok(client)
     }
@@ -607,6 +639,88 @@ impl Document {
 /// Editor-facing provider backed by a [`Document`].
 pub struct Provider(pub Rc<Document>);
 
+/// The theme's name for a language server's semantic token type: what the
+/// editor colors it as. Empty: leave it to the syntax highlighter
+/// (punctuation, and names the server couldn't resolve).
+pub fn semantic_name(server: &str) -> &'static str {
+    match server {
+        "namespace" | "type" | "class" | "interface" | "struct" | "typeParameter" | "typeAlias" | "union" | "builtinType" | "concept" => "type",
+        "enum" => "enum",
+        "enumMember" => "variant",
+        "parameter" | "variable" => "variable",
+        "selfKeyword" | "selfTypeKeyword" => "variable.special",
+        "property" | "event" => "property",
+        "function" | "method" | "builtinFunction" => "function",
+        "macro" | "procMacro" => "function.macro",
+        "keyword" | "modifier" | "controlFlow" => "keyword",
+        "comment" => "comment",
+        "string" => "string",
+        "number" => "number",
+        "boolean" => "boolean",
+        "regexp" => "string.regex",
+        "escapeSequence" | "formatSpecifier" | "invalidEscapeSequence" => "string.escape",
+        "operator" => "operator",
+        "decorator" | "attribute" | "derive" | "deriveHelper" | "builtinAttribute" | "toolModule" => "attribute",
+        "label" | "lifetime" => "label",
+        "const" | "static" | "constParameter" => "constant",
+        _ => "",
+    }
+}
+
+/// Semantic highlighting from the language server: what each name *is*
+/// (a parameter, a type, a macro), which the syntax highlighter can't know.
+pub struct SemanticTokens {
+    pub doc: Rc<Document>,
+    legend: lsp_types::SemanticTokensLegend,
+    range: bool,
+}
+
+impl SemanticTokens {
+    /// For a server that offers semantic tokens.
+    pub fn for_doc(doc: Rc<Document>) -> Option<Self> {
+        let caps = doc.client.caps.get()?.get("semanticTokensProvider")?.clone();
+        let legend = caps.get("legend")?;
+        let types: Vec<lsp_types::SemanticTokenType> = legend
+            .get("tokenTypes")?
+            .as_array()?
+            .iter()
+            .map(|t| lsp_types::SemanticTokenType::new(semantic_name(t.as_str().unwrap_or(""))))
+            .collect();
+        let range = caps.get("range").is_some_and(|r| r.as_bool().unwrap_or(true) && !r.is_null());
+        let full = caps.get("full").is_some_and(|f| !f.is_null() && f.as_bool() != Some(false));
+        if !range && !full {
+            return None;
+        }
+        Some(Self { doc, legend: lsp_types::SemanticTokensLegend { token_types: types, token_modifiers: Vec::new() }, range })
+    }
+}
+
+impl DocumentRangeSemanticTokensProvider for SemanticTokens {
+    fn legend(&self) -> lsp_types::SemanticTokensLegend {
+        self.legend.clone()
+    }
+
+    fn semantic_tokens(&self, rope: &Rope, range: std::ops::Range<usize>, _: &mut Window, cx: &mut App) -> Task<Result<lsp_types::SemanticTokens>> {
+        self.doc.sync(&rope.to_string());
+        let client = self.doc.client.clone();
+        let uri = self.doc.uri.clone();
+        let (method, params) = if self.range {
+            let a = rope.offset_to_position(range.start);
+            let b = rope.offset_to_position(range.end);
+            ("textDocument/semanticTokens/range", json!({"textDocument": {"uri": uri}, "range": {"start": a, "end": b}}))
+        } else {
+            ("textDocument/semanticTokens/full", json!({"textDocument": {"uri": uri}}))
+        };
+        cx.background_spawn(async move {
+            let value = client.request(method, params).await?;
+            if value.is_null() {
+                return Ok(lsp_types::SemanticTokens::default());
+            }
+            Ok(serde_json::from_value(value)?)
+        })
+    }
+}
+
 impl CompletionProvider for Provider {
     fn completions(
         &self,
@@ -650,6 +764,31 @@ impl HoverProvider for Provider {
     }
 }
 
+/// The web address under byte `offset`, as a definition: holding Cmd
+/// (Ctrl) underlines it and a click opens it in the browser, in any file.
+pub fn url_at(rope: &Rope, offset: usize) -> Option<LocationLink> {
+    let row = rope.offset_to_point(offset).row;
+    let start = rope.line_start_offset(row);
+    let line = rope.slice_line(row).to_string();
+    let col = offset.checked_sub(start)?;
+    let (range, url) = crate::term_links::links(&line, |_| false).into_iter().find_map(|(r, link)| match link {
+        crate::term_links::Link::Url(url) if r.start <= col && col < r.end => Some((r, url)),
+        _ => None,
+    })?;
+    let uri: lsp_types::Uri = url.parse().ok()?;
+    let origin = lsp_types::Range::new(rope.offset_to_position(start + range.start), rope.offset_to_position(start + range.end));
+    Some(LocationLink { origin_selection_range: Some(origin), target_uri: uri, target_range: Default::default(), target_selection_range: Default::default() })
+}
+
+/// Web addresses only, for files without a language server.
+pub struct Links;
+
+impl DefinitionProvider for Links {
+    fn definitions(&self, rope: &Rope, offset: usize, _: &mut Window, _: &mut App) -> Task<Result<Vec<LocationLink>>> {
+        Task::ready(Ok(url_at(rope, offset).into_iter().collect()))
+    }
+}
+
 impl DefinitionProvider for Provider {
     fn definitions(
         &self,
@@ -658,6 +797,9 @@ impl DefinitionProvider for Provider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<LocationLink>>> {
+        if let Some(link) = url_at(rope, offset) {
+            return Task::ready(Ok(vec![link]));
+        }
         let params = self.0.position_params(rope, offset);
         let client = self.0.client.clone();
         let word = rope.word_range(offset).map(|r| {
@@ -1012,6 +1154,30 @@ fn parse_uri(s: &str) -> Option<lsp_types::Uri> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn web_addresses_under_the_cursor() {
+        let rope = super::Rope::from("fn a() {}\n// see https://example.com/docs/a_(b). and more\n");
+        let text = rope.to_string();
+        let at = text.find("example").unwrap();
+        let link = super::url_at(&rope, at).expect("a link");
+        assert_eq!(link.target_uri.as_str(), "https://example.com/docs/a_(b)");
+        let r = link.origin_selection_range.unwrap();
+        assert_eq!((r.start.line, r.start.character, r.end.character), (1, 7, 37));
+        // The trailing period and the words after aren't part of it.
+        assert!(super::url_at(&rope, text.find("). and").unwrap() + 1).is_none());
+        assert!(super::url_at(&rope, text.find("more").unwrap()).is_none());
+        assert!(super::url_at(&rope, 2).is_none());
+        // The first character and the last one count.
+        assert!(super::url_at(&rope, text.find("https").unwrap()).is_some());
+        assert!(super::url_at(&rope, text.find("). and").unwrap()).is_some());
+    }
+
+    #[test]
+    fn semantic_names_are_theme_names() {
+        for (server, theme) in [("parameter", "variable"), ("class", "type"), ("macro", "function.macro"), ("enumMember", "variant"), ("method", "function"), ("unknownThing", "")] {
+            assert_eq!(super::semantic_name(server), theme, "{server}");
+        }
+    }
     use super::*;
 
     #[test]

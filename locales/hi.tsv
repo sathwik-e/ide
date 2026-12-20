@@ -706,3 +706,25 @@ Show in File Explorer	फ़ाइल एक्सप्लोरर में �
 Show in Files	Files में दिखाएँ
 Preview tabs	पूर्वावलोकन टैब
 A single click in the Explorer shows the file in a tab the next click reuses; edit it or double-click to keep it	एक्सप्लोरर में एक क्लिक फ़ाइल को ऐसे टैब में दिखाता है जिसे अगला क्लिक दोबारा इस्तेमाल करता है; उसे रखने के लिए बदलाव करें या डबल-क्लिक करें
+type to filter	फ़िल्टर करने के लिए लिखें
+Nothing matches	कुछ मेल नहीं खाता
+Show Outgoing Calls	बाहर जाने वाली कॉल दिखाएँ
+Show Type Hierarchy: Supertypes	टाइप पदानुक्रम दिखाएँ: सुपरटाइप
+Show Type Hierarchy: Subtypes	टाइप पदानुक्रम दिखाएँ: सबटाइप
+Outgoing Calls	बाहर जाने वाली कॉल
+Supertypes	सुपरटाइप
+Subtypes	सबटाइप
+What “{}” calls	“{}” किसे कॉल करता है
+What “{}” extends or implements	“{}” किसे विस्तारित या लागू करता है
+What extends or implements “{}”	कौन “{}” को विस्तारित या लागू करता है
+“{}” calls nothing, or the server can't tell.	“{}” कुछ भी कॉल नहीं करता, या सर्वर नहीं बता सकता।
+“{}” has no supertypes, or the server can't tell.	“{}” का कोई सुपरटाइप नहीं है, या सर्वर नहीं बता सकता।
+Nothing extends “{}”, or the server can't tell.	कुछ भी “{}” को विस्तारित नहीं करता, या सर्वर नहीं बता सकता।
+Couldn't rename	नाम नहीं बदला जा सका
+Updated 1 place that refers to it.	इसका उल्लेख करने वाली 1 जगह अपडेट की गई।
+Updated {} places that refer to it.	इसका उल्लेख करने वाली {} जगहें अपडेट की गईं।
+Renamed	नाम बदला गया
+Semantic highlighting	सिमेंटिक हाइलाइटिंग
+Color names by what the language server says they are: parameters, types, macros	भाषा सर्वर के अनुसार नामों को उनके प्रकार से रंगें: पैरामीटर, टाइप, मैक्रो
+A folder can't go inside itself.	कोई फ़ोल्डर अपने ही अंदर नहीं जा सकता।
+“{}” already exists there.	“{}” वहाँ पहले से मौजूद है।

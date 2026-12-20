@@ -16,7 +16,7 @@ use crate::{lsp, palette::Prompt, settings::Settings};
 
 actions!(
     nav,
-    [GoToImplementation, GoToTypeDefinition, ShowCallHierarchy, GoToWorkspaceSymbol, FormatSelection, ToggleInlayHints]
+    [GoToImplementation, GoToTypeDefinition, ShowCallHierarchy, ShowOutgoingCalls, ShowSupertypes, ShowSubtypes, GoToWorkspaceSymbol, FormatSelection, ToggleInlayHints]
 );
 
 pub fn key_bindings() -> Vec<KeyBinding> {
@@ -33,6 +33,9 @@ pub fn commands() -> Vec<(&'static str, Option<&'static str>, Box<dyn Action>)> 
         ("Go to Implementation", Some("cmd-f12"), Box::new(GoToImplementation)),
         ("Go to Type Definition", None, Box::new(GoToTypeDefinition)),
         ("Show Call Hierarchy (Incoming Calls)", Some("shift-alt-h"), Box::new(ShowCallHierarchy)),
+        ("Show Outgoing Calls", None, Box::new(ShowOutgoingCalls)),
+        ("Show Type Hierarchy: Supertypes", None, Box::new(ShowSupertypes)),
+        ("Show Type Hierarchy: Subtypes", None, Box::new(ShowSubtypes)),
         ("Go to Symbol in Workspace…", Some("cmd-t"), Box::new(GoToWorkspaceSymbol)),
         ("Format Selection", Some("cmd-k cmd-f"), Box::new(FormatSelection)),
         ("Toggle Inlay Hints", None, Box::new(ToggleInlayHints)),
@@ -40,6 +43,41 @@ pub fn commands() -> Vec<(&'static str, Option<&'static str>, Box<dyn Action>)> 
 }
 
 struct NavNotice;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Hierarchy {
+    Outgoing,
+    Supertypes,
+    Subtypes,
+}
+
+impl Hierarchy {
+    fn title(self) -> &'static str {
+        match self {
+            Hierarchy::Outgoing => "Outgoing Calls",
+            Hierarchy::Supertypes => "Supertypes",
+            Hierarchy::Subtypes => "Subtypes",
+        }
+    }
+
+    fn heading(self) -> String {
+        crate::i18n::tr(match self {
+            Hierarchy::Outgoing => "What \u{201c}{}\u{201d} calls",
+            Hierarchy::Supertypes => "What \u{201c}{}\u{201d} extends or implements",
+            Hierarchy::Subtypes => "What extends or implements \u{201c}{}\u{201d}",
+        })
+        .to_string()
+    }
+
+    fn nothing(self) -> String {
+        crate::i18n::tr(match self {
+            Hierarchy::Outgoing => "\u{201c}{}\u{201d} calls nothing, or the server can't tell.",
+            Hierarchy::Supertypes => "\u{201c}{}\u{201d} has no supertypes, or the server can't tell.",
+            Hierarchy::Subtypes => "Nothing extends \u{201c}{}\u{201d}, or the server can't tell.",
+        })
+        .to_string()
+    }
+}
 
 /// Locations from a definition-style answer (one, a list, or links).
 pub fn locations_from(value: Value) -> Vec<Location> {
@@ -87,6 +125,9 @@ impl Workspace {
             this.goto_locations("textDocument/typeDefinition", "Go to Type Definition", window, cx)
         }))
         .on_action(cx.listener(|this, _: &ShowCallHierarchy, window, cx| this.call_hierarchy(window, cx)))
+        .on_action(cx.listener(|this, _: &ShowOutgoingCalls, window, cx| this.hierarchy(Hierarchy::Outgoing, window, cx)))
+        .on_action(cx.listener(|this, _: &ShowSupertypes, window, cx| this.hierarchy(Hierarchy::Supertypes, window, cx)))
+        .on_action(cx.listener(|this, _: &ShowSubtypes, window, cx| this.hierarchy(Hierarchy::Subtypes, window, cx)))
         .on_action(cx.listener(|this, _: &GoToWorkspaceSymbol, window, cx| this.workspace_symbols(window, cx)))
         .on_action(cx.listener(|this, _: &FormatSelection, window, cx| this.format_selection(window, cx)))
         .on_action(cx.listener(|this, _: &ToggleInlayHints, window, cx| {
@@ -193,6 +234,65 @@ impl Workspace {
                     this.ask_with(prompt, items, open_picked, window, cx);
                 }
                 Err(err) => this.code_error(TITLE, err, window, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// What the function under the cursor calls, or the types above or below
+    /// the type under it.
+    pub(super) fn hierarchy(&mut self, which: Hierarchy, window: &mut Window, cx: &mut Context<Self>) {
+        let title = which.title();
+        let Some((doc, _, text, offset)) = self.code_target(title, window, cx) else { return };
+        let name = super::code_glue::word_at(&text, offset).map(|r| text[r].to_string()).unwrap_or_default();
+        let params = doc.at(&text, offset);
+        let client = doc.client.clone();
+        let root = self.root(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let result: anyhow::Result<Vec<(String, String)>> = async {
+                let (prepare, ask) = match which {
+                    Hierarchy::Outgoing => ("textDocument/prepareCallHierarchy", "callHierarchy/outgoingCalls"),
+                    Hierarchy::Supertypes => ("textDocument/prepareTypeHierarchy", "typeHierarchy/supertypes"),
+                    Hierarchy::Subtypes => ("textDocument/prepareTypeHierarchy", "typeHierarchy/subtypes"),
+                };
+                let items = client.clone().request(prepare, params).await?;
+                let Some(item) = items.as_array().and_then(|a| a.first()).cloned() else { return Ok(Vec::new()) };
+                let answer = client.request(ask, json!({ "item": item })).await?;
+                let mut out = Vec::new();
+                for entry in answer.as_array().into_iter().flatten() {
+                    // Outgoing calls wrap the callee in "to".
+                    let target = if which == Hierarchy::Outgoing { &entry["to"] } else { entry };
+                    let label = target["name"].as_str().unwrap_or("?");
+                    let detail = target["detail"].as_str().filter(|d| !d.is_empty() && *d != label).map(|d| format!(" {d}")).unwrap_or_default();
+                    let Some(path) = target["uri"].as_str().and_then(lsp::uri_to_path) else { continue };
+                    let path = lsp::real_path(path);
+                    let rel = match &root {
+                        Some(r) if path.starts_with(r) => path.strip_prefix(r).unwrap_or(&path).to_string_lossy().to_string(),
+                        _ => path.to_string_lossy().to_string(),
+                    };
+                    let at = &target["selectionRange"]["start"];
+                    let line = at["line"].as_u64().unwrap_or(0) as u32;
+                    let col = at["character"].as_u64().unwrap_or(0) as u32;
+                    out.push((format!("{label}{detail}    {rel}:{}", line + 1), format!("{}\n{}\n{}", path.to_string_lossy(), line + 1, col + 1)));
+                }
+                Ok(out)
+            }
+            .await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(items) if items.is_empty() => window.push_notification(
+                    Notification::info(which.nothing().replacen("{}", &name, 1)).title(crate::i18n::tr(title)).id::<NavNotice>(),
+                    cx,
+                ),
+                Ok(items) => {
+                    let prompt = Prompt {
+                        placeholder: format!("{}  ·  {}", which.heading().replacen("{}", &name, 1), crate::i18n::tr("type to filter")),
+                        empty_hint: crate::i18n::tr("Nothing matches").into(),
+                        icon: Some(if which == Hierarchy::Outgoing { Lucide::GitFork } else { Lucide::Network }),
+                        ..Default::default()
+                    };
+                    this.ask_with(prompt, items, open_picked, window, cx);
+                }
+                Err(err) => this.code_error(title, err, window, cx),
             });
         })
         .detach();

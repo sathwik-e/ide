@@ -134,7 +134,11 @@ pub fn apply_theme(settings: &Settings, cx: &mut App) {
     });
 }
 
+/// When `main()` started (for `qstar --bench`).
+pub static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 fn main() {
+    let _ = STARTED.set(std::time::Instant::now());
     // `QStar --version` (the `qstar -v` command and the updater ask).
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("{}", env!("CARGO_PKG_VERSION"));
@@ -171,7 +175,7 @@ fn main() {
     #[cfg(not(target_os = "macos"))]
     let (from_args, testing) = {
         let args: Vec<String> = std::env::args().skip(1).collect();
-        let testing = args.iter().any(|a| a.starts_with("--selftest") || a == "--bench-tabs");
+        let testing = args.iter().any(|a| a.starts_with("--selftest") || a == "--bench-tabs" || a == "--bench" || a == "--screenshots");
         let items = std::env::current_dir().map(|cwd| instance::items_from_args(&args, &cwd)).unwrap_or_default();
         if !testing && instance::forward(&Settings::dir(), &items) {
             return;
@@ -364,7 +368,7 @@ fn set_dock_icon_if_unbundled() {
 /// Reopen the windows from last time (front window last, so it ends up in
 /// front), or one window when there's nothing to restore.
 fn restore_windows(cx: &mut App) {
-    let testing = std::env::args().any(|a| (a.starts_with("--selftest") && a != "--selftest-restore") || a == "--bench-tabs");
+    let testing = std::env::args().any(|a| (a.starts_with("--selftest") && a != "--selftest-restore") || a == "--bench-tabs" || a == "--bench" || a == "--screenshots");
     let session = settings::SharedSession::get(cx);
     let (mut saved, last_folder) = {
         let s = session.borrow();

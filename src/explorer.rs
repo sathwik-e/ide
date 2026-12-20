@@ -20,6 +20,44 @@ use notify::{RecursiveMode, Watcher};
 
 use crate::icons;
 
+/// A file or folder being dragged in the Explorer, to move it.
+#[derive(Clone)]
+pub struct DraggedPath {
+    pub path: PathBuf,
+    name: SharedString,
+}
+
+impl Render for DraggedPath {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .px_2p5()
+            .py_1()
+            .rounded(px(8.))
+            .text_sm()
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .text_color(theme.foreground)
+            .child(self.name.clone())
+    }
+}
+
+/// Why `from` can't be moved into folder `dir`, if it can't.
+pub fn move_refusal(from: &Path, dir: &Path) -> Option<String> {
+    let name = from.file_name()?.to_string_lossy().to_string();
+    if from.parent() == Some(dir) {
+        return Some(String::new());
+    }
+    if dir.starts_with(from) {
+        return Some(crate::i18n::tr("A folder can't go inside itself.").to_string());
+    }
+    if dir.join(&name).exists() {
+        return Some(crate::i18n::tr("\u{201c}{}\u{201d} already exists there.").replacen("{}", &name, 1));
+    }
+    None
+}
+
 #[derive(Clone)]
 struct Row {
     path: PathBuf,
@@ -44,6 +82,9 @@ pub enum ExplorerEvent {
     FilesChanged(Vec<PathBuf>),
     Deleted(PathBuf),
     Renamed(PathBuf, PathBuf),
+    /// Rename asked for: the workspace lets language servers update imports
+    /// first, then calls [`Explorer::finish_rename`].
+    RenameRequested(PathBuf, PathBuf),
     /// A new file (false) or folder (true) was made.
     Created(PathBuf, bool),
 }
@@ -368,15 +409,40 @@ impl Explorer {
                 window.push_notification(format!("\u{201c}{name}\u{201d} already exists here."), cx);
                 return;
             }
-            if to != path && std::fs::rename(&path, &to).is_ok() {
-                explorer.update(cx, |this, cx| {
-                    this.rebuild();
-                    this.selected = Some(to.clone());
-                    cx.emit(ExplorerEvent::Renamed(path.clone(), to));
-                    cx.notify();
-                });
+            if to != path {
+                explorer.update(cx, |_, cx| cx.emit(ExplorerEvent::RenameRequested(path.clone(), to)));
             }
         });
+    }
+
+    /// Move `from` into folder `dir` (a drop): the workspace lets language
+    /// servers update imports first, as for a rename.
+    pub fn move_into(&mut self, from: &Path, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        match move_refusal(from, dir) {
+            Some(why) if why.is_empty() => {}
+            Some(why) => window.push_notification(why, cx),
+            None => {
+                let Some(name) = from.file_name() else { return };
+                cx.emit(ExplorerEvent::RenameRequested(from.to_path_buf(), dir.join(name)));
+            }
+        }
+    }
+
+    /// Rename `from` to `to` on disk, and say so. Returns the error, if any.
+    pub fn finish_rename(&mut self, from: &std::path::Path, to: &std::path::Path, cx: &mut Context<Self>) -> Result<(), String> {
+        std::fs::rename(from, to).map_err(|e| e.to_string())?;
+        // Show it where it went.
+        let folders = self.folders();
+        let mut dir = to.parent();
+        while let Some(d) = dir.filter(|d| folders.iter().any(|f| d.starts_with(f))) {
+            self.expanded.insert(d.to_path_buf());
+            dir = d.parent();
+        }
+        self.rebuild();
+        self.selected = Some(to.to_path_buf());
+        cx.emit(ExplorerEvent::Renamed(from.to_path_buf(), to.to_path_buf()));
+        cx.notify();
+        Ok(())
     }
 
     fn confirm_delete(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -639,7 +705,12 @@ impl Render for Explorer {
                                     };
                                     let view = view.clone();
                                     let view2 = view.clone();
+                                    let view3 = view.clone();
                                     let path = row.path.clone();
+                                    // Where a drop on this row goes: the folder, or the file's.
+                                    let drop_dir = if row.is_dir { row.path.clone() } else { row.path.parent().map(Path::to_path_buf).unwrap_or_default() };
+                                    let over_dir = drop_dir.clone();
+                                    let dragged = DraggedPath { path: row.path.clone(), name: row.name.clone() };
                                     Some(
                                         div()
                                             .id(SharedString::from(row.path.to_string_lossy().to_string()))
@@ -713,6 +784,19 @@ impl Render for Explorer {
                                             .on_click(move |event, _, cx| {
                                                 let keep = event.click_count() >= 2;
                                                 view.update(cx, |this, cx| this.toggle(ix, keep, cx))
+                                            })
+                                            .when(!row.header, |d| d.on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone())))
+                                            .drag_over::<DraggedPath>(move |d, dragged, _, cx| {
+                                                if move_refusal(&dragged.path, &over_dir).is_none() {
+                                                    d.bg(cx.theme().primary.opacity(0.12))
+                                                } else {
+                                                    d
+                                                }
+                                            })
+                                            .on_drop(move |dragged: &DraggedPath, window, cx| {
+                                                let from = dragged.path.clone();
+                                                let dir = drop_dir.clone();
+                                                view3.update(cx, |this, cx| this.move_into(&from, &dir, window, cx));
                                             }),
                                     )
                                 })

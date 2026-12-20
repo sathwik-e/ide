@@ -710,7 +710,7 @@ fn relaunch_windows(exe: &Path) -> std::io::Result<std::process::Child> {
 /// Check shortly after launch and every few hours while QStar runs.
 pub fn start(cx: &mut App) {
     cx.set_global(Updater::default());
-    if crate::package::is_store() || std::env::args().any(|a| a.starts_with("--selftest") || a == "--bench-tabs") {
+    if crate::package::is_store() || std::env::args().any(|a| a.starts_with("--selftest") || a == "--bench-tabs" || a == "--bench" || a == "--screenshots") {
         return;
     }
     cx.spawn(async move |cx| {

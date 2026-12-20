@@ -42,6 +42,16 @@ pub fn login_path() -> String {
                 path.push_str(extra);
             }
         }
+        // rustup's tools (cargo, rust-analyzer), for shells whose profile
+        // doesn't add them (fish, a GUI-only login).
+        if let Some(home) = std::env::var_os("HOME") {
+            let cargo = std::path::Path::new(&home).join(".cargo/bin");
+            let cargo = cargo.to_string_lossy();
+            if !path.split(':').any(|p| p == cargo) && std::path::Path::new(cargo.as_ref()).is_dir() {
+                path.push(':');
+                path.push_str(&cargo);
+            }
+        }
         path
     })
     .clone()

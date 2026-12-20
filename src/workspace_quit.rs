@@ -66,7 +66,7 @@ pub fn describe(u: &Unsaved) -> String {
 /// quit with edits on purpose.
 fn skip_checks() -> bool {
     std::env::args().any(|a| {
-        matches!(a.as_str(), "--selftest-features" | "--selftest-recovery" | "--selftest-stage" | "--selftest-ext" | "--selftest-update" | "--selftest-restore" | "--selftest-collab-host" | "--selftest-collab-guest" | "--bench-tabs")
+        matches!(a.as_str(), "--selftest-features" | "--selftest-recovery" | "--selftest-stage" | "--selftest-ext" | "--selftest-update" | "--selftest-restore" | "--selftest-collab-host" | "--selftest-collab-guest" | "--bench-tabs" | "--bench" | "--screenshots")
     })
 }
 

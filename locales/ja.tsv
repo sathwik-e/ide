@@ -706,3 +706,25 @@ Show in File Explorer	エクスプローラーで表示
 Show in Files	ファイルで表示
 Preview tabs	プレビュータブ
 A single click in the Explorer shows the file in a tab the next click reuses; edit it or double-click to keep it	エクスプローラーでのシングルクリックはファイルをタブで表示し、次のクリックでそのタブを再利用します。編集するかダブルクリックすると残ります
+type to filter	入力して絞り込み
+Nothing matches	一致なし
+Show Outgoing Calls	呼び出し先を表示
+Show Type Hierarchy: Supertypes	型階層を表示: スーパータイプ
+Show Type Hierarchy: Subtypes	型階層を表示: サブタイプ
+Outgoing Calls	呼び出し先
+Supertypes	スーパータイプ
+Subtypes	サブタイプ
+What “{}” calls	「{}」が呼び出すもの
+What “{}” extends or implements	「{}」が継承・実装するもの
+What extends or implements “{}”	「{}」を継承・実装するもの
+“{}” calls nothing, or the server can't tell.	「{}」は何も呼び出していないか、サーバーが判断できません。
+“{}” has no supertypes, or the server can't tell.	「{}」にスーパータイプはないか、サーバーが判断できません。
+Nothing extends “{}”, or the server can't tell.	「{}」を継承するものはないか、サーバーが判断できません。
+Couldn't rename	名前を変更できませんでした
+Updated 1 place that refers to it.	参照している 1 か所を更新しました。
+Updated {} places that refer to it.	参照している {} か所を更新しました。
+Renamed	名前を変更しました
+Semantic highlighting	セマンティックハイライト
+Color names by what the language server says they are: parameters, types, macros	言語サーバーが示す種類（パラメーター、型、マクロ）で名前を色分けします
+A folder can't go inside itself.	フォルダーをそれ自身の中には移動できません。
+“{}” already exists there.	「{}」はそこに既にあります。

@@ -706,3 +706,25 @@ Show in File Explorer	Im Datei-Explorer zeigen
 Show in Files	In Dateien zeigen
 Preview tabs	Vorschau-Tabs
 A single click in the Explorer shows the file in a tab the next click reuses; edit it or double-click to keep it	Ein Klick im Explorer zeigt die Datei in einem Tab, den der nächste Klick wiederverwendet; bearbeite sie oder doppelklicke, um sie zu behalten
+type to filter	zum Filtern tippen
+Nothing matches	Keine Treffer
+Show Outgoing Calls	Ausgehende Aufrufe anzeigen
+Show Type Hierarchy: Supertypes	Typhierarchie anzeigen: Obertypen
+Show Type Hierarchy: Subtypes	Typhierarchie anzeigen: Untertypen
+Outgoing Calls	Ausgehende Aufrufe
+Supertypes	Obertypen
+Subtypes	Untertypen
+What “{}” calls	Was „{}“ aufruft
+What “{}” extends or implements	Was „{}“ erweitert oder implementiert
+What extends or implements “{}”	Was von „{}“ erbt oder es implementiert
+“{}” calls nothing, or the server can't tell.	„{}“ ruft nichts auf, oder der Server weiß es nicht.
+“{}” has no supertypes, or the server can't tell.	„{}“ hat keine Obertypen, oder der Server weiß es nicht.
+Nothing extends “{}”, or the server can't tell.	Nichts erweitert „{}“, oder der Server weiß es nicht.
+Couldn't rename	Umbenennen fehlgeschlagen
+Updated 1 place that refers to it.	1 Stelle, die darauf verweist, wurde aktualisiert.
+Updated {} places that refer to it.	{} Stellen, die darauf verweisen, wurden aktualisiert.
+Renamed	Umbenannt
+Semantic highlighting	Semantische Hervorhebung
+Color names by what the language server says they are: parameters, types, macros	Färbt Namen danach, was sie laut Sprachserver sind: Parameter, Typen, Makros
+A folder can't go inside itself.	Ein Ordner kann nicht in sich selbst liegen.
+“{}” already exists there.	„{}“ gibt es dort schon.

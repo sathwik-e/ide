@@ -602,6 +602,13 @@ impl Workspace {
                     s.rulers = saved.1.clone();
                 })
             });
+            // Leave nothing unsaved behind, so Quit doesn't stop to ask.
+            let _ = this.update_in(cx, |w, _, cx| {
+                for b in w.buffers.iter_mut() {
+                    b.dirty = false;
+                }
+                cx.notify();
+            });
             let _ = std::fs::remove_dir_all(&dir);
             let _ = cx.update(|window, cx| window.dispatch_action(Box::new(super::Quit), cx));
         })
