@@ -208,6 +208,10 @@ archs() { lipo -archs "$1" 2>/dev/null || echo "?"; }
   fi
   echo
   echo "QStar's count includes the shell of the terminal it keeps docked. Memory is macOS's footprint (\`footprint\`), shared memory counted once."
+  if [ -d "$qstar_app" ]; then
+    bundle_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$qstar_app/Contents/Info.plist" 2>/dev/null || echo "?")"
+    echo "QStar's size on disk is of the app bundle at $(basename "$qstar_app") (version $bundle_version); its memory, of the qstar measured above."
+  fi
 } >> "$out"
 
 echo "Wrote $out" >&2
