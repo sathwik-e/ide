@@ -123,7 +123,14 @@ fn alive(dir: &Path, pid: u32) -> bool {
     }
     match File::open(dir.join(format!("{pid}.lock"))) {
         Ok(f) => match f.try_lock() {
-            Ok(()) => false,
+            // Let go of it explicitly: closing our copy isn't enough when a
+            // program another thread is starting was forked in the
+            // meantime. Its copy shares the lock until it execs, and a
+            // second look would then take the gone QStar for a running one.
+            Ok(()) => {
+                let _ = f.unlock();
+                false
+            }
             Err(std::fs::TryLockError::WouldBlock) => true,
             Err(_) => false,
         },

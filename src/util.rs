@@ -302,6 +302,25 @@ pub fn shortcut(binding: &'static str) -> &'static str {
 pub fn cmd(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     #[allow(unused_mut)]
     let mut command = std::process::Command::new(program);
+    // `pre_exec` makes std fork() instead of posix_spawn(). On macOS the
+    // child side of fork() runs libnotify's fork handler, which needs
+    // libnotify's per-process state set up (once, on first use). If another
+    // thread is part way through setting it up at that moment, the child
+    // finds it half done and aborts before exec ("crashed on child side of
+    // fork pre-exec" in its crash report), which looks like the program
+    // dying of SIGKILL before it ran. Set it up before the first fork, so
+    // the set-up can never be caught half done.
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn notify_is_valid_token(token: libc::c_int) -> bool;
+        }
+        static NOTIFY_READY: std::sync::Once = std::sync::Once::new();
+        // SAFETY: no preconditions; any token can be asked about.
+        NOTIFY_READY.call_once(|| unsafe {
+            notify_is_valid_token(0);
+        });
+    }
     #[cfg(unix)]
     unsafe {
         use std::os::unix::process::CommandExt as _;

@@ -1047,7 +1047,10 @@ mod tests {
     fn nothing_readable_crosses_the_wire() {
         let (host, hev) = Host::start(0, "Host".into(), vec!["plans/notes.txt".into()]).unwrap();
         let (port, seen) = relay(host.port, None);
-        let (g, ev) = Guest::connect(&invite("127.0.0.1", port, &host.token), "Ann").unwrap();
+        // Every secret has a character base64 never uses (a space, a dot),
+        // so random ciphertext can't spell one by chance ("Ann" alone
+        // turned up in one test run of about 100); the token is 16 characters.
+        let (g, ev) = Guest::connect(&invite("127.0.0.1", port, &host.token), "Ann Lee").unwrap();
         assert!(matches!(next(&ev), Event::Welcome { files, .. } if files == vec!["plans/notes.txt"]));
         assert!(matches!(next(&hev), Event::Joined(_)));
         assert!(matches!(next(&hev), Event::Peers(_)));
@@ -1062,7 +1065,7 @@ mod tests {
             e => panic!("{e:?}"),
         }
         let wire = String::from_utf8_lossy(&seen.lock().unwrap()).to_string();
-        for secret in ["TOP SECRET", "notes.txt", "Ann", host.token.as_str()] {
+        for secret in ["TOP SECRET", "notes.txt", "Ann Lee", host.token.as_str()] {
             assert!(!wire.contains(secret), "{secret:?} was readable on the wire");
         }
         assert!(wire.contains("\"challenge\""), "the handshake is the only clear text");
