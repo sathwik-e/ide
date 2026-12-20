@@ -59,7 +59,9 @@ chmod +x "$work/capture.sh"
 # A fresh settings folder, and a shell prompt with nothing personal in it.
 home="$work/home"
 mkdir -p "$home"
+# rustup's toolchains, for the terminal's `cargo run` and rust-analyzer.
 [ -d "$HOME/.cargo" ] && ln -s "$HOME/.cargo" "$home/.cargo"
+[ -d "${RUSTUP_HOME:-$HOME/.rustup}" ] && ln -s "${RUSTUP_HOME:-$HOME/.rustup}" "$home/.rustup"
 printf "PROMPT='%%1~ %%# '\n" > "$home/.zshrc"
 printf "PS1='\\\\W \\\\$ '\n" > "$home/.bashrc"
 

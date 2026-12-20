@@ -900,8 +900,8 @@ impl Workspace {
             this.vim_start(window, cx);
             this.nb_start(window, cx);
             // First launch: introduce QStar (once, in the first window only).
-            // (Never during self-tests and benchmarks, which drive the window.)
-            let scripted = std::env::args().any(|a| a.starts_with("--selftest") || a.starts_with("--bench"));
+            // (Never during self-tests, benchmarks and screenshots, which drive the window.)
+            let scripted = std::env::args().any(|a| a.starts_with("--selftest") || a.starts_with("--bench") || a == "--screenshots");
             if !scripted && !Settings::get(cx).tour_seen && crate::opener::Windows::count(cx) <= 1 {
                 crate::tour::Tour::open(cx.entity().downgrade(), window, cx);
             }

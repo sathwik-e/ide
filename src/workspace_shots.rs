@@ -88,7 +88,6 @@ mod tests {
 "#;
 
 const SHAPES_CPP: &str = r#"// Label printer shapes.
-#include <cmath>
 
 struct Shape {
     virtual double area() const = 0;
@@ -102,7 +101,7 @@ struct Square : Shape {
 
 struct Circle : Shape {
     double radius = 1;
-    double area() const override { return M_PI * radius * radius; }
+    double area() const override { return 3.14159265 * radius * radius; }
 };
 
 struct Label : Square {
@@ -132,7 +131,7 @@ impl Workspace {
         git(&["add", "."]);
         git(&["commit", "-qm", "Shelves and items"]);
         // An uncommitted change, for the change peek.
-        std::fs::write(dir.join("src/stock.rs"), STOCK_RS.replace("i.count < below", "i.count <= below")).unwrap();
+        std::fs::write(dir.join("src/stock.rs"), STOCK_RS.replace("self.count as f64 * self.price", "f64::from(self.count) * self.price")).unwrap();
         window.resize(size(px(1440.), px(900.)));
         self.set_root(Some(dir.clone()), window, cx);
 
@@ -223,19 +222,28 @@ impl Workspace {
             let _ = this.update_in(cx, |w, window, cx| w.close_palette(window, cx));
 
             // 4. The change peek, with Stage.
-            let low = STOCK_RS.find("i.count < below").unwrap();
+            let low = STOCK_RS.find("self.count as f64").unwrap();
             open_at(cx, dir.join("src/stock.rs"), low);
             wait(800).await;
-            let line = STOCK_RS[..low].lines().count() - 1;
-            let _ = this.update_in(cx, |w, window, cx| {
-                if let Some(ix) = w.active {
-                    let id = w.buffers[ix].id;
-                    w.peek_at_line(id, line, window, cx);
-                    if w.peek.is_none() {
-                        w.peek_at_line(id, line + 1, window, cx);
-                    }
+            // 0-based line of the change.
+            let line = STOCK_RS[..low].matches('\n').count();
+            let _ = this.update_in(cx, |w, window, cx| w.go_to(line as u32 + 1, 1, window, cx));
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(10) {
+                let shown = this
+                    .update_in(cx, |w, window, cx| {
+                        if let Some(ix) = w.active {
+                            let id = w.buffers[ix].id;
+                            w.peek_at_line(id, line, window, cx);
+                        }
+                        w.peek.is_some()
+                    })
+                    .unwrap_or(false);
+                if shown {
+                    break;
                 }
-            });
+                wait(300).await;
+            }
             wait(800).await;
             shoot("change-peek").await;
 
