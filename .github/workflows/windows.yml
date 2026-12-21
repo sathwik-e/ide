@@ -245,6 +245,43 @@ jobs:
           if (Get-AppxPackage -Name $pkg.Name) { throw 'the package is still installed' }
           'The Store package installs, runs and uninstalls cleanly.'
 
+      # Microsoft's Windows App Certification Kit on the Store package: the
+      # same kind of checks the Store runs during certification (manifest,
+      # files, blocked APIs, crashes and hangs, startup). It installs the
+      # test-signed copy from the step above (its certificate is still
+      # trusted), runs the tests and uninstalls it. Any failed test fails the
+      # build; the full report is kept with the build's downloads.
+      - name: Windows App Certification Kit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $appcert = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          if (-not (Test-Path $appcert)) { throw "The Windows App Certification Kit isn't installed on this machine ($appcert)" }
+          $test = Join-Path $env:RUNNER_TEMP 'qstar-test.msix'
+          $report = Join-Path $PWD 'QStar-appcert-report.xml'
+          & $appcert reset | Out-Null
+          & $appcert test -appxpackagepath $test -reportoutputpath $report
+          if (-not (Test-Path $report)) { throw "appcert wrote no report (exit $LASTEXITCODE)" }
+          [xml]$xml = Get-Content $report
+          $overall = $xml.REPORT.OVERALL_RESULT
+          $failed = @()
+          foreach ($t in $xml.SelectNodes('//TEST')) {
+            $result = $t.RESULT.InnerText
+            if (-not $result) { $result = $t.RESULT }
+            "{0,-8} {1}" -f $result, $t.NAME
+            if ($result -eq 'FAIL') { $failed += $t.NAME }
+          }
+          "Overall: $overall"
+          if ($overall -eq 'FAIL' -or $failed.Count -gt 0) { throw "Certification Kit tests failed: $($failed -join ', ')" }
+          Get-AppxPackage -Name $env:MSIX_NAME_USED | Remove-AppxPackage -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: QStar-appcert-report
+          path: QStar-appcert-report.xml
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@v4
         with:
           name: QStar-windows-x64
