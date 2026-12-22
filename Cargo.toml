@@ -78,6 +78,9 @@ gpui-base = { path = "vendor/gpui-base" }
 gpui-component = { path = "vendor/gpui-component" }
 # Software renderers draw through OpenGL first (see sort_adapters).
 gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
+# Lines shaped from cached words, and idle window surfaces given back (see
+# vendor/gpui-fast-apple/src/fast/word_shaping.rs and resting_surfaces.rs).
+gpui-fast-apple = { path = "vendor/gpui-fast-apple" }
 
 [profile.dev]
 opt-level = 1
