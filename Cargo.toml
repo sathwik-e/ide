@@ -72,6 +72,10 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSData"] }
 objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSResponder"] }
 
+[dev-dependencies]
+# To check the vendored fold scan (src/fold_scan_tests.rs).
+tree-sitter = "0.26"
+
 [patch.crates-io]
 accesskit = { path = "vendor/accesskit" }
 gpui-base = { path = "vendor/gpui-base" }

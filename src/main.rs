@@ -27,6 +27,8 @@ mod history;
 mod i18n;
 mod explorer;
 mod ext;
+#[cfg(test)]
+mod fold_scan_tests;
 mod find;
 mod formatter;
 mod git;

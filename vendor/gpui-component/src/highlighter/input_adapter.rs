@@ -244,29 +244,8 @@ fn extract_fold_ranges_in_range(
     tree: &tree_sitter::Tree,
     byte_range: Range<usize>,
 ) -> Vec<FoldRange> {
-    fn collect(node: tree_sitter::Node, bytes: &Range<usize>, ranges: &mut Vec<FoldRange>) {
-        if node.end_byte() <= bytes.start || node.start_byte() >= bytes.end {
-            return;
-        }
-        let start = node.start_position().row;
-        let end = node.end_position().row;
-        if end.saturating_sub(start) < 2 {
-            return;
-        }
-        ranges.push(FoldRange::new(start, end));
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            collect(child, bytes, ranges);
-        }
-    }
-
-    let root = tree.root_node();
-    let mut ranges = Vec::new();
-    let mut cursor = root.walk();
-    for child in root.named_children(&mut cursor) {
-        collect(child, &byte_range, &mut ranges);
-    }
-    ranges.sort_by_key(|range| range.start_line);
-    ranges.dedup_by_key(|range| range.start_line);
-    ranges
+    super::fold_scan::fold_lines(tree, byte_range)
+        .into_iter()
+        .map(|(start, end)| FoldRange::new(start, end))
+        .collect()
 }
