@@ -177,8 +177,14 @@ impl Lsp {
 
             if let Some(task) = task_result {
                 if let Ok(tokens) = task.await {
-                    // Positions refer to the text the request was made for.
-                    let decoded = decode_semantic_tokens(&tokens, &legend, &text);
+                    // Positions refer to the text the request was made for. A
+                    // long file has 100,000 tokens, each looked up in the text:
+                    // off the main thread, so no keystroke waits for it. An edit
+                    // meanwhile drops this task, and with it the answer.
+                    let decoded = cx
+                        .background_executor()
+                        .spawn(async move { decode_semantic_tokens(&tokens, &legend, &text) })
+                        .await;
                     let _ = input_state.update(cx, |input_state, cx| {
                         if decoded != input_state.extras.lsp.semantic_tokens {
                             input_state.extras.lsp.semantic_tokens = decoded;

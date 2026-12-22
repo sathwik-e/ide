@@ -539,17 +539,17 @@ impl LspClient {
         Ok(())
     }
 
-    fn send_request(&self, method: &str, params: Value) -> Result<smol::channel::Receiver<Result<Value, String>>> {
+    fn send_request(&self, method: &str, params: Value) -> Result<(u64, smol::channel::Receiver<Result<Value, String>>)> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = smol::channel::bounded(1);
         self.pending.lock().map_err(|_| anyhow!("poisoned"))?.insert(id, tx);
         let mut w = self.stdin.lock().map_err(|_| anyhow!("poisoned"))?;
         write_message(&mut *w, &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
-        Ok(rx)
+        Ok((id, rx))
     }
 
     pub fn request_blocking(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
-        let rx = self.send_request(method, params)?;
+        let (_, rx) = self.send_request(method, params)?;
         smol::block_on(async {
             smol::future::or(
                 async { rx.recv().await.map_err(|e| anyhow!("{e}"))?.map_err(|e| anyhow!(e)) },
@@ -563,7 +563,10 @@ impl LspClient {
     }
 
     pub async fn request(self: Arc<Self>, method: &'static str, params: Value) -> Result<Value> {
-        let rx = self.send_request(method, params)?;
+        let (id, rx) = self.send_request(method, params)?;
+        // An edit or another request often drops this one before the answer:
+        // tell the server, or it works the whole answer out for nobody.
+        let _cancel = CancelOnDrop { client: self.clone(), id };
         smol::future::or(
             async { rx.recv().await.map_err(|e| anyhow!("{e}"))?.map_err(|e| anyhow!(e)) },
             async {
@@ -572,6 +575,22 @@ impl LspClient {
             },
         )
         .await
+    }
+}
+
+/// Tells the server to stop working on a request once nobody waits for it.
+struct CancelOnDrop {
+    client: Arc<LspClient>,
+    id: u64,
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        // Answered requests are no longer pending.
+        let waiting = self.client.pending.lock().is_ok_and(|mut p| p.remove(&self.id).is_some());
+        if waiting {
+            let _ = self.client.notify("$/cancelRequest", json!({"id": self.id}));
+        }
     }
 }
 

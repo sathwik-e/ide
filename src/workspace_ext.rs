@@ -72,6 +72,13 @@ pub fn commands() -> Vec<(&'static str, Option<&'static str>, Box<dyn Action>)> 
     ]
 }
 
+/// The cursor rests on a symbol this long before its other uses are found.
+const CURSOR_REST: Duration = Duration::from_millis(75);
+/// The same, after typing.
+const EDIT_REST: Duration = Duration::from_millis(250);
+/// Typing rests this long before inlay hints are asked for again.
+const HINTS_REST: Duration = Duration::from_millis(400);
+
 /// The project-wide TODO list shown in the bottom panel.
 #[derive(Default)]
 pub struct TodoList {
@@ -209,6 +216,19 @@ impl Workspace {
     /// React to an edit. Runs Auto Rename Tag / Auto Close Tag, then
     /// schedules the decoration refresh.
     pub(super) fn ext_on_change(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.buffers.iter().find(|b| b.id == id).and_then(|b| b.editor().cloned());
+        if let (Some(editor), Some(state)) = (editor, self.ext.get_mut(&id)) {
+            state.edited = Some(std::time::Instant::now());
+            let e = editor.read(cx);
+            let (text, lines) = (e.text(), e.text().lines_len());
+            if lines != state.hints_lines && !state.hints.is_empty() {
+                let cursor = e.cursor_position().line;
+                let start = (cursor as usize).saturating_sub(lines.saturating_sub(state.hints_lines));
+                let start_empty = text.slice_line(start).to_string().trim().is_empty();
+                ext::shift_hints(&mut state.hints, state.hints_lines, lines, cursor, start_empty);
+            }
+            state.hints_lines = lines;
+        }
         self.ext_cursor_changed(id, cx);
         self.ext_tags(id, window, cx);
         self.ext_schedule_refresh(id, window, cx);
@@ -458,8 +478,30 @@ impl Workspace {
             state.errors = errors;
         }
         self.ext_annotate(id, cx);
-        // New diagnostics mean the server has looked at the latest text.
-        self.ext_inlay_hints(id, cx);
+        // New diagnostics mean the server has looked at the latest text. They
+        // keep coming while you type; an answer for a text that changes again
+        // is thrown away, and working one out for a long file takes the server
+        // most of a second. So ask once typing rests.
+        let wait = cx.spawn(async move |this, cx| loop {
+            let left = this.update(cx, |this, _| this.ext_until_rest(id, HINTS_REST)).ok().flatten();
+            match left {
+                Some(left) => smol::Timer::after(left).await,
+                None => {
+                    let _ = this.update(cx, |this, cx| this.ext_inlay_hints(id, cx));
+                    break;
+                }
+            };
+        });
+        if let Some(state) = self.ext.get_mut(&id) {
+            state.hints_wait = Some(wait);
+        }
+    }
+
+    /// How long until tab `id` has gone `rest` without an edit; `None` when
+    /// it already has.
+    fn ext_until_rest(&self, id: u64, rest: Duration) -> Option<Duration> {
+        let edited = self.ext.get(&id)?.edited?;
+        rest.checked_sub(edited.elapsed()).filter(|left| !left.is_zero())
     }
 
     /// Ask the buffer's language server for inlay hints and show the type
@@ -498,6 +540,7 @@ impl Workspace {
                     return;
                 }
                 state.hints = ext::inlay_hint_lines(&text, &value);
+                state.hints_lines = editor.read(cx).text().lines_len();
                 this.ext_annotate(id, cx);
             });
         })
@@ -651,8 +694,12 @@ impl Workspace {
             self.ext_annotate(id, cx);
         }
         if !highlight && !blame { return; }
+        // Longer after an edit than after a move: a fast typist's keys are
+        // 50 ms apart, and each question about a long file costs the server
+        // (and copying the text) more than a key should.
+        let rest = CURSOR_REST.max(self.ext_until_rest(id, EDIT_REST).unwrap_or_default());
         self.cursor_idle = Some(cx.spawn(async move |this, cx| {
-            smol::Timer::after(Duration::from_millis(45)).await;
+            smol::Timer::after(rest).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(b) = this.active.and_then(|ix| this.buffers.get(ix)).filter(|b| b.id == id) else { return };
                 if highlight && let Some(editor) = b.editor() {
