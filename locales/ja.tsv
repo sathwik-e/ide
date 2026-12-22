@@ -1,0 +1,730 @@
+# QStar interface text: English, a tab, then the translation. Machine-translated; not yet reviewed by a native speaker.
+23 themes including two high-contrast ones, glass or solid windows, and a theme editor of your own.	ハイコントラスト 2 種を含む 23 のテーマ、ガラスまたは不透明のウインドウ、そして自分だけのテーマエディタ。
+> commands  ·  @ symbols  ·  : go to line	> コマンド  ·  @ シンボル  ·  : 行へ移動
+A call's parameters as you type, the current one in bold	入力中に呼び出しのパラメータを表示し、現在のものを太字に
+A fast, native code editor for the Mac. This takes about two minutes.	Mac 用の高速なネイティブコードエディタです。約 2 分で終わります。
+A fast, native code editor. This takes about two minutes.	高速なネイティブコードエディタです。約 2 分で終わります。
+Accent color	アクセントカラー
+Add commands written in any language. Command palette → Extensions: Create New Extension, or install one from a git URL.	どの言語で書いたコマンドでも追加できます。コマンドパレット → 拡張機能: 新しい拡張機能を作成、または git の URL からインストール。
+Add more folders to one window; search and Go to File cover them all	1 つのウインドウにフォルダを追加。検索とファイルへ移動がすべてを対象に
+AI Assistant	AI アシスタント
+AI assistant	AI アシスタント
+AI suggestions as you type	入力中の AI 候補
+AI: Set Up Assistant (Claude, ChatGPT, Gemini)	AI: アシスタントを設定 (Claude, ChatGPT, Gemini)
+AI: Toggle Inline Suggestions	AI: インライン候補を切り替え
+Also used by the terminal	ターミナルでも使われます
+Any file, by typing part of its name	名前の一部を入力して、どのファイルにも
+Any folder your computers keep in sync; QStar keeps its settings in a QStar folder inside it	コンピュータ間で同期されている任意のフォルダ。QStar はその中の QStar フォルダに設定を保存します
+Ask about your code	コードについて質問
+Assistant	アシスタント
+Auto close tag	タグを自動で閉じる
+Auto rename tag	タグ名を自動で変更
+Auto save	自動保存
+Back	戻る
+Batteries included	必要なものはすべて内蔵
+Bookmarks	ブックマーク
+Bookmarks: Clear in File	ブックマーク: ファイル内をクリア
+Bookmarks: Next	ブックマーク: 次へ
+Bookmarks: Previous	ブックマーク: 前へ
+Bookmarks: Toggle	ブックマーク: 切り替え
+Bracket pair colors	括弧ペアの色分け
+Branches, history, stash	ブランチ、履歴、スタッシュ
+Breadcrumbs	パンくずリスト
+Breakpoints and stepping for Python, JS/TS, Rust, C++, Go, Java and C#	Python、JS/TS、Rust、C++、Go、Java、C# のブレークポイントとステップ実行
+Browser	ブラウザ
+Built-in	内蔵
+Built-in browser	内蔵ブラウザ
+Buttons, links and highlights	ボタン、リンク、ハイライト
+Changes beside each line	各行の横に変更を表示
+ChatGPT	ChatGPT
+Check for updates automatically	アップデートを自動で確認
+Check for Updates…	アップデートを確認…
+Choose a theme. It applies right away, and you can change it whenever you like.	テーマを選んでください。すぐに適用され、いつでも変更できます。
+Choose…	選択…
+Claude	Claude
+Claude, ChatGPT or Gemini, with an API key from that provider's site.	Claude、ChatGPT、Gemini を、それぞれのサイトで取得した API キーで。
+Clear	クリア
+Clear terminal before running	実行前にターミナルをクリア
+Close Folder	フォルダを閉じる
+Close Split	分割を閉じる
+Close Tab	タブを閉じる
+Code colors	コードの色
+Code Runner	コードランナー
+Color brackets by nesting depth; flag unmatched ones	入れ子の深さで括弧を色分けし、対応のないものを示す
+Color each indentation level	インデントの各レベルを色分け
+Color highlight	カラーハイライト
+Colored type tags, or classic file-icon artwork	色付きの種類タグ、または従来のファイルアイコン
+Command Palette	コマンドパレット
+Command palette	コマンドパレット
+Commands	コマンド
+Complete file paths inside strings	文字列内のファイルパスを補完
+Completions and live errors	補完とリアルタイムのエラー表示
+Copy	コピー
+Custom theme	カスタムテーマ
+Customize everything	すべてをカスタマイズ
+Cut	カット
+Dark	ダーク
+Debug: Attach to Process…	デバッグ: プロセスにアタッチ…
+Debug: Pause	デバッグ: 一時停止
+Debug: Remove All Breakpoints	デバッグ: すべてのブレークポイントを削除
+Debug: Restart	デバッグ: 再起動
+Debug: Show Panel	デバッグ: パネルを表示
+Debug: Start / Continue	デバッグ: 開始 / 続行
+Debug: Step Into	デバッグ: ステップイン
+Debug: Step Out	デバッグ: ステップアウト
+Debug: Step Over	デバッグ: ステップオーバー
+Debug: Stop	デバッグ: 停止
+Debug: Toggle Breakpoint	デバッグ: ブレークポイントを切り替え
+Debugger	デバッガ
+Default browser	デフォルトのブラウザ
+Default tab size	デフォルトのタブサイズ
+Delete Line	行を削除
+Dev Containers	Dev Containers
+Dev Containers: Rebuild Container	Dev Containers: コンテナを再ビルド
+Dev Containers: Reopen in Container	Dev Containers: コンテナで再度開く
+Dev Containers: Stop Container	Dev Containers: コンテナを停止
+Document previews	ドキュメントのプレビュー
+Downloads and installs new versions in the background (checksum verified). They take effect when QStar restarts.	新しいバージョンをバックグラウンドでダウンロードしてインストールします (チェックサム検証済み)。QStar の再起動時に反映されます。
+Drop theme .json files here; they appear in the gallery	テーマの .json ファイルをここにドロップすると、ギャラリーに表示されます
+Duplicate Line	行を複製
+Each uses its own API key	それぞれ独自の API キーを使います
+Edit	編集
+Edit one project together over an encrypted link	暗号化されたリンクで 1 つのプロジェクトを一緒に編集
+Edit settings.json	settings.json を編集
+Editor	エディタ
+Editor font	エディタのフォント
+Editor font size	エディタのフォントサイズ
+EditorConfig	EditorConfig
+Emmet	Emmet
+Emmet: Expand Abbreviation	Emmet: 省略形を展開
+Enable AI assistant	AI アシスタントを有効にする
+Error Lens	行内エラー表示
+Every command, searchable	すべてのコマンドを検索可能に
+Every error and warning in one list	すべてのエラーと警告を 1 つのリストに
+Every option with a switch: editor, terminal, formatting, auto save, Live Server and more.	すべてのオプションをスイッチで: エディタ、ターミナル、フォーマット、自動保存、Live Server など。
+Every place a name is used, across the project	プロジェクト全体で名前が使われているすべての場所
+Expand abbreviations like ul>li*3 or m10 in HTML, JSX and CSS	HTML、JSX、CSS で ul>li*3 や m10 などの省略形を展開
+Explain a file, track down a bug, or draft a test, in a panel beside the editor.	ファイルの説明、バグの追跡、テストの下書きを、エディタ横のパネルで。
+Explorer	エクスプローラー
+Extensions	拡張機能
+Extensions: Create New Extension…	拡張機能: 新しい拡張機能を作成…
+Extensions: Enable / Disable…	拡張機能: 有効化 / 無効化…
+Extensions: Install from Git URL…	拡張機能: Git の URL からインストール…
+Extensions: Open Extensions Folder	拡張機能: 拡張機能フォルダを開く
+Extensions: Reload	拡張機能: 再読み込み
+Extensions: Run Extension Command…	拡張機能: 拡張機能のコマンドを実行…
+Extensions: Uninstall…	拡張機能: アンインストール…
+File	ファイル
+File badges	ファイルバッジ
+Find All References	すべての参照を検索
+Find all references	すべての参照を検索
+Find any command	どのコマンドでも検索
+Find in Files	ファイル内を検索
+Find in files	ファイル内を検索
+Find your way around	素早く移動
+Fixes for the error under the cursor, like a missing import	カーソル位置のエラーの修正候補 (不足している import など)
+Follow .editorconfig indentation and whitespace rules	.editorconfig のインデントと空白のルールに従う
+Font size	フォントサイズ
+For Rust, Python, JS/TS, Go, C/C++, Swift and more	Rust、Python、JS/TS、Go、C/C++、Swift などに対応
+Format Document	ドキュメントをフォーマット
+Format document	ドキュメントをフォーマット
+Format on save	保存時にフォーマット
+Format Selection	選択範囲をフォーマット
+Free memory of saved tabs you haven't viewed for a while; they reopen instantly	しばらく見ていない保存済みタブのメモリを解放します。すぐに再度開けます
+From a one-line script to a whole website, without leaving the editor.	1 行のスクリプトから Web サイト全体まで、エディタを離れずに。
+Frosted	すりガラス
+Full	フル
+Full colors every kind of token; Minimal only comments, strings and constants	フルはすべての種類のトークンを色分け、ミニマルはコメント・文字列・定数のみ
+Functions and headings; the breadcrumbs show where you are	関数と見出し。パンくずリストで現在地がわかります
+Gemini	Gemini
+Get anywhere in a project with a few keys.	数回のキー操作でプロジェクトのどこへでも。
+Git blame	Git blame
+Git gutter	Git ガター
+Git, teamwork and remote	Git、チーム作業、リモート
+Git: Abort Merge / Rebase	Git: マージ / リベースを中止
+Git: Apply Stash…	Git: スタッシュを適用…
+Git: Continue Rebase / Cherry-Pick	Git: リベース / チェリーピックを続行
+Git: Create Branch…	Git: ブランチを作成…
+Git: Drop Stash…	Git: スタッシュを破棄…
+Git: Fetch	Git: フェッチ
+Git: Merge Branch into Current…	Git: ブランチを現在のブランチにマージ…
+Git: Next Merge Conflict	Git: 次のマージ競合
+Git: Pop Stash…	Git: スタッシュをポップ…
+Git: Revert Change	Git: 変更を元に戻す
+Git: Show Next Change	Git: 次の変更を表示
+Git: Show Previous Change	Git: 前の変更を表示
+Git: Stash Changes…	Git: 変更をスタッシュ…
+Git: Switch Branch…	Git: ブランチを切り替え…
+Git: View File History	Git: ファイルの履歴を表示
+Git: View History	Git: 履歴を表示
+GitHub pull requests and issues	GitHub のプルリクエストと Issue
+GitHub: Create Issue…	GitHub: Issue を作成…
+GitHub: Create Pull Request…	GitHub: プルリクエストを作成…
+GitHub: Issues…	GitHub: Issue…
+GitHub: Open Repository in Browser	GitHub: リポジトリをブラウザで開く
+GitHub: Pull Requests…	GitHub: プルリクエスト…
+Glass	ガラス
+Glass strength	ガラスの強さ
+Go Live / Stop Live Server	Go Live / Live Server を停止
+Go to Definition	定義へ移動
+Go to definition	定義へ移動
+Go to File	ファイルへ移動
+Go to file	ファイルへ移動
+Go to Implementation	実装へ移動
+Go to Line	行へ移動
+Go to symbol	シンボルへ移動
+Go to Symbol in File	ファイル内のシンボルへ移動
+Go to Symbol in Workspace…	ワークスペース内のシンボルへ移動…
+Go to Type Definition	型定義へ移動
+Grey code at the cursor as you type; Tab accepts, Esc dismisses. Sends the code around the cursor when you pause.	入力中、カーソル位置にグレーのコードを表示。Tab で確定、Esc で破棄。入力を止めるとカーソル周辺のコードを送信します。
+Help	ヘルプ
+Help → Keyboard Shortcuts, or ⌘K ⌘S. Change any of them in keybindings.json, or turn on Vim mode in Settings.	ヘルプ → キーボードショートカット、または ⌘K ⌘S。keybindings.json でどれでも変更でき、設定で Vim モードもオンにできます。
+Help: Welcome Tour	ヘルプ: ようこそツアー
+Highlight symbol uses	シンボルの使用箇所をハイライト
+Highlight TODO, FIXME, BUG, HACK and NOTE; list them in the TODOs panel	TODO、FIXME、BUG、HACK、NOTE をハイライトし、TODOs パネルに一覧表示
+How code looks in the editor.	エディタでのコードの見え方。
+How much of your desktop shows through	デスクトップがどれだけ透けて見えるか
+HTTP Client	HTTP クライアント
+HTTP client	HTTP クライアント
+iCloud Drive, unless you choose another synced folder	別の同期フォルダを選ばない限り iCloud Drive
+Icons	アイコン
+Inlay hints	インレイヒント
+Inline suggestions	インライン候補
+Insert final newline	末尾に改行を挿入
+Insert the closing tag when you type >	> を入力したら閉じタグを挿入
+Inspector	インスペクタ
+Install 'qstar' Command in PATH	'qstar' コマンドを PATH にインストール
+Install updates automatically	アップデートを自動でインストール
+Interface size	インターフェイスのサイズ
+Jump to where a name is made, or ⌘-click it	名前が定義された場所へジャンプ、または ⌘-クリック
+Keep settings and themes the same on every computer through a synced folder (Dropbox, Nextcloud, Syncthing…). API keys never leave this computer.	同期フォルダ (Dropbox、Nextcloud、Syncthing…) を通じて、すべてのコンピュータで設定とテーマを同じに保ちます。API キーはこのコンピュータから出ません。
+Keep settings and themes the same on every computer through iCloud Drive or a synced folder you choose. API keys never leave this computer.	iCloud Drive または選んだ同期フォルダを通じて、すべてのコンピュータで設定とテーマを同じに保ちます。API キーはこのコンピュータから出ません。
+Keep the lines that open the current function, class or block at the top	現在の関数・クラス・ブロックを開始する行を上部に固定
+Keep your change, the incoming one or both with ⌘.	自分の変更、取り込む変更、または両方を ⌘. で残す
+Keyboard Shortcuts	キーボードショートカット
+Keyboard shortcuts	キーボードショートカット
+Language	言語
+Language and accessibility	言語とアクセシビリティ
+Light	ライト
+Line numbers	行番号
+Live Server	Live Server
+Live Server: Go Live / Stop	Live Server: Go Live / 停止
+Live Server: Open in Default Browser	Live Server: デフォルトのブラウザで開く
+Live Share	Live Share
+Live Share: Copy Invite Link	Live Share: 招待リンクをコピー
+Live Share: End / Leave Session	Live Share: セッションを終了 / 退出
+Live Share: Join Session…	Live Share: セッションに参加…
+Live Share: Share This Folder	Live Share: このフォルダを共有
+Looks the way you like	好みの見た目に
+Make the code yours	コードを自分好みに
+Mark added, changed and deleted lines	追加・変更・削除された行をマーク
+Mark lines and jump between them	行をマークしてその間を移動
+Mark the other uses of the name under the cursor	カーソル位置の名前の他の使用箇所をマーク
+Markdown Preview	Markdown プレビュー
+Markdown: Open Preview	Markdown: プレビューを開く
+Menus, commands, Settings and the tour	メニュー、コマンド、設定、ツアー
+Menus, panels and buttons	メニュー、パネル、ボタン
+Merge conflicts	マージ競合
+Minimal	ミニマル
+Minimal colors only comments, strings and constants	ミニマルはコメント・文字列・定数のみを色分け
+Minimap	ミニマップ
+Minutes without viewing a tab	タブを見ていない時間 (分)
+Move Line Down	行を下へ移動
+Move Line Up	行を上へ移動
+Multi-folder workspaces	マルチフォルダワークスペース
+Multiple cursors	マルチカーソル
+Native and fast	ネイティブで高速
+New File	新規ファイル
+New files; existing files keep their own indentation	新しいファイルに適用。既存のファイルは独自のインデントを維持します
+New Terminal	新しいターミナル
+New Window	新規ウインドウ
+Next	次へ
+Next Bookmark	次のブックマーク
+No matches	一致するものはありません
+Notebook: Clear All Outputs	Notebook: すべての出力をクリア
+Notebook: Interrupt	Notebook: 中断
+Notebook: Restart Kernel	Notebook: カーネルを再起動
+Notebook: Run All Cells	Notebook: すべてのセルを実行
+Nothing sent until you ask	質問するまで何も送信しません
+npm scripts, cargo, make, just and go tasks, found for you	npm スクリプト、cargo・make・just・go のタスクを自動で検出
+Off	オフ
+Off unless you turn it on. When it's on, ⌘I opens it beside your code.	オンにするまでオフです。オンにすると、⌘I でコードの横に開きます。
+Offer snippets as completions: QStar's and your own (Snippets: Configure User Snippets)	スニペットを補完候補として表示: QStar のものと自分のもの (スニペット: ユーザースニペットを設定)
+On	オン
+On save	保存時
+Open a .uproject for completions, build and launch	.uproject を開いて補完、ビルド、起動
+Open a folder on a server and work at local speed	サーバー上のフォルダを開いてローカルの速さで作業
+Open any file	どのファイルでも開く
+Open File or Folder…	ファイルまたはフォルダを開く…
+Open File…	ファイルを開く…
+Open Folder…	フォルダを開く…
+Open Live Page in Default Browser	ライブページをデフォルトのブラウザで開く
+Open pages in	ページを開く場所
+Open recent folder	最近使ったフォルダを開く
+Open Settings now	今すぐ設定を開く
+Open themes folder	テーマフォルダを開く
+Opens instantly and stays responsive on big projects.	すぐに開き、大きなプロジェクトでも軽快です。
+Open…	開く…
+Optional grey completions from your AI assistant; Tab accepts	AI アシスタントによる任意のグレーの補完。Tab で確定
+Optional. Claude, ChatGPT or Gemini with your own key  ⌘I	任意。Claude、ChatGPT、Gemini を自分のキーで  ⌘I
+Optional: ask Claude, ChatGPT or Gemini about your code, using your own API key.	任意: 自分の API キーを使って、Claude、ChatGPT、Gemini にコードについて質問できます。
+Overrides the theme's accent	テーマのアクセントを上書き
+Paint #hex, rgb() and hsl() colors in their own color	#hex、rgb()、hsl() の色をその色で表示
+Parameter hints	パラメータヒント
+Paste	ペースト
+Paste it here:	ここにペースト:
+Path IntelliSense	Path IntelliSense
+PDF, Word, Excel, PowerPoint, OpenDocument, images and notebooks	PDF、Word、Excel、PowerPoint、OpenDocument、画像、ノートブック
+Pick a look	見た目を選ぶ
+Points	ポイント
+Preferences: Keyboard Shortcuts (keybindings.json)	環境設定: キーボードショートカット (keybindings.json)
+Press ⌘I and ask about the file you're working on.	⌘I を押して、作業中のファイルについて質問しましょう。
+Prettier and native formatters	Prettier とネイティブのフォーマッタ
+Prettier, or your language's own formatter	Prettier、または言語固有のフォーマッタ
+Preview pages at phone and tablet sizes; Markdown with ⇧⌘V	スマートフォンやタブレットのサイズでページをプレビュー。Markdown は ⇧⌘V
+Previous Bookmark	前のブックマーク
+Problems	問題
+Provider	プロバイダ
+Python, JavaScript, Rust, Go, C, C++ and many more	Python、JavaScript、Rust、Go、C、C++ など多数
+QStar keeps itself up to date: new versions install in the background.	QStar は自動で最新の状態を保ちます。新しいバージョンはバックグラウンドでインストールされます。
+QStar's built-in browser (with device previews) or your default browser	QStar の内蔵ブラウザ (デバイスプレビュー付き) またはデフォルトのブラウザ
+Quick fix	クイックフィックス
+Quick Fix…	クイックフィックス…
+Quick Open	クイックオープン
+Quit QStar	QStar を終了
+Rainbow indent guides	虹色のインデントガイド
+Read, check out and open them without leaving the editor	エディタを離れずに読む、チェックアウトする、作成する
+Real terminals in tabs, right under your code	コードのすぐ下に、タブで並ぶ本物のターミナル
+Redo	やり直す
+Remote SSH	Remote SSH
+Remote-SSH: Connect to Host…	Remote-SSH: ホストに接続…
+Remote-SSH: Pull Latest from Host	Remote-SSH: ホストから最新を取得
+Remote-SSH: Push All Changes to Host	Remote-SSH: すべての変更をホストへ送信
+Remote: Disconnect (work locally)	リモート: 切断 (ローカルで作業)
+Remove Duplicate Lines	重複行を削除
+Rename it everywhere at once; one undo puts it back	すべての場所を一度に名前変更。1 回の取り消しで元に戻せます
+Rename Symbol	シンボルの名前を変更
+Rename symbol	シンボルの名前を変更
+Rename the matching HTML/XML/JSX tag as you type	入力中に対応する HTML/XML/JSX タグの名前も変更
+Reopen Closed Tab	閉じたタブを再度開く
+Reset Zoom	ズームをリセット
+Restart Debugging	デバッグを再起動
+Restart Language Servers	言語サーバーを再起動
+Reverse Lines	行を逆順に
+Run	実行
+Run a task	タスクを実行
+Run File	ファイルを実行
+Run Task…	タスクを実行…
+Run Test at Cursor	カーソル位置のテストを実行
+Run tests	テストを実行
+Run Tests in File	ファイル内のテストを実行
+Run the current file	現在のファイルを実行
+Run, debug and preview	実行、デバッグ、プレビュー
+Same as computer	コンピュータと同じ
+Save	保存
+Save All	すべて保存
+Save before running	実行前に保存
+Save key	キーを保存
+Save shortly after you stop typing	入力を止めた少し後に保存
+Saves the file when you press ⌘R	⌘R を押したときにファイルを保存
+Search and replace across the whole project	プロジェクト全体で検索と置換
+See what changed since the last commit; peek and revert	前回のコミット以降の変更を確認し、のぞいて元に戻す
+Select All	すべてを選択
+Select Next Occurrence	次の一致を選択
+Select the next match, or add a cursor above or below	次の一致を選択、または上下にカーソルを追加
+Send API requests and read the responses	API リクエストを送信してレスポンスを読む
+Serves your site and reloads it every time you save	サイトを配信し、保存するたびに再読み込み
+Settings	設定
+Settings  ⌘,	設定  ⌘,
+Settings and custom themes, through iCloud Drive or a synced folder you choose (Dropbox, Nextcloud, OneDrive, Google Drive, Syncthing). API keys stay on each computer.	設定とカスタムテーマを、iCloud Drive または選んだ同期フォルダ (Dropbox、Nextcloud、OneDrive、Google Drive、Syncthing) を通じて。API キーは各コンピュータに残ります。
+Settings Sync	設定の同期
+Settings Sync: Choose Sync Folder…	設定の同期: 同期フォルダを選択…
+Settings → Custom theme: start from any theme and pick each color, code colors included.	設定 → カスタムテーマ: 好きなテーマから始めて、コードの色も含めて一色ずつ選べます。
+Settings → Language changes the interface language. Screen readers can read every control, and two themes have high contrast.	設定 → 言語でインターフェイスの言語を変更できます。スクリーンリーダーはすべてのコントロールを読み上げられ、2 つのテーマはハイコントラストです。
+settings.json	settings.json
+Settings: Edit settings.json	設定: settings.json を編集
+Settings…	設定…
+Shell Command: Install 'qstar' Command in PATH	シェルコマンド: 'qstar' コマンドを PATH にインストール
+Shell Command: Uninstall 'qstar' Command from PATH	シェルコマンド: 'qstar' コマンドを PATH からアンインストール
+Short words that grow into code; Emmet abbreviations in HTML and CSS	短い単語がコードに展開。HTML と CSS では Emmet の省略形も
+Show Call Hierarchy (Incoming Calls)	呼び出し階層を表示 (呼び出し元)
+Show errors and warnings at the end of their line	エラーと警告を行末に表示
+Show Parameter Hints	パラメータヒントを表示
+Show the gutter	ガターを表示
+Skip tour	ツアーをスキップ
+Sleep after	スリープまでの時間
+Sleep inactive tabs	使っていないタブをスリープ
+Smart features come from the language servers already on your machine. Nothing to set up.	スマート機能はマシンにすでにある言語サーバーから。設定は不要です。
+Snippets	スニペット
+Snippets and Emmet	スニペットと Emmet
+Snippets: Configure Snippets for Every Language	スニペット: すべての言語のスニペットを設定
+Snippets: Configure User Snippets	スニペット: ユーザースニペットを設定
+Solid	不透明
+Sort Lines Ascending	行を昇順に並べ替え
+Sort Lines Descending	行を降順に並べ替え
+Source Control	ソース管理
+Source control	ソース管理
+Split Editor	エディタを分割
+Split editor	エディタを分割
+Stage, commit, push and pull	ステージ、コミット、プッシュ、プル
+Start coding	コーディングを始める
+Start Debugging / Continue	デバッグを開始 / 続行
+Start each run with a clean screen	実行のたびに画面をクリア
+Step Into	ステップイン
+Step Out	ステップアウト
+Step Over	ステップオーバー
+Sticky scroll	スティッキースクロール
+Stop Debugging	デバッグを停止
+Switch, create and merge branches; read any commit	ブランチの切り替え・作成・マージ、どのコミットも閲覧
+Sync	同期
+Sync folder	同期フォルダ
+Sync settings across your computers	コンピュータ間で設定を同期
+Tags	タグ
+Take the tour	ツアーを始める
+Terminal	ターミナル
+Terminal font size	ターミナルのフォントサイズ
+Terminal, git, debugger, live preview and collaboration built in, plus an optional AI assistant.	ターミナル、Git、デバッガ、ライブプレビュー、共同作業を内蔵。さらに任意の AI アシスタントも。
+Terminal: New	ターミナル: 新規
+Terminal: Split Terminal	ターミナル: ターミナルを分割
+Terminal: Toggle	ターミナル: 表示を切り替え
+The file's path and the function you're in, above the editor	ファイルのパスと現在の関数をエディタの上に表示
+The same settings as a file, for anything not in the window. Command palette → Settings: Edit settings.json.	同じ設定をファイルで。ウインドウにない項目はこちらで。コマンドパレット → 設定: settings.json を編集。
+The test at the cursor, or the file's: pytest, cargo, Go, Vitest, Jest	カーソル位置のテスト、またはファイル内のテスト: pytest、cargo、Go、Vitest、Jest
+The whole file in miniature beside the editor; click or drag it to scroll	ファイル全体をエディタの横に縮小表示。クリックまたはドラッグでスクロール
+Theme	テーマ
+Theme: Toggle Light / Dark	テーマ: ライト / ダークを切り替え
+Tinted	ティント
+TODO highlight	TODO ハイライト
+TODOs	TODOs
+TODOs: Show All	TODOs: すべて表示
+Toggle Bookmark	ブックマークを切り替え
+Toggle Breakpoint	ブレークポイントを切り替え
+Toggle Comment	コメントを切り替え
+Toggle Inlay Hints	インレイヒントを切り替え
+Toggle Light/Dark	ライト/ダークを切り替え
+Toggle Minimal Code Colors	ミニマルなコードの色を切り替え
+Toggle Rainbow Indent	虹色のインデントを切り替え
+Toggle Sidebar	サイドバーの表示を切り替え
+Toggle Terminal	ターミナルの表示を切り替え
+Toggle Word Wrap	折り返しを切り替え
+Transform to camelCase	camelCase に変換
+Transform to CONSTANT_CASE	CONSTANT_CASE に変換
+Transform to kebab-case	kebab-case に変換
+Transform to lowercase	小文字に変換
+Transform to PascalCase	PascalCase に変換
+Transform to snake_case	snake_case に変換
+Transform to Title Case	タイトルケースに変換
+Transform to UPPERCASE	大文字に変換
+Translucent glass or a solid background	半透明のガラス、または不透明な背景
+Translucent glass shows your desktop through; solid doesn't	半透明のガラスはデスクトップが透けて見えます。不透明は透けません
+Trim trailing whitespace	行末の空白を削除
+Turn it on now, or later in Settings → Assistant or with “AI: Set Up Assistant” in the command palette.	今すぐオンにするか、後で 設定 → アシスタント、またはコマンドパレットの「AI: アシスタントを設定」でオンにできます。
+Two files side by side; more windows with ⇧⌘N	2 つのファイルを横に並べて。ウインドウを増やすには ⇧⌘N
+Two shortcuts are all you need to remember.	覚えておくショートカットは 2 つだけ。
+Types the language server infers, at the end of the line	言語サーバーが推論した型を行末に表示
+Typography	タイポグラフィ
+Undo	取り消す
+Unreal Engine C++	Unreal Engine C++
+Updates	アップデート
+Use iCloud Drive	iCloud Drive を使う
+Used by the editor and terminal	エディタとターミナルで使われます
+Version control and working with others are built in.	バージョン管理と共同作業は内蔵されています。
+View	表示
+View: Close Split	表示: 分割を閉じる
+View: Decrease Interface Size	表示: インターフェイスを縮小
+View: Focus Left Editor	表示: 左のエディタにフォーカス
+View: Focus Right Editor	表示: 右のエディタにフォーカス
+View: Increase Interface Size	表示: インターフェイスを拡大
+View: Move Tab to Other Side	表示: タブを反対側へ移動
+View: Reset Interface Size	表示: インターフェイスのサイズをリセット
+View: Split Editor	表示: エディタを分割
+View: Toggle Minimap	表示: ミニマップを切り替え
+View: Toggle Sticky Scroll	表示: スティッキースクロールを切り替え
+Vim keys in the editor: Esc for Normal mode, i to type, : for commands	エディタで Vim キー: Esc でノーマルモード、i で入力、: でコマンド
+Vim mode	Vim モード
+Vim: Toggle Vim Mode	Vim: Vim モードを切り替え
+Welcome to QStar	QStar へようこそ
+Welcome Tour	ようこそツアー
+Where to find the rest of the settings.	その他の設定の場所。
+Who changed the current line, and when	現在の行を誰がいつ変更したか
+Who last changed the current line, and when	現在の行を最後に誰がいつ変更したか
+Window	ウインドウ
+Word wrap	折り返し
+Work inside a project's container, with its tools	プロジェクトのコンテナ内で、そのツールを使って作業
+Workspace: Add Folder to Workspace…	ワークスペース: フォルダをワークスペースに追加…
+Workspace: Remove Folder from Workspace…	ワークスペース: フォルダをワークスペースから削除…
+Wrap long lines to the window	長い行をウインドウ幅で折り返す
+Wrap long lines to the window  ⌥Z	長い行をウインドウ幅で折り返す  ⌥Z
+Write code faster	コードをもっと速く
+You can take this tour again from Help → Welcome Tour.	このツアーは ヘルプ → ようこそツアー からいつでも見られます。
+You have QStar {}. Looks shortly after launch and every 6 hours.	QStar {} をお使いです。起動直後と 6 時間ごとに確認します。
+You're all set	準備完了です
+Your key stays on this computer and is never synced; questions go only to the provider you pick.	キーはこのコンピュータに保存され、同期されません。質問は選んだプロバイダにのみ送られます。
+Your key stays on this Mac and is never synced; questions go only to the provider you pick.	キーはこの Mac に保存され、同期されません。質問は選んだプロバイダにのみ送られます。
+Your key stays on this PC and is never synced; questions go only to the provider you pick.	キーはこの PC に保存され、同期されません。質問は選んだプロバイダにのみ送られます。
+Your own theme	自分だけのテーマ
+Your provider, your key	プロバイダもキーも自分で
+Zen Mode	Zen モード
+Zoom In	拡大
+Zoom Out	縮小
+{} of {}	{} / {}
+Add Cursor Above / Below	上 / 下にカーソルを追加
+Add, change or remove shortcuts in keybindings.json.	keybindings.json でショートカットを追加・変更・削除できます。
+Code	コード
+Customize…	カスタマイズ…
+Debug	デバッグ
+Editing	編集
+Files	ファイル
+Find / Replace	検索 / 置換
+Next Tab	次のタブ
+Run & Tools	実行とツール
+Windows & Views	ウインドウと表示
+Workspace	ワークスペース
+Open a text file first.	まずテキストファイルを開いてください。
+current	現在
+detected from the file name	ファイル名から判定
+Select a language for this file	このファイルの言語を選択
+Reopen with Encoding	エンコードを指定して再度開く
+Save with Encoding	エンコードを指定して保存
+This file is {}. Reopen or save it with another encoding?	このファイルは {} です。別のエンコードで再度開くか保存しますか？
+Save the file first; there's nothing on disk to reopen.	先にファイルを保存してください。ディスク上に再度開くものがありません。
+Save or undo your changes first: reopening reads the file from disk again.	先に変更を保存するか元に戻してください。再度開くとディスクからファイルを読み直します。
+“{}” can't be stored in {}. Choose an encoding that has it, like UTF-8.	「{}」は {} では保存できません。UTF-8 など、この文字を含むエンコードを選んでください。
+Select the line endings for this file	このファイルの改行コードを選択
+Change Language Mode	言語モードの変更
+Change File Encoding	ファイルのエンコードを変更
+File: Reopen with Encoding…	ファイル: エンコードを指定して再度開く…
+File: Save with Encoding…	ファイル: エンコードを指定して保存…
+Change End of Line Sequence	改行コードの変更
+Indent Using Spaces: {}	スペースでインデント: {}
+Indent Using Tabs: width {}	タブでインデント: 幅 {}
+Convert Indentation to Spaces	インデントをスペースに変換
+Convert Indentation to Tabs	インデントをタブに変換
+Tabs, width {}	タブ、幅 {}
+{} spaces	スペース {} 個
+Indentation for this file (now: {})	このファイルのインデント（現在: {}）
+Fold All	すべて折りたたむ
+Unfold All	すべて展開
+Fold	折りたたむ
+Unfold	展開
+Toggle Fold	折りたたみの切り替え
+Fold Level 1	レベル 1 で折りたたむ
+Fold Level 2	レベル 2 で折りたたむ
+Fold Level 3	レベル 3 で折りたたむ
+Fold Level 4	レベル 4 で折りたたむ
+Fold Level 5	レベル 5 で折りたたむ
+View: Toggle Render Whitespace	表示: 空白文字の表示切り替え
+Select All Occurrences	すべての出現箇所を選択
+Add Cursors to Line Ends	行末にカーソルを追加
+Expand Selection	選択範囲を拡大
+Shrink Selection	選択範囲を縮小
+Join Lines	行の結合
+Transpose Characters	文字の入れ替え
+Toggle Block Comment	ブロック コメントの切り替え
+Go to Bracket	対応するかっこへ移動
+Change Indentation…	インデントの変更…
+Trim Trailing Whitespace	末尾の空白をトリミング
+Go Back	戻る
+Go Forward	進む
+UTF-8	UTF-8
+UTF-8 with BOM	UTF-8 (BOM 付き)
+UTF-16 LE	UTF-16 LE
+UTF-16 BE	UTF-16 BE
+Western (Windows 1252)	西ヨーロッパ言語 (Windows 1252)
+Western (ISO 8859-15)	西ヨーロッパ言語 (ISO 8859-15)
+Central European (Windows 1250)	中央ヨーロッパ言語 (Windows 1250)
+Cyrillic (Windows 1251)	キリル言語 (Windows 1251)
+Cyrillic (KOI8-R)	キリル言語 (KOI8-R)
+Greek (Windows 1253)	ギリシャ語 (Windows 1253)
+Turkish (Windows 1254)	トルコ語 (Windows 1254)
+Hebrew (Windows 1255)	ヘブライ語 (Windows 1255)
+Arabic (Windows 1256)	アラビア語 (Windows 1256)
+Baltic (Windows 1257)	バルト言語 (Windows 1257)
+Vietnamese (Windows 1258)	ベトナム語 (Windows 1258)
+Thai (Windows 874)	タイ語 (Windows 874)
+Japanese (Shift JIS)	日本語 (Shift JIS)
+Japanese (EUC-JP)	日本語 (EUC-JP)
+Simplified Chinese (GBK)	簡体字中国語 (GBK)
+Simplified Chinese (GB 18030)	簡体字中国語 (GB 18030)
+Traditional Chinese (Big5)	繁体字中国語 (Big5)
+Korean (EUC-KR)	韓国語 (EUC-KR)
+“{}” can't be stored in {}. Click the encoding in the status bar and choose Save with Encoding (UTF-8 can store everything).	「{}」は {} では保存できません。ステータスバーのエンコードをクリックし、「エンコードを指定して保存」を選んでください（UTF-8 ならすべて保存できます）。
+Not saved	保存されていません
+LF (macOS, Linux)	LF (macOS, Linux)
+CRLF (Windows)	CRLF (Windows)
+Selection & Folding	選択と折りたたみ
+Untitled	無題
+{} isn't a text file.	{} はテキストファイルではありません。
+Couldn't show the difference.	差分を表示できませんでした。
+No differences: the two are the same.	差分はありません。両方とも同じです。
+{} (saved ↔ yours)	{} (保存済み ↔ 編集中)
+The clipboard has no text.	クリップボードにテキストがありません。
+Clipboard ↔ {}	クリップボード ↔ {}
+Open a folder first.	まずフォルダーを開いてください。
+Compare with which file?	どのファイルと比較しますか？
+No local history yet: QStar keeps a copy of a file each time you save it.	ローカル履歴はまだありません。QStar はファイルを保存するたびにコピーを保持します。
+Select the file to restore from local history	ローカル履歴から復元するファイルを選択
+Versions of {}	{} のバージョン
+Compare with the File	ファイルと比較
+Restore This Version	このバージョンを復元
+That version is gone.	そのバージョンはもうありません。
+{} (from {} ↔ now)	{}（{} ↔ 現在）
+Restored the version from {}. Undo (⌘Z) brings back what was there.	{} のバージョンを復元しました。元に戻す (⌘Z) で以前の内容に戻せます。
+File: Compare Active File with Saved	ファイル: アクティブなファイルを保存済みと比較
+File: Compare Active File with Clipboard	ファイル: アクティブなファイルをクリップボードと比較
+File: Compare Active File With…	ファイル: アクティブなファイルを比較…
+Local History: Show Versions of This File	ローカル履歴: このファイルのバージョンを表示
+Local History: Find Entry to Restore…	ローカル履歴: 復元するエントリを検索…
+just now	たった今
+Compare with “{}”	「{}」と比較
+Select for Compare	比較対象として選択
+Saved	保存
+Before saving	保存前
+Before restoring	復元前
+1 minute ago	1 分前
+{} minutes ago	{} 分前
+1 hour ago	1 時間前
+{} hours ago	{} 時間前
+1 day ago	1 日前
+{} days ago	{} 日前
+Search in files	ファイル内を検索
+Replace	置換
+Files to include (e.g. *.rs, src)	含めるファイル (例: *.rs, src)
+Files to exclude	除外するファイル
+Searching…	検索中…
+{} results in {} files	{} 件の結果 ({} ファイル)
+No results	結果なし
+Toggle Replace	置換の切り替え
+Replace All  ⌘⏎	すべて置換  ⌘⏎
+Toggle Search Details	検索の詳細の切り替え
+No matches to replace.	置換する一致はありません。
+Replace {} matches in {} files with “{}”?	{} 件の一致 ({} ファイル) を「{}」に置換しますか？
+Open files change in the editor and stay unsaved (⌘Z undoes it).	開いているファイルはエディターで変更され、未保存のままになります (⌘Z で元に戻せます)。
+The others are saved now; their old versions stay in local history.	その他はすぐに保存されます。以前のバージョンはローカル履歴に残ります。
+The others are saved now.	その他はすぐに保存されます。
+Replace All	すべて置換
+{}: “{}” can't be stored in {}	{}: 「{}」は {} では保存できません
+Replaced {} matches.	{} 件の一致を置換しました。
+Not changed:	変更されなかったもの:
+Replace in Files	ファイル内で置換
+Match Case	大文字と小文字を区別
+Match Whole Word	単語単位で検索
+Use Regular Expression	正規表現を使用
+No symbols in this file.	このファイルにシンボルはありません。
+Open a file to see its outline.	ファイルを開くとアウトラインが表示されます。
+Outline	アウトライン
+line {}	{} 行目
+View: Show Outline	表示: アウトラインを表示
+1 result in 1 file	1 件の結果 (1 ファイル)
+{} results in 1 file	{} 件の結果 (1 ファイル)
+Replace 1 match with “{}”?	1 件の一致を「{}」に置換しますか？
+Replace {} matches in 1 file with “{}”?	{} 件の一致 (1 ファイル) を「{}」に置換しますか？
+The files are saved now; their old versions stay in local history.	ファイルはすぐに保存されます。以前のバージョンはローカル履歴に残ります。
+The files are saved now.	ファイルはすぐに保存されます。
+Replaced 1 match.	1 件の一致を置換しました。
+when {}	条件 {}
+hit {}	ヒット {}
+log {}	ログ {}
+none	なし
+Condition	条件
+Hit Count	ヒット回数
+Log Message	ログメッセージ
+Remove Breakpoint	ブレークポイントを削除
+Breakpoint at {} line {}	{} の {} 行目のブレークポイント
+Pause only when this is true, e.g. i == 3	これが真のときだけ一時停止（例: i == 3）
+Pause on this hit, e.g. 3, or >= 5 where the debugger allows it	この回数目で一時停止（例: 3、デバッガーが対応していれば >= 5）
+Log this instead of pausing; {name} shows a value	一時停止せずにこれをログに出す。{name} で値を表示
+Press Enter to save; leave it empty to clear it	Enter で保存、空にすると解除
+Set	設定
+Put the cursor on a line of a file QStar can debug.	QStar でデバッグできるファイルの行にカーソルを置いてください。
+Expression to watch	ウォッチする式
+Its value shows in the Watch list each time the program pauses	プログラムが一時停止するたびにウォッチ一覧に値が表示されます
+Watch	ウォッチ
+Debug the Current File	現在のファイルをデバッグ
+No launch.json in this folder: debug the current file	このフォルダーに launch.json はありません: 現在のファイルをデバッグ
+Pick what F5 debugs	F5 でデバッグする対象を選択
+It starts {}.	{} を起動します。
+First it runs: {}	最初に実行: {}
+These come with the project: only run them if you trust it.	これらはプロジェクトに含まれています。信頼できる場合のみ実行してください。
+Run “{}” from this project's launch.json?	このプロジェクトの launch.json の「{}」を実行しますか？
+Edit Breakpoint	ブレークポイントを編集
+Add Watch Expression	ウォッチ式を追加
+Add an expression to see its value each time the program pauses.	式を追加すると、プログラムが一時停止するたびにその値が表示されます。
+Loading…	読み込み中…
+not available	利用できません
+Remove Watch Expression	ウォッチ式を削除
+Debug: Add Conditional Breakpoint…	デバッグ: 条件付きブレークポイントを追加…
+Debug: Add Logpoint…	デバッグ: ログポイントを追加…
+Debug: Edit Breakpoint…	デバッグ: ブレークポイントを編集…
+Debug: Run to Cursor	デバッグ: カーソル位置まで実行
+Debug: Add Watch Expression…	デバッグ: ウォッチ式を追加…
+Debug: Select and Start Debugging	デバッグ: 選択してデバッグを開始
+QStar didn't close properly last time. It brought back your unsaved changes to {}.	前回 QStar は正しく終了しませんでした。{} の未保存の変更を復元しました。
+QStar didn't close properly last time. It brought back your unsaved changes to {} files.	前回 QStar は正しく終了しませんでした。{} 個のファイルの未保存の変更を復元しました。
+Unsaved changes restored	未保存の変更を復元しました
+Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.	ガラス効果には、背後のウインドウをぼかせるデスクトップ（Wayland 上の KDE Plasma など）が必要です。このデスクトップは対応していないため、QStar は不透明のままです。
+Paste a key first.	先にキーを貼り付けてください。
+Terminal: Find	ターミナル: 検索
+Find in terminal	ターミナル内を検索
+Previous match (⇧Enter)	前の一致 (⇧Enter)
+Next match (Enter)	次の一致 (Enter)
+Close (Esc)	閉じる (Esc)
+1 tab with unsaved changes was left open.	未保存の変更があるタブ 1 個は開いたままです。
+{} tabs with unsaved changes were left open.	未保存の変更があるタブ {} 個は開いたままです。
+View: Close Other Tabs	表示: ほかのタブを閉じる
+View: Close Tabs to the Right	表示: 右側のタブを閉じる
+View: Close Saved Tabs	表示: 保存済みのタブを閉じる
+View: Close All Tabs	表示: すべてのタブを閉じる
+View: Pin or Unpin Tab	表示: タブのピン留め/解除
+View: Keep Tab Open	表示: タブを開いたままにする
+File: Reveal Active File in Explorer	ファイル: アクティブなファイルをエクスプローラーで表示
+Put the cursor on a changed line to stage that change.	ステージする変更のある行にカーソルを置いてください。
+This file isn't in the index: stage it from Source Control.	このファイルはインデックスにありません。ソース管理からステージしてください。
+This file isn't UTF-8 text, so stage it whole from Source Control.	このファイルは UTF-8 テキストではないため、ソース管理からファイル全体をステージしてください。
+Staged this change. The rest of the file isn't staged.	この変更をステージしました。ファイルのほかの部分はステージされていません。
+Change staged	変更をステージしました
+This change is already staged.	この変更はすでにステージされています。
+Couldn't stage the change	変更をステージできませんでした
+Stage	ステージ
+Stage just this change	この変更だけをステージ
+Git: Stage Change	Git: 変更をステージ
+Close	閉じる
+Close Others	ほかを閉じる
+Close to the Right	右側を閉じる
+Close Saved	保存済みを閉じる
+Close All	すべて閉じる
+Pin	ピン留め
+Unpin	ピン留めを解除
+Keep Open	開いたままにする
+Copy Path	パスをコピー
+Copy Relative Path	相対パスをコピー
+Reveal in Explorer	エクスプローラーで表示
+Move to Other Side	反対側へ移動
+Split Right	右に分割
+Reveal in Finder	Finder で表示
+Show in File Explorer	エクスプローラーで表示
+Show in Files	ファイルで表示
+Preview tabs	プレビュータブ
+A single click in the Explorer shows the file in a tab the next click reuses; edit it or double-click to keep it	エクスプローラーでのシングルクリックはファイルをタブで表示し、次のクリックでそのタブを再利用します。編集するかダブルクリックすると残ります
+type to filter	入力して絞り込み
+Nothing matches	一致なし
+Show Outgoing Calls	呼び出し先を表示
+Show Type Hierarchy: Supertypes	型階層を表示: スーパータイプ
+Show Type Hierarchy: Subtypes	型階層を表示: サブタイプ
+Outgoing Calls	呼び出し先
+Supertypes	スーパータイプ
+Subtypes	サブタイプ
+What “{}” calls	「{}」が呼び出すもの
+What “{}” extends or implements	「{}」が継承・実装するもの
+What extends or implements “{}”	「{}」を継承・実装するもの
+“{}” calls nothing, or the server can't tell.	「{}」は何も呼び出していないか、サーバーが判断できません。
+“{}” has no supertypes, or the server can't tell.	「{}」にスーパータイプはないか、サーバーが判断できません。
+Nothing extends “{}”, or the server can't tell.	「{}」を継承するものはないか、サーバーが判断できません。
+Couldn't rename	名前を変更できませんでした
+Updated 1 place that refers to it.	参照している 1 か所を更新しました。
+Updated {} places that refer to it.	参照している {} か所を更新しました。
+Renamed	名前を変更しました
+Semantic highlighting	セマンティックハイライト
+Color names by what the language server says they are: parameters, types, macros	言語サーバーが示す種類（パラメーター、型、マクロ）で名前を色分けします
+A folder can't go inside itself.	フォルダーをそれ自身の中には移動できません。
+“{}” already exists there.	「{}」はそこに既にあります。

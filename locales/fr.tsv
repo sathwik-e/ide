@@ -1,0 +1,730 @@
+# QStar interface text: English, a tab, then the translation. Machine-translated; not yet reviewed by a native speaker.
+23 themes including two high-contrast ones, glass or solid windows, and a theme editor of your own.	23 thèmes, dont deux à contraste élevé, des fenêtres en verre ou opaques et votre propre éditeur de thèmes.
+> commands  ·  @ symbols  ·  : go to line	> commandes  ·  @ symboles  ·  : aller à la ligne
+A call's parameters as you type, the current one in bold	Les paramètres d’un appel pendant la saisie, le paramètre courant en gras
+A fast, native code editor for the Mac. This takes about two minutes.	Un éditeur de code rapide et natif pour Mac. Cela prend environ deux minutes.
+A fast, native code editor. This takes about two minutes.	Un éditeur de code rapide et natif. Cela prend environ deux minutes.
+Accent color	Couleur d’accent
+Add commands written in any language. Command palette → Extensions: Create New Extension, or install one from a git URL.	Ajoutez des commandes écrites dans n’importe quel langage. Palette de commandes → Extensions : Créer une extension, ou installez-en une depuis une URL git.
+Add more folders to one window; search and Go to File cover them all	Ajoutez d’autres dossiers à une fenêtre ; la recherche et Aller au fichier les couvrent tous
+AI Assistant	Assistant IA
+AI assistant	Assistant IA
+AI suggestions as you type	Suggestions de l’IA pendant la saisie
+AI: Set Up Assistant (Claude, ChatGPT, Gemini)	IA : Configurer l’assistant (Claude, ChatGPT, Gemini)
+AI: Toggle Inline Suggestions	IA : Activer/désactiver les suggestions en ligne
+Also used by the terminal	Également utilisée par le terminal
+Any file, by typing part of its name	N’importe quel fichier, en tapant une partie de son nom
+Any folder your computers keep in sync; QStar keeps its settings in a QStar folder inside it	N’importe quel dossier que vos ordinateurs gardent synchronisé ; QStar range ses réglages dans un dossier QStar à l’intérieur
+Ask about your code	Posez des questions sur votre code
+Assistant	Assistant
+Auto close tag	Fermeture automatique des balises
+Auto rename tag	Renommage automatique des balises
+Auto save	Enregistrement automatique
+Back	Retour
+Batteries included	Tout est inclus
+Bookmarks	Signets
+Bookmarks: Clear in File	Signets : Effacer dans le fichier
+Bookmarks: Next	Signets : Suivant
+Bookmarks: Previous	Signets : Précédent
+Bookmarks: Toggle	Signets : Basculer
+Bracket pair colors	Couleurs des paires de crochets
+Branches, history, stash	Branches, historique, remise
+Breadcrumbs	Fil d’Ariane
+Breakpoints and stepping for Python, JS/TS, Rust, C++, Go, Java and C#	Points d’arrêt et pas à pas pour Python, JS/TS, Rust, C++, Go, Java et C#
+Browser	Navigateur
+Built-in	Intégré
+Built-in browser	Navigateur intégré
+Buttons, links and highlights	Boutons, liens et surlignages
+Changes beside each line	Modifications à côté de chaque ligne
+ChatGPT	ChatGPT
+Check for updates automatically	Rechercher les mises à jour automatiquement
+Check for Updates…	Rechercher les mises à jour…
+Choose a theme. It applies right away, and you can change it whenever you like.	Choisissez un thème. Il s’applique tout de suite, et vous pouvez en changer quand vous voulez.
+Choose…	Choisir…
+Claude	Claude
+Claude, ChatGPT or Gemini, with an API key from that provider's site.	Claude, ChatGPT ou Gemini, avec une clé d’API obtenue sur le site de ce fournisseur.
+Clear	Transparent
+Clear terminal before running	Effacer le terminal avant l’exécution
+Close Folder	Fermer le dossier
+Close Split	Fermer la division
+Close Tab	Fermer l’onglet
+Code colors	Couleurs du code
+Code Runner	Exécution de code
+Color brackets by nesting depth; flag unmatched ones	Colorer les crochets selon leur profondeur ; signaler ceux sans paire
+Color each indentation level	Colorer chaque niveau d’indentation
+Color highlight	Surlignage des couleurs
+Colored type tags, or classic file-icon artwork	Étiquettes de type colorées, ou icônes de fichier classiques
+Command Palette	Palette de commandes
+Command palette	Palette de commandes
+Commands	Commandes
+Complete file paths inside strings	Compléter les chemins de fichiers dans les chaînes
+Completions and live errors	Complétions et erreurs en direct
+Copy	Copier
+Custom theme	Thème personnalisé
+Customize everything	Personnalisez tout
+Cut	Couper
+Dark	Sombre
+Debug: Attach to Process…	Déboguer : Attacher à un processus…
+Debug: Pause	Déboguer : Pause
+Debug: Remove All Breakpoints	Déboguer : Supprimer tous les points d’arrêt
+Debug: Restart	Déboguer : Redémarrer
+Debug: Show Panel	Déboguer : Afficher le panneau
+Debug: Start / Continue	Déboguer : Démarrer / Continuer
+Debug: Step Into	Déboguer : Pas à pas détaillé
+Debug: Step Out	Déboguer : Pas à pas sortant
+Debug: Step Over	Déboguer : Pas à pas principal
+Debug: Stop	Déboguer : Arrêter
+Debug: Toggle Breakpoint	Déboguer : Basculer le point d’arrêt
+Debugger	Débogueur
+Default browser	Navigateur par défaut
+Default tab size	Taille de tabulation par défaut
+Delete Line	Supprimer la ligne
+Dev Containers	Dev Containers
+Dev Containers: Rebuild Container	Dev Containers : Reconstruire le conteneur
+Dev Containers: Reopen in Container	Dev Containers : Rouvrir dans le conteneur
+Dev Containers: Stop Container	Dev Containers : Arrêter le conteneur
+Document previews	Aperçus de documents
+Downloads and installs new versions in the background (checksum verified). They take effect when QStar restarts.	Télécharge et installe les nouvelles versions en arrière-plan (somme de contrôle vérifiée). Elles prennent effet au redémarrage de QStar.
+Drop theme .json files here; they appear in the gallery	Déposez ici des fichiers de thème .json ; ils apparaissent dans la galerie
+Duplicate Line	Dupliquer la ligne
+Each uses its own API key	Chacun utilise sa propre clé d’API
+Edit	Édition
+Edit one project together over an encrypted link	Modifiez un projet ensemble via un lien chiffré
+Edit settings.json	Modifier settings.json
+Editor	Éditeur
+Editor font	Police de l’éditeur
+Editor font size	Taille de police de l’éditeur
+EditorConfig	EditorConfig
+Emmet	Emmet
+Emmet: Expand Abbreviation	Emmet : Développer l’abréviation
+Enable AI assistant	Activer l’assistant IA
+Error Lens	Erreurs en ligne
+Every command, searchable	Toutes les commandes, avec recherche
+Every error and warning in one list	Toutes les erreurs et tous les avertissements dans une liste
+Every option with a switch: editor, terminal, formatting, auto save, Live Server and more.	Chaque option avec un interrupteur : éditeur, terminal, mise en forme, enregistrement automatique, Live Server et plus.
+Every place a name is used, across the project	Chaque endroit où un nom est utilisé, dans tout le projet
+Expand abbreviations like ul>li*3 or m10 in HTML, JSX and CSS	Développe des abréviations comme ul>li*3 ou m10 en HTML, JSX et CSS
+Explain a file, track down a bug, or draft a test, in a panel beside the editor.	Expliquez un fichier, traquez un bug ou ébauchez un test, dans un panneau à côté de l’éditeur.
+Explorer	Explorateur
+Extensions	Extensions
+Extensions: Create New Extension…	Extensions : Créer une extension…
+Extensions: Enable / Disable…	Extensions : Activer / Désactiver…
+Extensions: Install from Git URL…	Extensions : Installer depuis une URL Git…
+Extensions: Open Extensions Folder	Extensions : Ouvrir le dossier des extensions
+Extensions: Reload	Extensions : Recharger
+Extensions: Run Extension Command…	Extensions : Exécuter une commande d’extension…
+Extensions: Uninstall…	Extensions : Désinstaller…
+File	Fichier
+File badges	Badges de fichier
+Find All References	Rechercher toutes les références
+Find all references	Rechercher toutes les références
+Find any command	Trouver n’importe quelle commande
+Find in Files	Rechercher dans les fichiers
+Find in files	Rechercher dans les fichiers
+Find your way around	Retrouvez votre chemin
+Fixes for the error under the cursor, like a missing import	Des correctifs pour l’erreur sous le curseur, comme un import manquant
+Follow .editorconfig indentation and whitespace rules	Suivre les règles d’indentation et d’espaces de .editorconfig
+Font size	Taille de police
+For Rust, Python, JS/TS, Go, C/C++, Swift and more	Pour Rust, Python, JS/TS, Go, C/C++, Swift et plus
+Format Document	Mettre en forme le document
+Format document	Mettre en forme le document
+Format on save	Mettre en forme à l’enregistrement
+Format Selection	Mettre en forme la sélection
+Free memory of saved tabs you haven't viewed for a while; they reopen instantly	Libère la mémoire des onglets enregistrés que vous n’avez pas regardés depuis un moment ; ils se rouvrent instantanément
+From a one-line script to a whole website, without leaving the editor.	D’un script d’une ligne à un site web entier, sans quitter l’éditeur.
+Frosted	Dépoli
+Full	Complet
+Full colors every kind of token; Minimal only comments, strings and constants	Complet colore chaque type de jeton ; Minimal seulement les commentaires, chaînes et constantes
+Functions and headings; the breadcrumbs show where you are	Fonctions et titres ; le fil d’Ariane indique où vous êtes
+Gemini	Gemini
+Get anywhere in a project with a few keys.	Allez n’importe où dans un projet en quelques touches.
+Git blame	Git blame
+Git gutter	Marges Git
+Git, teamwork and remote	Git, travail d’équipe et distant
+Git: Abort Merge / Rebase	Git : Abandonner le merge / rebase
+Git: Apply Stash…	Git : Appliquer une remise…
+Git: Continue Rebase / Cherry-Pick	Git : Continuer le rebase / cherry-pick
+Git: Create Branch…	Git : Créer une branche…
+Git: Drop Stash…	Git : Supprimer une remise…
+Git: Fetch	Git : Fetch
+Git: Merge Branch into Current…	Git : Fusionner une branche dans la branche actuelle…
+Git: Next Merge Conflict	Git : Conflit de fusion suivant
+Git: Pop Stash…	Git : Dépiler une remise…
+Git: Revert Change	Git : Annuler la modification
+Git: Show Next Change	Git : Afficher la modification suivante
+Git: Show Previous Change	Git : Afficher la modification précédente
+Git: Stash Changes…	Git : Remiser les modifications…
+Git: Switch Branch…	Git : Changer de branche…
+Git: View File History	Git : Voir l’historique du fichier
+Git: View History	Git : Voir l’historique
+GitHub pull requests and issues	Pull requests et issues GitHub
+GitHub: Create Issue…	GitHub : Créer une issue…
+GitHub: Create Pull Request…	GitHub : Créer une pull request…
+GitHub: Issues…	GitHub : Issues…
+GitHub: Open Repository in Browser	GitHub : Ouvrir le dépôt dans le navigateur
+GitHub: Pull Requests…	GitHub : Pull requests…
+Glass	Verre
+Glass strength	Intensité du verre
+Go Live / Stop Live Server	Go Live / Arrêter Live Server
+Go to Definition	Aller à la définition
+Go to definition	Aller à la définition
+Go to File	Aller au fichier
+Go to file	Aller au fichier
+Go to Implementation	Aller à l’implémentation
+Go to Line	Aller à la ligne
+Go to symbol	Aller au symbole
+Go to Symbol in File	Aller au symbole dans le fichier
+Go to Symbol in Workspace…	Aller au symbole dans l’espace de travail…
+Go to Type Definition	Aller à la définition de type
+Grey code at the cursor as you type; Tab accepts, Esc dismisses. Sends the code around the cursor when you pause.	Du code grisé au curseur pendant la saisie ; Tab l’accepte, Échap le rejette. Envoie le code autour du curseur quand vous marquez une pause.
+Help	Aide
+Help → Keyboard Shortcuts, or ⌘K ⌘S. Change any of them in keybindings.json, or turn on Vim mode in Settings.	Aide → Raccourcis clavier, ou ⌘K ⌘S. Modifiez-les dans keybindings.json, ou activez le mode Vim dans les Réglages.
+Help: Welcome Tour	Aide : Visite de bienvenue
+Highlight symbol uses	Surligner les utilisations du symbole
+Highlight TODO, FIXME, BUG, HACK and NOTE; list them in the TODOs panel	Surligne TODO, FIXME, BUG, HACK et NOTE ; les liste dans le panneau TODOs
+How code looks in the editor.	L’apparence du code dans l’éditeur.
+How much of your desktop shows through	À quel point votre bureau transparaît
+HTTP Client	Client HTTP
+HTTP client	Client HTTP
+iCloud Drive, unless you choose another synced folder	iCloud Drive, sauf si vous choisissez un autre dossier synchronisé
+Icons	Icônes
+Inlay hints	Indications incrustées
+Inline suggestions	Suggestions en ligne
+Insert final newline	Insérer un saut de ligne final
+Insert the closing tag when you type >	Insérer la balise fermante quand vous tapez >
+Inspector	Inspecteur
+Install 'qstar' Command in PATH	Installer la commande 'qstar' dans le PATH
+Install updates automatically	Installer les mises à jour automatiquement
+Interface size	Taille de l’interface
+Jump to where a name is made, or ⌘-click it	Allez là où un nom est défini, ou faites ⌘-clic dessus
+Keep settings and themes the same on every computer through a synced folder (Dropbox, Nextcloud, Syncthing…). API keys never leave this computer.	Gardez les mêmes réglages et thèmes sur chaque ordinateur grâce à un dossier synchronisé (Dropbox, Nextcloud, Syncthing…). Les clés d’API ne quittent jamais cet ordinateur.
+Keep settings and themes the same on every computer through iCloud Drive or a synced folder you choose. API keys never leave this computer.	Gardez les mêmes réglages et thèmes sur chaque ordinateur grâce à iCloud Drive ou à un dossier synchronisé de votre choix. Les clés d’API ne quittent jamais cet ordinateur.
+Keep the lines that open the current function, class or block at the top	Garder en haut les lignes qui ouvrent la fonction, la classe ou le bloc courant
+Keep your change, the incoming one or both with ⌘.	Gardez votre modification, celle qui arrive ou les deux avec ⌘.
+Keyboard Shortcuts	Raccourcis clavier
+Keyboard shortcuts	Raccourcis clavier
+Language	Langue
+Language and accessibility	Langue et accessibilité
+Light	Clair
+Line numbers	Numéros de ligne
+Live Server	Live Server
+Live Server: Go Live / Stop	Live Server : Go Live / Arrêter
+Live Server: Open in Default Browser	Live Server : Ouvrir dans le navigateur par défaut
+Live Share	Live Share
+Live Share: Copy Invite Link	Live Share : Copier le lien d’invitation
+Live Share: End / Leave Session	Live Share : Terminer / Quitter la session
+Live Share: Join Session…	Live Share : Rejoindre une session…
+Live Share: Share This Folder	Live Share : Partager ce dossier
+Looks the way you like	À votre goût
+Make the code yours	Un code à votre image
+Mark added, changed and deleted lines	Marquer les lignes ajoutées, modifiées et supprimées
+Mark lines and jump between them	Marquez des lignes et passez de l’une à l’autre
+Mark the other uses of the name under the cursor	Marquer les autres utilisations du nom sous le curseur
+Markdown Preview	Aperçu Markdown
+Markdown: Open Preview	Markdown : Ouvrir l’aperçu
+Menus, commands, Settings and the tour	Menus, commandes, Réglages et la visite
+Menus, panels and buttons	Menus, panneaux et boutons
+Merge conflicts	Conflits de fusion
+Minimal	Minimal
+Minimal colors only comments, strings and constants	Minimal colore seulement les commentaires, chaînes et constantes
+Minimap	Minimap
+Minutes without viewing a tab	Minutes sans regarder un onglet
+Move Line Down	Déplacer la ligne vers le bas
+Move Line Up	Déplacer la ligne vers le haut
+Multi-folder workspaces	Espaces de travail multi-dossiers
+Multiple cursors	Curseurs multiples
+Native and fast	Natif et rapide
+New File	Nouveau fichier
+New files; existing files keep their own indentation	Nouveaux fichiers ; les fichiers existants gardent leur propre indentation
+New Terminal	Nouveau terminal
+New Window	Nouvelle fenêtre
+Next	Suivant
+Next Bookmark	Signet suivant
+No matches	Aucun résultat
+Notebook: Clear All Outputs	Notebook : Effacer toutes les sorties
+Notebook: Interrupt	Notebook : Interrompre
+Notebook: Restart Kernel	Notebook : Redémarrer le noyau
+Notebook: Run All Cells	Notebook : Exécuter toutes les cellules
+Nothing sent until you ask	Rien n’est envoyé tant que vous ne demandez rien
+npm scripts, cargo, make, just and go tasks, found for you	Scripts npm et tâches cargo, make, just et go, trouvés pour vous
+Off	Désactivé
+Off unless you turn it on. When it's on, ⌘I opens it beside your code.	Désactivé tant que vous ne l’activez pas. Une fois activé, ⌘I l’ouvre à côté de votre code.
+Offer snippets as completions: QStar's and your own (Snippets: Configure User Snippets)	Proposer des extraits dans les complétions : ceux de QStar et les vôtres (Extraits : Configurer les extraits utilisateur)
+On	Activé
+On save	À l’enregistrement
+Open a .uproject for completions, build and launch	Ouvrez un .uproject pour les complétions, la compilation et le lancement
+Open a folder on a server and work at local speed	Ouvrez un dossier sur un serveur et travaillez à vitesse locale
+Open any file	Ouvrir n’importe quel fichier
+Open File or Folder…	Ouvrir un fichier ou un dossier…
+Open File…	Ouvrir un fichier…
+Open Folder…	Ouvrir un dossier…
+Open Live Page in Default Browser	Ouvrir la page en direct dans le navigateur par défaut
+Open pages in	Ouvrir les pages dans
+Open recent folder	Ouvrir un dossier récent
+Open Settings now	Ouvrir les Réglages maintenant
+Open themes folder	Ouvrir le dossier des thèmes
+Opens instantly and stays responsive on big projects.	S’ouvre instantanément et reste réactif sur les gros projets.
+Open…	Ouvrir…
+Optional grey completions from your AI assistant; Tab accepts	Complétions grisées facultatives de votre assistant IA ; Tab les accepte
+Optional. Claude, ChatGPT or Gemini with your own key  ⌘I	Facultatif. Claude, ChatGPT ou Gemini avec votre propre clé  ⌘I
+Optional: ask Claude, ChatGPT or Gemini about your code, using your own API key.	Facultatif : interrogez Claude, ChatGPT ou Gemini sur votre code, avec votre propre clé d’API.
+Overrides the theme's accent	Remplace l’accent du thème
+Paint #hex, rgb() and hsl() colors in their own color	Afficher les couleurs #hex, rgb() et hsl() dans leur propre couleur
+Parameter hints	Indications de paramètres
+Paste	Coller
+Paste it here:	Collez-la ici :
+Path IntelliSense	Path IntelliSense
+PDF, Word, Excel, PowerPoint, OpenDocument, images and notebooks	PDF, Word, Excel, PowerPoint, OpenDocument, images et notebooks
+Pick a look	Choisissez un style
+Points	Points
+Preferences: Keyboard Shortcuts (keybindings.json)	Préférences : Raccourcis clavier (keybindings.json)
+Press ⌘I and ask about the file you're working on.	Appuyez sur ⌘I et posez une question sur le fichier en cours.
+Prettier and native formatters	Prettier et formateurs natifs
+Prettier, or your language's own formatter	Prettier, ou le formateur propre à votre langage
+Preview pages at phone and tablet sizes; Markdown with ⇧⌘V	Prévisualisez les pages aux tailles téléphone et tablette ; Markdown avec ⇧⌘V
+Previous Bookmark	Signet précédent
+Problems	Problèmes
+Provider	Fournisseur
+Python, JavaScript, Rust, Go, C, C++ and many more	Python, JavaScript, Rust, Go, C, C++ et bien d’autres
+QStar keeps itself up to date: new versions install in the background.	QStar se met à jour tout seul : les nouvelles versions s’installent en arrière-plan.
+QStar's built-in browser (with device previews) or your default browser	Le navigateur intégré de QStar (avec aperçus d’appareils) ou votre navigateur par défaut
+Quick fix	Correctif rapide
+Quick Fix…	Correctif rapide…
+Quick Open	Ouverture rapide
+Quit QStar	Quitter QStar
+Rainbow indent guides	Guides d’indentation arc-en-ciel
+Read, check out and open them without leaving the editor	Lisez-les, récupérez-les et ouvrez-les sans quitter l’éditeur
+Real terminals in tabs, right under your code	De vrais terminaux en onglets, juste sous votre code
+Redo	Rétablir
+Remote SSH	Remote SSH
+Remote-SSH: Connect to Host…	Remote-SSH : Se connecter à un hôte…
+Remote-SSH: Pull Latest from Host	Remote-SSH : Récupérer les dernières modifications de l’hôte
+Remote-SSH: Push All Changes to Host	Remote-SSH : Envoyer toutes les modifications à l’hôte
+Remote: Disconnect (work locally)	Distant : Se déconnecter (travailler en local)
+Remove Duplicate Lines	Supprimer les lignes en double
+Rename it everywhere at once; one undo puts it back	Renommez-le partout à la fois ; une seule annulation le rétablit
+Rename Symbol	Renommer le symbole
+Rename symbol	Renommer le symbole
+Rename the matching HTML/XML/JSX tag as you type	Renommer la balise HTML/XML/JSX correspondante pendant la saisie
+Reopen Closed Tab	Rouvrir l’onglet fermé
+Reset Zoom	Réinitialiser le zoom
+Restart Debugging	Redémarrer le débogage
+Restart Language Servers	Redémarrer les serveurs de langage
+Reverse Lines	Inverser les lignes
+Run	Exécuter
+Run a task	Exécuter une tâche
+Run File	Exécuter le fichier
+Run Task…	Exécuter une tâche…
+Run Test at Cursor	Exécuter le test sous le curseur
+Run tests	Exécuter les tests
+Run Tests in File	Exécuter les tests du fichier
+Run the current file	Exécutez le fichier courant
+Run, debug and preview	Exécuter, déboguer et prévisualiser
+Same as computer	Comme l’ordinateur
+Save	Enregistrer
+Save All	Tout enregistrer
+Save before running	Enregistrer avant l’exécution
+Save key	Enregistrer la clé
+Save shortly after you stop typing	Enregistrer peu après que vous arrêtez de taper
+Saves the file when you press ⌘R	Enregistre le fichier quand vous appuyez sur ⌘R
+Search and replace across the whole project	Rechercher et remplacer dans tout le projet
+See what changed since the last commit; peek and revert	Voyez ce qui a changé depuis le dernier commit ; jetez un œil et annulez
+Select All	Tout sélectionner
+Select Next Occurrence	Sélectionner l’occurrence suivante
+Select the next match, or add a cursor above or below	Sélectionnez la correspondance suivante, ou ajoutez un curseur au-dessus ou en dessous
+Send API requests and read the responses	Envoyez des requêtes d’API et lisez les réponses
+Serves your site and reloads it every time you save	Sert votre site et le recharge à chaque enregistrement
+Settings	Réglages
+Settings  ⌘,	Réglages  ⌘,
+Settings and custom themes, through iCloud Drive or a synced folder you choose (Dropbox, Nextcloud, OneDrive, Google Drive, Syncthing). API keys stay on each computer.	Réglages et thèmes personnalisés, via iCloud Drive ou un dossier synchronisé de votre choix (Dropbox, Nextcloud, OneDrive, Google Drive, Syncthing). Les clés d’API restent sur chaque ordinateur.
+Settings Sync	Synchronisation des réglages
+Settings Sync: Choose Sync Folder…	Synchronisation des réglages : Choisir le dossier de synchronisation…
+Settings → Custom theme: start from any theme and pick each color, code colors included.	Réglages → Thème personnalisé : partez de n’importe quel thème et choisissez chaque couleur, y compris celles du code.
+Settings → Language changes the interface language. Screen readers can read every control, and two themes have high contrast.	Réglages → Langue change la langue de l’interface. Les lecteurs d’écran peuvent lire chaque contrôle, et deux thèmes ont un contraste élevé.
+settings.json	settings.json
+Settings: Edit settings.json	Réglages : Modifier settings.json
+Settings…	Réglages…
+Shell Command: Install 'qstar' Command in PATH	Commande shell : Installer la commande 'qstar' dans le PATH
+Shell Command: Uninstall 'qstar' Command from PATH	Commande shell : Désinstaller la commande 'qstar' du PATH
+Short words that grow into code; Emmet abbreviations in HTML and CSS	De courts mots qui deviennent du code ; abréviations Emmet en HTML et CSS
+Show Call Hierarchy (Incoming Calls)	Afficher la hiérarchie des appels (appels entrants)
+Show errors and warnings at the end of their line	Afficher les erreurs et avertissements en fin de ligne
+Show Parameter Hints	Afficher les indications de paramètres
+Show the gutter	Afficher la marge
+Skip tour	Passer la visite
+Sleep after	Mise en veille après
+Sleep inactive tabs	Mettre en veille les onglets inactifs
+Smart features come from the language servers already on your machine. Nothing to set up.	Les fonctions intelligentes viennent des serveurs de langage déjà présents sur votre machine. Rien à configurer.
+Snippets	Extraits
+Snippets and Emmet	Extraits et Emmet
+Snippets: Configure Snippets for Every Language	Extraits : Configurer les extraits pour tous les langages
+Snippets: Configure User Snippets	Extraits : Configurer les extraits utilisateur
+Solid	Opaque
+Sort Lines Ascending	Trier les lignes par ordre croissant
+Sort Lines Descending	Trier les lignes par ordre décroissant
+Source Control	Contrôle de code source
+Source control	Contrôle de code source
+Split Editor	Diviser l’éditeur
+Split editor	Diviser l’éditeur
+Stage, commit, push and pull	Indexer, commiter, pousser et tirer
+Start coding	Commencer à coder
+Start Debugging / Continue	Démarrer le débogage / Continuer
+Start each run with a clean screen	Commencer chaque exécution avec un écran propre
+Step Into	Pas à pas détaillé
+Step Out	Pas à pas sortant
+Step Over	Pas à pas principal
+Sticky scroll	Défilement épinglé
+Stop Debugging	Arrêter le débogage
+Switch, create and merge branches; read any commit	Changez, créez et fusionnez des branches ; lisez n’importe quel commit
+Sync	Synchronisation
+Sync folder	Dossier de synchronisation
+Sync settings across your computers	Synchroniser les réglages entre vos ordinateurs
+Tags	Étiquettes
+Take the tour	Faire la visite
+Terminal	Terminal
+Terminal font size	Taille de police du terminal
+Terminal, git, debugger, live preview and collaboration built in, plus an optional AI assistant.	Terminal, Git, débogueur, aperçu en direct et collaboration intégrés, plus un assistant IA facultatif.
+Terminal: New	Terminal : Nouveau
+Terminal: Split Terminal	Terminal : Diviser le terminal
+Terminal: Toggle	Terminal : Afficher/masquer
+The file's path and the function you're in, above the editor	Le chemin du fichier et la fonction où vous êtes, au-dessus de l’éditeur
+The same settings as a file, for anything not in the window. Command palette → Settings: Edit settings.json.	Les mêmes réglages sous forme de fichier, pour tout ce qui n’est pas dans la fenêtre. Palette de commandes → Réglages : Modifier settings.json.
+The test at the cursor, or the file's: pytest, cargo, Go, Vitest, Jest	Le test sous le curseur, ou ceux du fichier : pytest, cargo, Go, Vitest, Jest
+The whole file in miniature beside the editor; click or drag it to scroll	Le fichier entier en miniature à côté de l’éditeur ; cliquez ou faites glisser pour défiler
+Theme	Thème
+Theme: Toggle Light / Dark	Thème : Basculer clair / sombre
+Tinted	Teinté
+TODO highlight	Surlignage des TODO
+TODOs	TODOs
+TODOs: Show All	TODOs : Tout afficher
+Toggle Bookmark	Basculer le signet
+Toggle Breakpoint	Basculer le point d’arrêt
+Toggle Comment	Basculer le commentaire
+Toggle Inlay Hints	Basculer les indications incrustées
+Toggle Light/Dark	Basculer clair/sombre
+Toggle Minimal Code Colors	Basculer les couleurs de code minimales
+Toggle Rainbow Indent	Basculer l’indentation arc-en-ciel
+Toggle Sidebar	Afficher/masquer la barre latérale
+Toggle Terminal	Afficher/masquer le terminal
+Toggle Word Wrap	Basculer le retour à la ligne
+Transform to camelCase	Convertir en camelCase
+Transform to CONSTANT_CASE	Convertir en CONSTANT_CASE
+Transform to kebab-case	Convertir en kebab-case
+Transform to lowercase	Convertir en minuscules
+Transform to PascalCase	Convertir en PascalCase
+Transform to snake_case	Convertir en snake_case
+Transform to Title Case	Convertir en Casse De Titre
+Transform to UPPERCASE	Convertir en MAJUSCULES
+Translucent glass or a solid background	Verre translucide ou fond opaque
+Translucent glass shows your desktop through; solid doesn't	Le verre translucide laisse voir votre bureau ; l’opaque, non
+Trim trailing whitespace	Supprimer les espaces de fin
+Turn it on now, or later in Settings → Assistant or with “AI: Set Up Assistant” in the command palette.	Activez-le maintenant, ou plus tard dans Réglages → Assistant ou avec « IA : Configurer l’assistant » dans la palette de commandes.
+Two files side by side; more windows with ⇧⌘N	Deux fichiers côte à côte ; plus de fenêtres avec ⇧⌘N
+Two shortcuts are all you need to remember.	Deux raccourcis suffisent à retenir.
+Types the language server infers, at the end of the line	Les types déduits par le serveur de langage, en fin de ligne
+Typography	Typographie
+Undo	Annuler
+Unreal Engine C++	Unreal Engine C++
+Updates	Mises à jour
+Use iCloud Drive	Utiliser iCloud Drive
+Used by the editor and terminal	Utilisée par l’éditeur et le terminal
+Version control and working with others are built in.	Le contrôle de version et le travail à plusieurs sont intégrés.
+View	Présentation
+View: Close Split	Présentation : Fermer la division
+View: Decrease Interface Size	Présentation : Réduire la taille de l’interface
+View: Focus Left Editor	Présentation : Activer l’éditeur de gauche
+View: Focus Right Editor	Présentation : Activer l’éditeur de droite
+View: Increase Interface Size	Présentation : Agrandir la taille de l’interface
+View: Move Tab to Other Side	Présentation : Déplacer l’onglet de l’autre côté
+View: Reset Interface Size	Présentation : Réinitialiser la taille de l’interface
+View: Split Editor	Présentation : Diviser l’éditeur
+View: Toggle Minimap	Présentation : Afficher/masquer la minimap
+View: Toggle Sticky Scroll	Présentation : Activer/désactiver le défilement épinglé
+Vim keys in the editor: Esc for Normal mode, i to type, : for commands	Touches Vim dans l’éditeur : Échap pour le mode Normal, i pour taper, : pour les commandes
+Vim mode	Mode Vim
+Vim: Toggle Vim Mode	Vim : Activer/désactiver le mode Vim
+Welcome to QStar	Bienvenue dans QStar
+Welcome Tour	Visite de bienvenue
+Where to find the rest of the settings.	Où trouver le reste des réglages.
+Who changed the current line, and when	Qui a modifié la ligne actuelle, et quand
+Who last changed the current line, and when	Qui a modifié la ligne actuelle en dernier, et quand
+Window	Fenêtre
+Word wrap	Retour à la ligne
+Work inside a project's container, with its tools	Travaillez dans le conteneur d’un projet, avec ses outils
+Workspace: Add Folder to Workspace…	Espace de travail : Ajouter un dossier à l’espace de travail…
+Workspace: Remove Folder from Workspace…	Espace de travail : Retirer un dossier de l’espace de travail…
+Wrap long lines to the window	Renvoyer les longues lignes à la largeur de la fenêtre
+Wrap long lines to the window  ⌥Z	Renvoyer les longues lignes à la largeur de la fenêtre  ⌥Z
+Write code faster	Codez plus vite
+You can take this tour again from Help → Welcome Tour.	Vous pouvez refaire cette visite depuis Aide → Visite de bienvenue.
+You have QStar {}. Looks shortly after launch and every 6 hours.	Vous avez QStar {}. Vérifie peu après le lancement puis toutes les 6 heures.
+You're all set	Tout est prêt
+Your key stays on this computer and is never synced; questions go only to the provider you pick.	Votre clé reste sur cet ordinateur et n’est jamais synchronisée ; les questions vont seulement au fournisseur choisi.
+Your key stays on this Mac and is never synced; questions go only to the provider you pick.	Votre clé reste sur ce Mac et n’est jamais synchronisée ; les questions vont seulement au fournisseur choisi.
+Your key stays on this PC and is never synced; questions go only to the provider you pick.	Votre clé reste sur ce PC et n’est jamais synchronisée ; les questions vont seulement au fournisseur choisi.
+Your own theme	Votre propre thème
+Your provider, your key	Votre fournisseur, votre clé
+Zen Mode	Mode Zen
+Zoom In	Zoom avant
+Zoom Out	Zoom arrière
+{} of {}	{} sur {}
+Add Cursor Above / Below	Ajouter un curseur au-dessus / en dessous
+Add, change or remove shortcuts in keybindings.json.	Ajoutez, modifiez ou supprimez des raccourcis dans keybindings.json.
+Code	Code
+Customize…	Personnaliser…
+Debug	Déboguer
+Editing	Édition
+Files	Fichiers
+Find / Replace	Rechercher / Remplacer
+Next Tab	Onglet suivant
+Run & Tools	Exécution et outils
+Windows & Views	Fenêtres et présentation
+Workspace	Espace de travail
+Open a text file first.	Ouvrez d’abord un fichier texte.
+current	actuel
+detected from the file name	détecté d’après le nom du fichier
+Select a language for this file	Sélectionnez un langage pour ce fichier
+Reopen with Encoding	Rouvrir avec l’encodage
+Save with Encoding	Enregistrer avec l’encodage
+This file is {}. Reopen or save it with another encoding?	Ce fichier est en {}. Le rouvrir ou l’enregistrer avec un autre encodage ?
+Save the file first; there's nothing on disk to reopen.	Enregistrez d’abord le fichier ; il n’y a rien sur le disque à rouvrir.
+Save or undo your changes first: reopening reads the file from disk again.	Enregistrez ou annulez d’abord vos modifications : rouvrir relit le fichier sur le disque.
+“{}” can't be stored in {}. Choose an encoding that has it, like UTF-8.	« {} » ne peut pas être enregistré en {}. Choisissez un encodage qui le contient, comme UTF-8.
+Select the line endings for this file	Sélectionnez les fins de ligne de ce fichier
+Change Language Mode	Changer le mode de langage
+Change File Encoding	Changer l’encodage du fichier
+File: Reopen with Encoding…	Fichier : Rouvrir avec l’encodage…
+File: Save with Encoding…	Fichier : Enregistrer avec l’encodage…
+Change End of Line Sequence	Changer la séquence de fin de ligne
+Indent Using Spaces: {}	Indenter avec des espaces : {}
+Indent Using Tabs: width {}	Indenter avec des tabulations : largeur {}
+Convert Indentation to Spaces	Convertir l’indentation en espaces
+Convert Indentation to Tabs	Convertir l’indentation en tabulations
+Tabs, width {}	Tabulations, largeur {}
+{} spaces	{} espaces
+Indentation for this file (now: {})	Indentation de ce fichier (actuellement : {})
+Fold All	Tout replier
+Unfold All	Tout déplier
+Fold	Replier
+Unfold	Déplier
+Toggle Fold	Basculer le repli
+Fold Level 1	Replier le niveau 1
+Fold Level 2	Replier le niveau 2
+Fold Level 3	Replier le niveau 3
+Fold Level 4	Replier le niveau 4
+Fold Level 5	Replier le niveau 5
+View: Toggle Render Whitespace	Affichage : Basculer l’affichage des espaces
+Select All Occurrences	Sélectionner toutes les occurrences
+Add Cursors to Line Ends	Ajouter des curseurs en fin de ligne
+Expand Selection	Étendre la sélection
+Shrink Selection	Réduire la sélection
+Join Lines	Joindre les lignes
+Transpose Characters	Transposer les caractères
+Toggle Block Comment	Basculer le commentaire de bloc
+Go to Bracket	Aller au crochet correspondant
+Change Indentation…	Changer l’indentation…
+Trim Trailing Whitespace	Supprimer les espaces de fin
+Go Back	Précédent
+Go Forward	Suivant
+UTF-8	UTF-8
+UTF-8 with BOM	UTF-8 avec BOM
+UTF-16 LE	UTF-16 LE
+UTF-16 BE	UTF-16 BE
+Western (Windows 1252)	Occidental (Windows 1252)
+Western (ISO 8859-15)	Occidental (ISO 8859-15)
+Central European (Windows 1250)	Europe centrale (Windows 1250)
+Cyrillic (Windows 1251)	Cyrillique (Windows 1251)
+Cyrillic (KOI8-R)	Cyrillique (KOI8-R)
+Greek (Windows 1253)	Grec (Windows 1253)
+Turkish (Windows 1254)	Turc (Windows 1254)
+Hebrew (Windows 1255)	Hébreu (Windows 1255)
+Arabic (Windows 1256)	Arabe (Windows 1256)
+Baltic (Windows 1257)	Balte (Windows 1257)
+Vietnamese (Windows 1258)	Vietnamien (Windows 1258)
+Thai (Windows 874)	Thaï (Windows 874)
+Japanese (Shift JIS)	Japonais (Shift JIS)
+Japanese (EUC-JP)	Japonais (EUC-JP)
+Simplified Chinese (GBK)	Chinois simplifié (GBK)
+Simplified Chinese (GB 18030)	Chinois simplifié (GB 18030)
+Traditional Chinese (Big5)	Chinois traditionnel (Big5)
+Korean (EUC-KR)	Coréen (EUC-KR)
+“{}” can't be stored in {}. Click the encoding in the status bar and choose Save with Encoding (UTF-8 can store everything).	« {} » ne peut pas être enregistré en {}. Cliquez sur l’encodage dans la barre d’état et choisissez Enregistrer avec l’encodage (UTF-8 peut tout contenir).
+Not saved	Non enregistré
+LF (macOS, Linux)	LF (macOS, Linux)
+CRLF (Windows)	CRLF (Windows)
+Selection & Folding	Sélection et repli
+Untitled	Sans titre
+{} isn't a text file.	{} n’est pas un fichier texte.
+Couldn't show the difference.	Impossible d’afficher la différence.
+No differences: the two are the same.	Aucune différence : les deux sont identiques.
+{} (saved ↔ yours)	{} (enregistré ↔ le vôtre)
+The clipboard has no text.	Le presse-papiers ne contient pas de texte.
+Clipboard ↔ {}	Presse-papiers ↔ {}
+Open a folder first.	Ouvrez d’abord un dossier.
+Compare with which file?	Comparer avec quel fichier ?
+No local history yet: QStar keeps a copy of a file each time you save it.	Pas encore d’historique local : QStar garde une copie du fichier à chaque enregistrement.
+Select the file to restore from local history	Sélectionnez le fichier à restaurer depuis l’historique local
+Versions of {}	Versions de {}
+Compare with the File	Comparer avec le fichier
+Restore This Version	Restaurer cette version
+That version is gone.	Cette version n’existe plus.
+{} (from {} ↔ now)	{} ({} ↔ maintenant)
+Restored the version from {}. Undo (⌘Z) brings back what was there.	Version de {} restaurée. Annuler (⌘Z) rétablit ce qu’il y avait.
+File: Compare Active File with Saved	Fichier : Comparer le fichier actif avec la version enregistrée
+File: Compare Active File with Clipboard	Fichier : Comparer le fichier actif avec le presse-papiers
+File: Compare Active File With…	Fichier : Comparer le fichier actif avec…
+Local History: Show Versions of This File	Historique local : Afficher les versions de ce fichier
+Local History: Find Entry to Restore…	Historique local : Trouver une entrée à restaurer…
+just now	à l’instant
+Compare with “{}”	Comparer avec « {} »
+Select for Compare	Sélectionner pour comparer
+Saved	Enregistré
+Before saving	Avant l’enregistrement
+Before restoring	Avant la restauration
+1 minute ago	il y a 1 minute
+{} minutes ago	il y a {} minutes
+1 hour ago	il y a 1 heure
+{} hours ago	il y a {} heures
+1 day ago	il y a 1 jour
+{} days ago	il y a {} jours
+Search in files	Rechercher dans les fichiers
+Replace	Remplacer
+Files to include (e.g. *.rs, src)	Fichiers à inclure (ex. *.rs, src)
+Files to exclude	Fichiers à exclure
+Searching…	Recherche…
+{} results in {} files	{} résultats dans {} fichiers
+No results	Aucun résultat
+Toggle Replace	Afficher/masquer le remplacement
+Replace All  ⌘⏎	Tout remplacer  ⌘⏎
+Toggle Search Details	Afficher/masquer les détails de recherche
+No matches to replace.	Aucune correspondance à remplacer.
+Replace {} matches in {} files with “{}”?	Remplacer {} correspondances dans {} fichiers par « {} » ?
+Open files change in the editor and stay unsaved (⌘Z undoes it).	Les fichiers ouverts changent dans l’éditeur et restent non enregistrés (⌘Z annule).
+The others are saved now; their old versions stay in local history.	Les autres sont enregistrés maintenant ; leurs anciennes versions restent dans l’historique local.
+The others are saved now.	Les autres sont enregistrés maintenant.
+Replace All	Tout remplacer
+{}: “{}” can't be stored in {}	{} : « {} » ne peut pas être enregistré en {}
+Replaced {} matches.	{} correspondances remplacées.
+Not changed:	Non modifiés :
+Replace in Files	Remplacer dans les fichiers
+Match Case	Respecter la casse
+Match Whole Word	Mot entier uniquement
+Use Regular Expression	Utiliser une expression régulière
+No symbols in this file.	Aucun symbole dans ce fichier.
+Open a file to see its outline.	Ouvrez un fichier pour voir son plan.
+Outline	Plan
+line {}	ligne {}
+View: Show Outline	Affichage : Afficher le plan
+1 result in 1 file	1 résultat dans 1 fichier
+{} results in 1 file	{} résultats dans 1 fichier
+Replace 1 match with “{}”?	Remplacer 1 correspondance par « {} » ?
+Replace {} matches in 1 file with “{}”?	Remplacer {} correspondances dans 1 fichier par « {} » ?
+The files are saved now; their old versions stay in local history.	Les fichiers sont enregistrés maintenant ; leurs anciennes versions restent dans l’historique local.
+The files are saved now.	Les fichiers sont enregistrés maintenant.
+Replaced 1 match.	1 correspondance remplacée.
+when {}	si {}
+hit {}	passage {}
+log {}	journal {}
+none	aucun
+Condition	Condition
+Hit Count	Nombre de passages
+Log Message	Message de journal
+Remove Breakpoint	Supprimer le point d’arrêt
+Breakpoint at {} line {}	Point d’arrêt dans {}, ligne {}
+Pause only when this is true, e.g. i == 3	S’arrêter seulement si ceci est vrai, p. ex. i == 3
+Pause on this hit, e.g. 3, or >= 5 where the debugger allows it	S’arrêter à ce passage, p. ex. 3, ou >= 5 si le débogueur le permet
+Log this instead of pausing; {name} shows a value	Journaliser ceci au lieu de s’arrêter ; {name} affiche une valeur
+Press Enter to save; leave it empty to clear it	Appuyez sur Entrée pour enregistrer ; laissez vide pour l’effacer
+Set	Définir
+Put the cursor on a line of a file QStar can debug.	Placez le curseur sur une ligne d’un fichier que QStar peut déboguer.
+Expression to watch	Expression à surveiller
+Its value shows in the Watch list each time the program pauses	Sa valeur s’affiche dans la liste Espion à chaque pause du programme
+Watch	Espion
+Debug the Current File	Déboguer le fichier actuel
+No launch.json in this folder: debug the current file	Pas de launch.json dans ce dossier : déboguer le fichier actuel
+Pick what F5 debugs	Choisissez ce que F5 débogue
+It starts {}.	Lance {}.
+First it runs: {}	Exécute d’abord : {}
+These come with the project: only run them if you trust it.	Ils viennent avec le projet : ne les exécutez que si vous lui faites confiance.
+Run “{}” from this project's launch.json?	Exécuter « {} » depuis le launch.json de ce projet ?
+Edit Breakpoint	Modifier le point d’arrêt
+Add Watch Expression	Ajouter une expression espion
+Add an expression to see its value each time the program pauses.	Ajoutez une expression pour voir sa valeur à chaque pause du programme.
+Loading…	Chargement…
+not available	non disponible
+Remove Watch Expression	Supprimer l’expression espion
+Debug: Add Conditional Breakpoint…	Déboguer : Ajouter un point d’arrêt conditionnel…
+Debug: Add Logpoint…	Déboguer : Ajouter un point de journalisation…
+Debug: Edit Breakpoint…	Déboguer : Modifier le point d’arrêt…
+Debug: Run to Cursor	Déboguer : Exécuter jusqu’au curseur
+Debug: Add Watch Expression…	Déboguer : Ajouter une expression espion…
+Debug: Select and Start Debugging	Déboguer : Choisir et démarrer le débogage
+QStar didn't close properly last time. It brought back your unsaved changes to {}.	QStar ne s’est pas fermé correctement la dernière fois. Il a récupéré vos modifications non enregistrées de {}.
+QStar didn't close properly last time. It brought back your unsaved changes to {} files.	QStar ne s’est pas fermé correctement la dernière fois. Il a récupéré vos modifications non enregistrées de {} fichiers.
+Unsaved changes restored	Modifications non enregistrées récupérées
+Glass needs a desktop that blurs the windows behind it, such as KDE Plasma on Wayland. This one doesn't, so QStar stays solid.	Le verre nécessite un bureau qui floute les fenêtres situées derrière, comme KDE Plasma sous Wayland. Ce n’est pas le cas ici, donc QStar reste opaque.
+Paste a key first.	Collez d’abord une clé.
+Terminal: Find	Terminal : Rechercher
+Find in terminal	Rechercher dans le terminal
+Previous match (⇧Enter)	Occurrence précédente (⇧Entrée)
+Next match (Enter)	Occurrence suivante (Entrée)
+Close (Esc)	Fermer (Échap)
+1 tab with unsaved changes was left open.	1 onglet avec des modifications non enregistrées est resté ouvert.
+{} tabs with unsaved changes were left open.	{} onglets avec des modifications non enregistrées sont restés ouverts.
+View: Close Other Tabs	Affichage : Fermer les autres onglets
+View: Close Tabs to the Right	Affichage : Fermer les onglets à droite
+View: Close Saved Tabs	Affichage : Fermer les onglets enregistrés
+View: Close All Tabs	Affichage : Fermer tous les onglets
+View: Pin or Unpin Tab	Affichage : Épingler ou détacher l’onglet
+View: Keep Tab Open	Affichage : Garder l’onglet ouvert
+File: Reveal Active File in Explorer	Fichier : Afficher le fichier actif dans l’explorateur
+Put the cursor on a changed line to stage that change.	Placez le curseur sur une ligne modifiée pour indexer cette modification.
+This file isn't in the index: stage it from Source Control.	Ce fichier n’est pas dans l’index : indexez-le depuis le contrôle de code source.
+This file isn't UTF-8 text, so stage it whole from Source Control.	Ce fichier n’est pas du texte UTF-8 : indexez-le en entier depuis le contrôle de code source.
+Staged this change. The rest of the file isn't staged.	Modification indexée. Le reste du fichier ne l’est pas.
+Change staged	Modification indexée
+This change is already staged.	Cette modification est déjà indexée.
+Couldn't stage the change	Impossible d’indexer la modification
+Stage	Indexer
+Stage just this change	Indexer seulement cette modification
+Git: Stage Change	Git : Indexer la modification
+Close	Fermer
+Close Others	Fermer les autres
+Close to the Right	Fermer à droite
+Close Saved	Fermer les enregistrés
+Close All	Tout fermer
+Pin	Épingler
+Unpin	Détacher
+Keep Open	Garder ouvert
+Copy Path	Copier le chemin
+Copy Relative Path	Copier le chemin relatif
+Reveal in Explorer	Afficher dans l’explorateur
+Move to Other Side	Déplacer de l’autre côté
+Split Right	Scinder à droite
+Reveal in Finder	Afficher dans le Finder
+Show in File Explorer	Afficher dans l’Explorateur de fichiers
+Show in Files	Afficher dans Fichiers
+Preview tabs	Onglets d’aperçu
+A single click in the Explorer shows the file in a tab the next click reuses; edit it or double-click to keep it	Un clic dans l’explorateur affiche le fichier dans un onglet que le clic suivant réutilise ; modifiez-le ou double-cliquez pour le garder
+type to filter	tapez pour filtrer
+Nothing matches	Aucun résultat
+Show Outgoing Calls	Afficher les appels sortants
+Show Type Hierarchy: Supertypes	Afficher la hiérarchie des types : supertypes
+Show Type Hierarchy: Subtypes	Afficher la hiérarchie des types : sous-types
+Outgoing Calls	Appels sortants
+Supertypes	Supertypes
+Subtypes	Sous-types
+What “{}” calls	Ce que « {} » appelle
+What “{}” extends or implements	Ce que « {} » étend ou implémente
+What extends or implements “{}”	Ce qui étend ou implémente « {} »
+“{}” calls nothing, or the server can't tell.	« {} » n’appelle rien, ou le serveur ne le sait pas.
+“{}” has no supertypes, or the server can't tell.	« {} » n’a pas de supertypes, ou le serveur ne le sait pas.
+Nothing extends “{}”, or the server can't tell.	Rien n’étend « {} », ou le serveur ne le sait pas.
+Couldn't rename	Impossible de renommer
+Updated 1 place that refers to it.	1 endroit qui y fait référence a été mis à jour.
+Updated {} places that refer to it.	{} endroits qui y font référence ont été mis à jour.
+Renamed	Renommé
+Semantic highlighting	Coloration sémantique
+Color names by what the language server says they are: parameters, types, macros	Colore les noms selon ce que le serveur de langage dit qu’ils sont : paramètres, types, macros
+A folder can't go inside itself.	Un dossier ne peut pas aller dans lui-même.
+“{}” already exists there.	« {} » existe déjà à cet endroit.

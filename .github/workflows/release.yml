@@ -1,0 +1,53 @@
+# Push a tag like v0.5.0 to test and build QStar for macOS, Windows and
+# Linux (installed and started in Linux Mint as a check). The
+# zips are kept on the run; script/publish-release.sh then publishes them
+# from your own account (so the release is yours, not the Actions bot's)
+# and points the Homebrew cask at the new version.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check the tag matches Cargo.toml
+        run: |
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          test "v$VERSION" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME but Cargo.toml says $VERSION"; exit 1; }
+
+      - name: Test
+        run: cargo test --release --locked
+
+      - name: Build
+        run: script/release-macos.sh
+
+      # The release itself is published from the owner's account by
+      # script/publish-release.sh, so GitHub shows it as theirs, not as the
+      # Actions bot's. This run only builds, tests and keeps the files.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QStar-macos
+          path: |
+            dist/QStar-*.zip
+            dist/QStar-*.zip.sha256
+          if-no-files-found: error
+
+  windows:
+    uses: ./.github/workflows/windows.yml
+
+  linux:
+    uses: ./.github/workflows/linux.yml

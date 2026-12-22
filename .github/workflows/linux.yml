@@ -1,0 +1,149 @@
+# Build, test and package QStar for Linux (x86-64). Built on Ubuntu 22.04,
+# so it runs on Ubuntu 22.04 and later and on Linux Mint 21 and later; the
+# package is then installed with script/install.sh and started inside Linux
+# Mint 21.3 and 22.3. The release workflow runs this for every tag; on its
+# own it keeps the tarball as a download on the run. Start it with:
+# gh workflow run linux.yml
+name: Linux build
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config cmake clang \
+            libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev \
+            libfontconfig1-dev libfreetype6-dev libvulkan-dev libssl-dev libzstd-dev libasound2-dev
+
+      - name: Test
+        run: cargo test --release --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        run: |
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          rm -rf dist && mkdir -p dist/qstar
+          cp target/release/qstar dist/qstar/qstar
+          cp assets/icon.png dist/qstar/qstar.png
+          cp script/install.sh dist/qstar/install.sh
+          : > dist/qstar/.qstar-release
+          NAME="QStar-$VERSION-linux-x64.tar.gz"
+          tar -C dist --owner=0 --group=0 -czf "$NAME" qstar
+          sha256sum "$NAME" > "$NAME.sha256"
+          cat "$NAME.sha256"
+          test "$(dist/qstar/qstar --version)" = "$VERSION"
+          echo "Libraries it links to:"
+          ldd dist/qstar/qstar | awk '{print $1}' | sort
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QStar-linux-x64
+          path: |
+            QStar-*-linux-x64.tar.gz
+            QStar-*-linux-x64.tar.gz.sha256
+          if-no-files-found: error
+
+  # Install the package with the real installer in Linux Mint, start QStar
+  # on a virtual screen, open a file through a second launch, and keep a
+  # screenshot.
+  mint:
+    needs: linux
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mint: ["21.3", "22.3"]
+    container: linuxmintd/mint${{ matrix.mint }}-amd64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: QStar-linux-x64
+      - name: Install with script/install.sh
+        env:
+          QSTAR_ALLOW_ROOT: "1"
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update -qq
+          # A screen, a mouse-free window check, screenshots, and the Mesa
+          # drivers a Mint desktop has (the container has no GPU).
+          apt-get install -y -qq xvfb x11-utils imagemagick mesa-vulkan-drivers libgl1-mesa-dri dbus-x11 >/dev/null
+          bash script/install.sh --file QStar-*-linux-x64.tar.gz
+          test -x ~/.local/share/qstar/qstar
+          test -f ~/.local/share/applications/dev.qstar.app.desktop
+          test -f ~/.local/share/icons/hicolor/512x512/apps/dev.qstar.app.png
+          cat ~/.local/share/applications/dev.qstar.app.desktop
+          test "$(~/.local/bin/qstar -v)" = "$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          if command -v desktop-file-validate >/dev/null; then desktop-file-validate ~/.local/share/applications/dev.qstar.app.desktop; fi
+      - name: Start QStar
+        run: |
+          export DISPLAY=:99 HOME=$HOME
+          Xvfb :99 -screen 0 1440x900x24 >/dev/null 2>&1 &
+          sleep 2
+          eval "$(dbus-launch --sh-syntax)"
+          ~/.local/share/qstar/qstar > qstar.out 2>&1 &
+          APP=$!
+          sleep 30
+          kill -0 $APP || { cat qstar.out; cat ~/.config/qstar/qstar.log; echo "QStar exited right after starting"; exit 1; }
+          xwininfo -root -tree | grep -i 'qstar' || { echo "no QStar window"; exit 1; }
+          xwininfo -root -tree | grep -q 'dev.qstar.app' || { echo "the window's WM_CLASS isn't dev.qstar.app"; xprop -root; exit 1; }
+          import -window root "mint-${{ matrix.mint }}.png"
+          # A drawn window has detail; a window the GPU never drew into is flat.
+          spread=$(convert "mint-${{ matrix.mint }}.png" -format '%[fx:standard_deviation]' info:)
+          echo "screenshot spread: $spread"
+          grep 'Selected GPU adapter' ~/.config/qstar/qstar.log || true
+          awk -v s="$spread" 'BEGIN { exit !(s > 0.02) }' || { echo "the window is blank"; BLANK=1; }
+          # A second launch hands its file to the running QStar and exits.
+          echo 'print("opened from a second launch")' > "$PWD/second launch.py"
+          timeout 20 ~/.local/share/qstar/qstar "$PWD/second launch.py" || { echo "a second QStar kept running"; exit 1; }
+          sleep 4
+          kill -0 $APP || { echo "QStar exited after a second launch"; exit 1; }
+          import -window root "mint-${{ matrix.mint }}-opened.png"
+          cat ~/.config/qstar/qstar.log
+          grep -q "window opened" ~/.config/qstar/qstar.log
+          if grep -iE 'panicked|wgpu error|failed to open window' ~/.config/qstar/qstar.log qstar.out; then exit 1; fi
+          kill $APP
+          wait "$APP" || true
+          # A fresh profile on the installed build with no build tools on
+          # PATH. The ordinary desktop test above still runs independently.
+          CLEAN=$(mktemp -d)
+          mkdir "$CLEAN/bin"
+          PATH="$CLEAN/bin" SHELL=/bin/sh QSTAR_CONFIG_DIR="$CLEAN/config" \
+            "$HOME/.local/share/qstar/qstar" --review-tools > "$CLEAN/start.log" 2>&1 &
+          PROBE=$!
+          sleep 15
+          kill -0 "$PROBE" || { cat "$CLEAN/start.log"; exit 1; }
+          grep -q "window opened" "$CLEAN/config/qstar.log"
+          kill "$PROBE"
+          wait "$PROBE" || true
+          test -z "${BLANK:-}"
+      - name: Uninstall
+        env:
+          QSTAR_ALLOW_ROOT: "1"
+        run: |
+          bash script/install.sh --uninstall
+          test ! -e ~/.local/share/qstar && test ! -e ~/.local/bin/qstar && test ! -e ~/.local/share/applications/dev.qstar.app.desktop
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-mint-${{ matrix.mint }}
+          path: "mint-*.png"
+          if-no-files-found: ignore

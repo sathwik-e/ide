@@ -1,0 +1,7 @@
+/target
+.DS_Store
+*.profraw
+dist/
+site/
+site/.vercel/
+site/.env*

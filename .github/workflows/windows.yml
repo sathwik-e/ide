@@ -1,0 +1,281 @@
+# Build, test and package QStar for Windows (64-bit) on a Windows machine.
+# GPUI's DirectX shaders are compiled at build time with fxc.exe from the
+# Windows SDK, which only exists on Windows, so this can't be cross-compiled
+# from a Mac. The release workflow runs this for every tag and attaches the
+# zip to the release; on its own it keeps the zip as a download on the run.
+# Start it from the Actions tab, or: gh workflow run windows.yml
+name: Windows build
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --release --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          "VERSION=$version" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/qstar.exe dist/QStar.exe
+          $zip = "QStar-$version-windows-x64.zip"
+          Compress-Archive -Path dist/QStar.exe -DestinationPath $zip
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$sha  $zip" | Out-File -Encoding ascii "$zip.sha256"
+          Get-Content "$zip.sha256"
+
+      # QStar-<version>-windows-x64-setup.exe: installs QStar on the PC
+      # (script/windows/qstar.iss).
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress | Out-Null
+          }
+          if (-not (Test-Path $iscc)) { throw "Inno Setup isn't installed" }
+          & $iscc /Q "/DAppVersion=$env:VERSION" "/DSourceExe=$((Resolve-Path dist/QStar.exe).Path)" "/O$((Resolve-Path dist).Path)" script\windows\qstar.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+          $setup = "QStar-$env:VERSION-windows-x64-setup.exe"
+          Move-Item "dist/$setup" $setup
+          $sha = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          "$sha  $setup" | Out-File -Encoding ascii "$setup.sha256"
+          Get-Content "$setup.sha256"
+
+      # The packaged QStar.exe: version, icon, the qstar command, and that it
+      # starts, keeps running, and takes files from a second launch.
+      - name: Check the packaged app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path dist/QStar.exe).Path
+          $reported = (& $exe --version | Out-String).Trim()
+          if ($reported -ne $env:VERSION) { throw "QStar.exe --version said '$reported', expected $env:VERSION" }
+          $info = (Get-Item $exe).VersionInfo
+          if ($info.ProductVersion -ne $env:VERSION) { throw "version resource says '$($info.ProductVersion)'" }
+          Add-Type -Namespace QStarCheck -Name Res -MemberDefinition @'
+          [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+          public static extern IntPtr LoadLibraryEx(string file, IntPtr reserved, uint flags);
+          [DllImport("kernel32.dll", SetLastError = true)]
+          public static extern IntPtr FindResource(IntPtr module, IntPtr name, IntPtr type);
+          '@
+          $module = [QStarCheck.Res]::LoadLibraryEx($exe, [IntPtr]::Zero, 2)
+          # Icon group 1 (RT_GROUP_ICON = 14): what Explorer and GPUI's windows show.
+          if ([QStarCheck.Res]::FindResource($module, [IntPtr]1, [IntPtr]14) -eq [IntPtr]::Zero) { throw 'QStar.exe has no icon' }
+
+          & $exe --install-shell-command | Out-String | Write-Output
+          $cmd = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\qstar.cmd'
+          $v = (& cmd /c $cmd -v | Out-String).Trim()
+          if ($v -ne $env:VERSION) { throw "qstar -v said '$v'" }
+
+          $log = Join-Path $env:APPDATA 'qstar\qstar.log'
+          $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 25
+          if ($app.HasExited) {
+            if (Test-Path $log) { Get-Content $log }
+            throw "QStar exited with code $($app.ExitCode) right after starting"
+          }
+          $file = Join-Path $env:RUNNER_TEMP 'opened from a second launch.txt'
+          Set-Content -Path $file -Value 'hello'
+          $second = Start-Process -FilePath $exe -ArgumentList "`"$file`"" -PassThru
+          if (-not $second.WaitForExit(20000)) { throw 'A second QStar.exe kept running instead of handing its file over' }
+          Start-Sleep -Seconds 3
+          if ($app.HasExited) { throw 'QStar exited after a second launch' }
+          Get-Content $log
+          Stop-Process -Id $app.Id
+
+      # The installer, as someone runs it: installs for this user without
+      # an administrator, adds the Start Menu entry, the `qstar` command, the
+      # "Open with QStar" menu and the Apps entry, starts, and uninstalls.
+      - name: Check the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-Process QStar -ErrorAction SilentlyContinue | Stop-Process -Force
+          Remove-Item (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\qstar.cmd') -ErrorAction SilentlyContinue
+          $setup = (Resolve-Path "QStar-$env:VERSION-windows-x64-setup.exe").Path
+          $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LOG=setup.log' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { Get-Content setup.log; throw "Setup exited with $($p.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\QStar'
+          $exe = Join-Path $dir 'QStar.exe'
+          if (-not (Test-Path $exe)) { Get-Content setup.log; throw "Setup didn't put QStar.exe in $dir" }
+          $v = (& $exe --version | Out-String).Trim()
+          if ($v -ne $env:VERSION) { throw "installed QStar.exe says '$v'" }
+          $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\QStar.lnk'
+          if (-not (Test-Path $lnk)) { throw 'no Start Menu shortcut' }
+          $target = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath
+          if ($target -ne $exe) { throw "the shortcut opens '$target'" }
+          $cmd = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\qstar.cmd'
+          $cv = (& cmd /c $cmd -v | Out-String).Trim()
+          if ($cv -ne $env:VERSION) { throw "qstar -v said '$cv'" }
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{C56906A2-AD7D-4008-B971-9F7E93DF22AD}_is1'
+          $entry = Get-ItemProperty $key
+          if ($entry.DisplayName -ne 'QStar' -or $entry.DisplayVersion -ne $env:VERSION) { throw "Apps entry: $($entry.DisplayName) $($entry.DisplayVersion)" }
+          $open = (Get-ItemProperty 'HKCU:\Software\Classes\Directory\shell\QStar\command').'(default)'
+          if ($open -ne "`"$exe`" `"%1`"") { throw "Open with QStar runs '$open'" }
+          if (-not (Test-Path -LiteralPath 'HKCU:\Software\Classes\*\shell\QStar\command')) { throw 'no Open with QStar for files' }
+          # First-run review must open without borrowing the CI machine's
+          # Python, Visual Studio, Git or Rust installations. Restrict only
+          # the test child's PATH and leave package installation unapproved.
+          $clean = Join-Path $env:RUNNER_TEMP 'qstar-first-profile'
+          New-Item -ItemType Directory -Force $clean | Out-Null
+          $start = [Diagnostics.ProcessStartInfo]::new($exe, '--review-tools')
+          $start.UseShellExecute = $false
+          $start.Environment['Path'] = "$env:SystemRoot\System32;$env:SystemRoot"
+          $start.Environment['QSTAR_CONFIG_DIR'] = $clean
+          $probe = [Diagnostics.Process]::Start($start)
+          try {
+            for ($i=0; $i -lt 45; $i++) {
+              $probe.Refresh()
+              if ($probe.HasExited) { throw "Clean startup exited with $($probe.ExitCode)" }
+              if ($probe.MainWindowHandle -ne [IntPtr]::Zero) { break }
+              Start-Sleep -Seconds 1
+            }
+            if ($probe.MainWindowHandle -eq [IntPtr]::Zero) { throw 'No window with the minimal PATH' }
+            Start-Sleep -Seconds 3
+            if ($probe.HasExited) { throw 'Clean startup failed after window creation' }
+          } finally {
+            if (-not $probe.HasExited) { $probe.Kill(); $probe.WaitForExit() }
+          }
+          # It starts and keeps running from where Setup put it.
+          $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 20
+          if ($app.HasExited) { throw "the installed QStar exited with $($app.ExitCode)" }
+          # Installing again over a running QStar (an upgrade) closes it first.
+          $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LOG=upgrade.log' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { Get-Content upgrade.log; throw "Setup over a running QStar exited with $($p.ExitCode)" }
+          Get-Process QStar -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 2
+          $uninstaller = $entry.UninstallString.Trim('"')
+          $p = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "the uninstaller exited with $($p.ExitCode)" }
+          # The uninstaller finishes in a copy of itself; give it a moment.
+          foreach ($i in 1..30) { if (-not (Test-Path $exe) -and -not (Test-Path $key)) { break }; Start-Sleep -Seconds 1 }
+          if (Test-Path $exe) { throw 'QStar.exe is still there after uninstalling' }
+          if (Test-Path $key) { throw 'the Apps entry is still there after uninstalling' }
+          if (Test-Path $lnk) { throw 'the Start Menu shortcut is still there' }
+          if (Test-Path $cmd) { throw 'qstar.cmd is still there' }
+          if (Test-Path -LiteralPath 'HKCU:\Software\Classes\*\shell\QStar') { throw 'Open with QStar is still in the menu' }
+          'Setup installs, runs, upgrades and uninstalls cleanly.'
+
+      # QStar-<version>-windows-x64.msix: the Microsoft Store package
+      # (script/windows/msix). Upload it in Partner Center unsigned; the Store
+      # signs it. Its identity comes from the repository variables
+      # MSIX_NAME, MSIX_PUBLISHER and MSIX_PUBLISHER_NAME (Partner Center >
+      # Product identity); without them it uses a test identity.
+      - name: Build the Store package
+        shell: pwsh
+        env:
+          MSIX_NAME: ${{ vars.MSIX_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_NAME: ${{ vars.MSIX_PUBLISHER_NAME }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = if ($env:MSIX_NAME) { $env:MSIX_NAME } else { 'QStar.Test' }
+          $publisher = if ($env:MSIX_PUBLISHER) { $env:MSIX_PUBLISHER } else { 'CN=QStar Test' }
+          $publisherName = if ($env:MSIX_PUBLISHER_NAME) { $env:MSIX_PUBLISHER_NAME } else { 'QStar' }
+          "MSIX_PUBLISHER_USED=$publisher" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "MSIX_NAME_USED=$name" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $kit = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1
+          if (-not $kit) { throw 'makeappx.exe not found' }
+          $bin = $kit.DirectoryName
+          "WINSDK_BIN=$bin" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $layout = Join-Path $env:RUNNER_TEMP 'msix'
+          Remove-Item -Recurse -Force $layout -ErrorAction SilentlyContinue
+          Copy-Item -Recurse script/windows/msix $layout
+          Copy-Item dist/QStar.exe (Join-Path $layout 'QStar.exe')
+          $esc = { param($v) [System.Security.SecurityElement]::Escape($v) }
+          $manifest = (Get-Content -Raw (Join-Path $layout 'AppxManifest.xml')).
+            Replace('@NAME@', (& $esc $name)).Replace('@PUBLISHER@', (& $esc $publisher)).
+            Replace('@PUBLISHER_NAME@', (& $esc $publisherName)).Replace('@VERSION@', $env:VERSION)
+          Set-Content -Encoding utf8 (Join-Path $layout 'AppxManifest.xml') $manifest
+          Push-Location $layout
+          & "$bin\makepri.exe" createconfig /cf priconfig.xml /dq en-US /o | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed ($LASTEXITCODE)" }
+          & "$bin\makepri.exe" new /pr . /cf priconfig.xml /of resources.pri /o
+          if ($LASTEXITCODE -ne 0) { throw "makepri failed ($LASTEXITCODE)" }
+          Remove-Item priconfig.xml
+          Pop-Location
+          $msix = "QStar-$env:VERSION-windows-x64.msix"
+          & "$bin\makeappx.exe" pack /d $layout /p $msix /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx failed ($LASTEXITCODE)" }
+          $sha = (Get-FileHash $msix -Algorithm SHA256).Hash.ToLower()
+          "$sha  $msix" | Out-File -Encoding ascii "$msix.sha256"
+          Get-Content "$msix.sha256"
+
+      # The Store package, as Windows installs it (signed here with a
+      # throwaway certificate, as the Store signs it with its own): it
+      # installs, `qstar -v` works through the alias, QStar starts and keeps
+      # running, writes its settings in the real AppData, and uninstalls.
+      - name: Check the Store package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-Process QStar -ErrorAction SilentlyContinue | Stop-Process -Force
+          $msix = (Resolve-Path "QStar-$env:VERSION-windows-x64.msix").Path
+          $test = Join-Path $env:RUNNER_TEMP 'qstar-test.msix'
+          Copy-Item $msix $test
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $env:MSIX_PUBLISHER_USED -KeyUsage DigitalSignature `
+            -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          $pw = ConvertTo-SecureString -String 'qstar-test' -Force -AsPlainText
+          $pfx = Join-Path $env:RUNNER_TEMP 'test.pfx'
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $pw | Out-Null
+          $cer = Join-Path $env:RUNNER_TEMP 'test.cer'
+          Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          & "$env:WINSDK_BIN\signtool.exe" sign /fd SHA256 /f $pfx /p qstar-test $test
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed ($LASTEXITCODE)" }
+          Add-AppxPackage -Path $test
+          $pkg = Get-AppxPackage -Name $env:MSIX_NAME_USED
+          if (-not $pkg) { throw 'the package did not install' }
+          "Installed $($pkg.PackageFullName) at $($pkg.InstallLocation)"
+          if ($pkg.Version -ne "$env:VERSION.0") { throw "package version $($pkg.Version)" }
+          $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\qstar.exe'
+          if (-not (Test-Path $alias)) { throw 'no qstar alias' }
+          $v = (& $alias --version | Out-String).Trim()
+          if ($v -ne $env:VERSION) { throw "qstar --version through the alias said '$v'" }
+          $log = Join-Path $env:APPDATA 'qstar\qstar.log'
+          Remove-Item $log -ErrorAction SilentlyContinue
+          Start-Process -FilePath "shell:AppsFolder\$($pkg.PackageFamilyName)!QStar"
+          Start-Sleep -Seconds 25
+          $app = Get-Process QStar -ErrorAction SilentlyContinue
+          if (-not $app) { throw 'the Store QStar exited right after starting' }
+          if (-not (Test-Path $log)) { throw "the Store QStar didn't write $log (AppData is being virtualized)" }
+          Get-Content $log
+          # The qstar command from the app is the alias, not a qstar.cmd.
+          $out = (& $alias --install-shell-command | Out-String).Trim()
+          if ($out -notlike '*qstar.exe') { throw "--install-shell-command in the Store version said '$out'" }
+          $app | Stop-Process -Force
+          Start-Sleep -Seconds 2
+          Remove-AppxPackage -Package $pkg.PackageFullName
+          if (Get-AppxPackage -Name $pkg.Name) { throw 'the package is still installed' }
+          'The Store package installs, runs and uninstalls cleanly.'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QStar-windows-x64
+          path: |
+            QStar-*-windows-x64.zip
+            QStar-*-windows-x64.zip.sha256
+            QStar-*-windows-x64-setup.exe
+            QStar-*-windows-x64-setup.exe.sha256
+            QStar-*-windows-x64.msix
+            QStar-*-windows-x64.msix.sha256
+          if-no-files-found: error
