@@ -1,7 +1,7 @@
 # runs.sh <prefix> <rounds>  (results in $WORK, default $TMPDIR/qstar-vs-zed): alternating QStar/Zed runs; a run with missing frames is redone once.
 S=$(cd "$(dirname "$0")" && pwd)
 export WORK=${WORK:-${TMPDIR:-/tmp}/qstar-vs-zed}; mkdir -p "$WORK"
-for t in keys win cpu; do [ -x "$S/$t" ] || swiftc -O "$S/$t.swift" -o "$S/$t" || exit 1; done
+for t in keys win winwait cpu; do [ -x "$S/$t" ] || swiftc -O "$S/$t.swift" -o "$S/$t" || exit 1; done
 [[ "$1" =~ ^[a-zA-Z0-9_][a-zA-Z0-9._-]*$ && "$2" =~ ^[1-9][0-9]*$ ]] || exit 2
 valid_run() {
   python3 -I - "$S" "$1" <<'CHECK'

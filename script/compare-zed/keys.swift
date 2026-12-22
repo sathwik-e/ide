@@ -7,13 +7,17 @@ import ApplicationServices
 let a = CommandLine.arguments
 if a.count >= 2 && a[1] == "--trusted" { print(AXIsProcessTrusted()); exit(0) }
 let pid = pid_t(a[1])!, text = a[2], ms = Double(a[3])!, rep = a.count > 4 ? Int(a[4])! : 1
+// GPUI draws at once, without logging a frame, when a key goes up while a
+// change is waiting for the display: the key would then be paired with some
+// later frame. Held longer than a 60 Hz refresh, every key gets its own frame.
+let hold: UInt32 = 20_000
 let src = CGEventSource(stateID: .hidSystemState)
 func send(_ code: CGKeyCode, _ ch: String?) {
   for down in [true, false] {
     let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down)!
     if let ch = ch { let u = Array(ch.utf16); e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u) }
     e.postToPid(pid)
-    if down { usleep(8_000) }
+    if down { usleep(hold) }
   }
 }
 // "v" = Page Down, "^" = Page Up when the text is only those.
@@ -22,6 +26,6 @@ for _ in 0..<rep {
   for c in text {
     print(String(format: "%.4f", Date().timeIntervalSince1970)); fflush(stdout)
     if c == "\n" { send(36, nil) } else if c == "<" { send(51, nil) } else if c == "v" && text.allSatisfy({ $0 == "v" }) { send(121, nil) } else if c == "^" { send(116, nil) } else { send(map[c] ?? 0, String(c)) }
-    usleep(useconds_t(max(0, ms - 8) * 1000))
+    usleep(useconds_t(max(0, ms - Double(hold) / 1000) * 1000))
   }
 }

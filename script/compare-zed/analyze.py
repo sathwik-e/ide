@@ -40,6 +40,7 @@ def run(D):
     def d(a, b, p):
         x, y = cpu(a), cpu(b); return y[p][0] - x[p][0] if p in x and p in y else float("nan")
     end = cpu("cpu-end.txt")
+    memory = [float(l.split()[2]) for l in open(D + "/mem.txt") if "gone" not in l]
     end.setdefault(pid, (float("nan"), float("nan")))
     r = {
         "first_frame_ms": (frames[0][0] - t0) * 1000 if frames else None,
@@ -53,7 +54,7 @@ def run(D):
         "scroll_frames": summary(win("scroll_start", "scroll_end")),
         "scroll_latency": summary(lat(keys("keys-down.txt") + keys("keys-up.txt"), "scroll_start", "scroll_end")),
         "scroll_cpu_ms": d("cpu-scroll-a.txt", "cpu-scroll-b.txt", pid),
-        "memory_mb": end[pid][1],
+        "memory_mb": st.median(memory) if len(memory) == 9 else float("nan"),
         "lsp_mib": end.get(lsp, (None, None))[1],
         "geometry": marks.get("geometry"),
         "key_counts": [len(keys(f"keys-{phase}.txt")) for phase in ("type", "down", "up")],

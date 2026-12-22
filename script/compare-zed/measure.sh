@@ -15,10 +15,7 @@ finish_run() {
   if same_run; then kill "$P" 2>/dev/null; fi
 }
 trap finish_run EXIT
-for i in $(seq 1 200); do
-  if [ -n "$("$S/win" "$P")" ]; then window_time=$(now); break; fi
-  sleep 0.02
-done
+window_time=$("$S/winwait" "$P")
 [ -n "$window_time" ] && same_run || exit 1
 echo "window $window_time" > "$D"/marks.txt
 echo "pid $P" >> "$D"/marks.txt
@@ -59,6 +56,10 @@ sleep 3
 # Memory, with everything it started.
 same_run || exit 1
 "$S/cpu" $P $(pgrep -P $P) > "$D"/cpu-end.txt
+# The graphics driver holds some 50 MB of scratch memory while a window draws
+# and drops it in between, so one reading can be that far off for either
+# editor. Nine readings, half a second apart; the middle one counts.
+for i in 1 2 3 4 5 6 7 8 9; do "$S/cpu" $P; sleep 0.5; done > "$D"/mem.txt
 finish_run
 trap - EXIT
 sleep 3
