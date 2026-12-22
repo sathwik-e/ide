@@ -85,6 +85,8 @@ gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
 # Lines shaped from cached words, and idle window surfaces given back (see
 # vendor/gpui-fast-apple/src/fast/word_shaping.rs and resting_surfaces.rs).
 gpui-fast-apple = { path = "vendor/gpui-fast-apple" }
+# Its windows draw a key at once (see vendor/gpui-fast-apple/src/display_link.rs).
+gpui-fast-macos = { path = "vendor/gpui-fast-macos" }
 
 [profile.dev]
 opt-level = 1

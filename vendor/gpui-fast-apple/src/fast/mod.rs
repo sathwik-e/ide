@@ -15,9 +15,11 @@ pub(crate) mod composition;
 pub(crate) mod dynamic_textures;
 #[cfg(feature = "font-kit")]
 pub(crate) mod font_fallbacks;
+pub(crate) mod frame_pace;
 pub(crate) mod layers;
 pub(crate) mod resting_surfaces;
 pub(crate) mod rounded_clip;
+pub(crate) mod surface_queue;
 #[cfg(feature = "font-kit")]
 pub(crate) mod text_system;
 #[cfg(feature = "font-kit")]

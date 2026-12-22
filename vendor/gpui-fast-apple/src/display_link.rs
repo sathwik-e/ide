@@ -1,77 +1,193 @@
+//! Asks for a window's frames on macOS 14 and later: at once for a single one,
+//! at each of the display's refreshes while they follow one another (see
+//! [`crate::fast::frame_pace`]). Each takes its surface from the layer once
+//! there is something to draw.
+//!
+//! A `CAMetalDisplayLink`, which hands out the surfaces itself, shows a key a
+//! refresh or more later than this and keeps four full-window surfaces
+//! instead of three.
+
 use objc2::{
-    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
+    DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
     rc::Retained,
-    runtime::{AnyClass, ProtocolObject},
+    runtime::{AnyClass, AnyObject},
+    sel,
 };
 use objc2_core_foundation::CGSize;
-use objc2_foundation::{NSObject, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes, NSTimer};
-use objc2_quartz_core::{
-    CAMetalDisplayLink, CAMetalDisplayLinkDelegate, CAMetalDisplayLinkUpdate, CAMetalDrawable as _,
-    CAMetalLayer,
-};
+use objc2_foundation::{NSArray, NSObject, NSRunLoop, NSRunLoopCommonModes, NSTimer};
+use objc2_quartz_core::{CADisplayLink, CAMetalLayer};
 use std::{
     cell::{Cell, RefCell},
-    rc::{Rc, Weak},
+    rc::Rc,
     time::{Duration, Instant},
 };
 
-use crate::fast::resting_surfaces::{Quiet, RestingSurfaces};
+use crate::fast::{
+    frame_pace::{FramePace, Next},
+    resting_surfaces::{Quiet, REST, RestingSurfaces},
+};
 
-struct MetalDisplayLinkDelegateIvars {
-    callback: Box<dyn Fn(&CAMetalDisplayLinkUpdate)>,
+/// What became of a frame that was asked for.
+#[derive(Default)]
+pub struct Frame {
+    /// The surface it was drawn into, if there was anything to draw.
+    pub surface: Option<usize>,
+    /// Another one is wanted after it.
+    pub more: bool,
+}
+
+struct TargetIvars {
+    frames: Rc<Frames>,
 }
 
 define_class!(
     // SAFETY: `NSObject` has no subclassing requirements.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = MetalDisplayLinkDelegateIvars]
-    struct MetalDisplayLinkDelegate;
+    #[ivars = TargetIvars]
+    struct Target;
 
-    unsafe impl NSObjectProtocol for MetalDisplayLinkDelegate {}
-
-    unsafe impl CAMetalDisplayLinkDelegate for MetalDisplayLinkDelegate {
-        #[unsafe(method(metalDisplayLink:needsUpdate:))]
-        fn needs_update(&self, _link: &CAMetalDisplayLink, update: &CAMetalDisplayLinkUpdate) {
-            // The callback may destroy its frame source, releasing our owner's retain.
-            let delegate = self.retain();
-            (delegate.ivars().callback)(update);
+    impl Target {
+        #[unsafe(method(refresh:))]
+        fn refresh(&self, _link: &CADisplayLink) {
+            // The frame may close the window and drop everything that owns this.
+            let frames = self.ivars().frames.clone();
+            frames.draw();
         }
     }
 );
 
-impl MetalDisplayLinkDelegate {
-    fn new(
-        main_thread: MainThreadMarker,
-        callback: impl Fn(&CAMetalDisplayLinkUpdate) + 'static,
-    ) -> Retained<Self> {
-        let this = Self::alloc(main_thread).set_ivars(MetalDisplayLinkDelegateIvars {
-            callback: Box::new(callback),
-        });
+impl Target {
+    fn new(main_thread: MainThreadMarker, frames: Rc<Frames>) -> Retained<Self> {
+        let this = Self::alloc(main_thread).set_ivars(TargetIvars { frames });
         // SAFETY: `NSObject`'s `init` is its designated initializer.
         unsafe { msg_send![super(this), init] }
     }
 }
 
-/// Gives the layer's surfaces back while no frames are drawn: see
-/// [`crate::fast::resting_surfaces`].
-struct Surfaces {
+struct Frames {
+    /// The view the layer belongs to.
+    view: Retained<AnyObject>,
     layer: Retained<CAMetalLayer>,
-    link: Retained<CAMetalDisplayLink>,
+    /// Paused unless frames follow one another. Gone once the source is.
+    link: RefCell<Option<Retained<CADisplayLink>>>,
+    callback: Box<dyn Fn() -> Frame>,
+    drawing: Cell<bool>,
+    /// The next frame is on its way without the link.
+    planned: Cell<bool>,
+    pace: RefCell<FramePace>,
     resting: RefCell<RestingSurfaces>,
     looking_later: Cell<bool>,
 }
 
-impl Surfaces {
-    fn handed_out(&self, update: &CAMetalDisplayLinkUpdate) {
-        let surface = Retained::as_ptr(&update.drawable().texture()) as *const () as usize;
-        self.resting.borrow_mut().update(Instant::now(), surface);
+impl Frames {
+    fn want(self: &Rc<Self>) {
+        // A frame being drawn says itself whether another is wanted.
+        if self.drawing.get() || self.planned.get() || self.is_linked() {
+            return;
+        }
+        let next = self.pace.borrow().next(Instant::now(), self.refresh_interval());
+        let wait = match next {
+            Next::Link => return self.set_linked(true),
+            Next::Now => None,
+            Next::After(wait) => Some(wait),
+        };
+        self.planned.set(true);
+        let this = Rc::downgrade(self);
+        let draw = move || {
+            if let Some(this) = this.upgrade() {
+                this.planned.set(false);
+                this.draw();
+            }
+        };
+        let run_loop = NSRunLoop::mainRunLoop();
+        // SAFETY: windows live on the main thread, whose run loop runs both
+        // blocks there too.
+        unsafe {
+            match wait {
+                // Once the event being handled is done with.
+                None => run_loop.performInModes_block(
+                    &NSArray::from_slice(&[NSRunLoopCommonModes]),
+                    &block2::RcBlock::new(draw),
+                ),
+                Some(wait) => run_loop.addTimer_forMode(
+                    &NSTimer::timerWithTimeInterval_repeats_block(
+                        wait.as_secs_f64(),
+                        false,
+                        &block2::RcBlock::new(move |_| draw()),
+                    ),
+                    NSRunLoopCommonModes,
+                ),
+            }
+        }
     }
 
-    fn look(self: &Rc<Self>) {
-        // A frame is being asked for or drawn: its surface isn't ours to free.
-        if !self.link.isPaused() {
-            self.look_after(Duration::from_millis(250));
+    fn draw(self: &Rc<Self>) {
+        // Nothing takes surfaces off a hidden window, so asking for one could
+        // block. The frame is asked for again when the window shows.
+        if !self.is_visible() {
+            self.set_linked(false);
+            return;
+        }
+        if self.drawing.replace(true) {
+            return;
+        }
+        let began = Instant::now();
+        let frame = (self.callback)();
+        let ended = Instant::now();
+        self.drawing.set(false);
+        self.pace
+            .borrow_mut()
+            .ran(began, ended, self.refresh_interval());
+        if let Some(surface) = frame.surface {
+            self.resting.borrow_mut().drew(ended, surface);
+            self.look_after(REST);
+        }
+        if !self.is_linked() {
+            if frame.more {
+                self.want();
+            }
+        } else if frame.surface.is_none() && !frame.more {
+            self.set_linked(false);
+            self.pace.borrow_mut().rest();
+        }
+    }
+
+    fn is_linked(&self) -> bool {
+        self.link.borrow().as_ref().is_some_and(|link| !link.isPaused())
+    }
+
+    fn set_linked(&self, linked: bool) {
+        if let Some(link) = self.link.borrow().as_ref() {
+            link.setPaused(!linked);
+        }
+    }
+
+    fn window(&self) -> *mut AnyObject {
+        // SAFETY: `view` is an `NSView`, on the main thread.
+        unsafe { msg_send![&*self.view, window] }
+    }
+
+    fn is_visible(&self) -> bool {
+        const VISIBLE: usize = 1 << 1; // NSWindowOcclusionStateVisible
+        // SAFETY: an `NSWindow` or nil, which answers zero.
+        let state: usize = unsafe { msg_send![self.window(), occlusionState] };
+        state & VISIBLE != 0
+    }
+
+    fn refresh_interval(&self) -> Duration {
+        // SAFETY: an `NSWindow` and an `NSScreen` or nil, which answer nil and zero.
+        let a_second: isize = unsafe {
+            let screen: *mut AnyObject = msg_send![self.window(), screen];
+            msg_send![screen, maximumFramesPerSecond]
+        };
+        Duration::from_secs_f64(1. / if a_second > 0 { a_second as f64 } else { 60. })
+    }
+
+    /// See [`crate::fast::resting_surfaces`].
+    fn look_at_surfaces(self: &Rc<Self>) {
+        if self.is_linked() || self.planned.get() || self.drawing.get() {
+            self.look_after(REST);
             return;
         }
         let quiet = self.resting.borrow().quiet(Instant::now());
@@ -94,99 +210,95 @@ impl Surfaces {
         if self.looking_later.replace(true) {
             return;
         }
-        let this: Weak<Self> = Rc::downgrade(self);
+        let this = Rc::downgrade(self);
         let block = block2::RcBlock::new(move |_| {
             if let Some(this) = this.upgrade() {
                 this.looking_later.set(false);
-                this.look();
+                this.look_at_surfaces();
             }
         });
-        // SAFETY: links live on the main thread, whose run loop runs the timer
-        // there too, so the block never leaves it.
+        // SAFETY: as in `want`.
         let timer = unsafe {
             NSTimer::scheduledTimerWithTimeInterval_repeats_block(delay.as_secs_f64(), false, &block)
         };
-        timer.setTolerance(0.1);
+        timer.setTolerance(0.2);
     }
 }
 
-/// A main-run-loop source of Metal drawables on macOS 14+ and iOS/iPadOS 17+.
-///
-/// Callbacks run on the run loop the link is registered with:
-/// <https://developer.apple.com/documentation/quartzcore/cametaldisplaylink>.
-/// This wrapper uses the main run loop because GPUI renders on the foreground thread.
+/// Asks for a window's frames on the main run loop, where GPUI renders.
 pub struct MetalFrameSource {
-    link: Retained<CAMetalDisplayLink>,
-    surfaces: Rc<Surfaces>,
-    // The link holds its delegate weakly.
-    _delegate: Retained<MetalDisplayLinkDelegate>,
+    frames: Rc<Frames>,
     _main_thread: MainThreadMarker,
 }
 
 impl MetalFrameSource {
-    /// Whether this system has `CAMetalDisplayLink` (macOS 14+, iOS/iPadOS 17+).
+    /// Whether views have display links (macOS 14+).
     pub fn is_available() -> bool {
-        AnyClass::get(c"CAMetalDisplayLink").is_some()
+        AnyClass::get(c"NSView")
+            .is_some_and(|view| view.instance_method(sel!(displayLinkWithTarget:selector:)).is_some())
     }
 
-    /// Starts delivering updates for `layer`, or returns `None` where
-    /// `CAMetalDisplayLink` is unavailable.
+    /// Starts asking for frames of `view`, whose layer is `layer`: `callback`
+    /// draws one if it is needed. Returns `None` where views have no display
+    /// links.
     pub fn new(
+        view: &AnyObject,
         layer: &CAMetalLayer,
         main_thread: MainThreadMarker,
-        callback: impl Fn(&CAMetalDisplayLinkUpdate) + 'static,
+        callback: impl Fn() -> Frame + 'static,
     ) -> Option<Self> {
         if !Self::is_available() {
             return None;
         }
-        let link = CAMetalDisplayLink::initWithMetalLayer(CAMetalDisplayLink::alloc(), layer);
-        let surfaces = Rc::new(Surfaces {
+        let frames = Rc::new(Frames {
+            view: view.retain(),
             layer: layer.retain(),
-            link: link.clone(),
+            link: RefCell::new(None),
+            callback: Box::new(callback),
+            drawing: Cell::new(false),
+            planned: Cell::new(false),
+            pace: RefCell::new(FramePace::default()),
             resting: RefCell::new(RestingSurfaces::new(Instant::now())),
             looking_later: Cell::new(false),
         });
-        let delegate = MetalDisplayLinkDelegate::new(main_thread, {
-            let surfaces = surfaces.clone();
-            move |update| {
-                surfaces.handed_out(update);
-                callback(update);
-            }
-        });
-        link.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        // The default range follows the display and system power policy:
-        // https://developer.apple.com/documentation/quartzcore/cametaldisplaylink/preferredframeraterange
-        // SAFETY: the retained marker confines the source to the main thread,
-        // and the main run loop outlives the source.
-        unsafe { link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes) };
+        let target = Target::new(main_thread, frames.clone());
+        // SAFETY: `view` is an `NSView`, `refresh:` takes the link, and the
+        // marker confines all of it to the main thread. The link keeps its
+        // target until it is invalidated, on drop.
+        unsafe {
+            let link: Retained<CADisplayLink> =
+                msg_send![view, displayLinkWithTarget: &*target, selector: sel!(refresh:)];
+            link.setPaused(true);
+            link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes);
+            *frames.link.borrow_mut() = Some(link);
+        }
+        frames.want();
         Some(Self {
-            link,
-            surfaces,
-            _delegate: delegate,
+            frames,
             _main_thread: main_thread,
         })
     }
 
-    /// A paused link delivers no updates and acquires no drawables.
-    pub fn set_paused(&self, paused: bool) {
-        if self.link.isPaused() == paused {
-            return;
-        }
-        self.link.setPaused(paused);
-        if paused {
-            self.surfaces.look_after(Duration::from_secs(1));
-        } else {
-            self.surfaces.resting.borrow_mut().resume(Instant::now());
-        }
+    /// A frame is wanted: something changed, or the window shows again.
+    pub fn want(&self) {
+        self.frames.want();
     }
 
-    pub fn is_paused(&self) -> bool {
-        self.link.isPaused()
+    /// The window is hidden: no frames until one is wanted.
+    pub fn stop(&self) {
+        self.frames.set_linked(false);
+    }
+
+    /// Whether frames are being drawn at each refresh.
+    pub fn is_linked(&self) -> bool {
+        self.frames.is_linked()
     }
 }
 
 impl Drop for MetalFrameSource {
     fn drop(&mut self) {
-        self.link.invalidate();
+        if let Some(link) = self.frames.link.take() {
+            link.invalidate();
+        }
     }
 }

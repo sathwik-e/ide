@@ -293,12 +293,12 @@ pub fn shortcut(binding: &'static str) -> &'static str {
     seen.entry(binding).or_insert_with(|| Box::leak(binding.replace("cmd-", "ctrl-").into_boxed_str()))
 }
 
-/// A string kept for the life of the app, once per distinct text (for APIs
 /// A `Command` whose program starts with no signals blocked. QStar's
 /// background threads (Grand Central Dispatch workers) block signals and a
 /// child inherits that mask: a program that waits for its own children
 /// (`dotnet build`, `make`…) never hears them exit and hangs, and Ctrl-C or
-/// Stop (SIGINT, SIGTERM) can't reach it.
+/// Stop (SIGINT, SIGTERM) can't reach it. A shell that starts QStar in the
+/// background has it ignore Ctrl-C, which a child would inherit as well.
 pub fn cmd(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     #[allow(unused_mut)]
     let mut command = std::process::Command::new(program);
@@ -329,12 +329,15 @@ pub fn cmd(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
             let mut set: libc::sigset_t = std::mem::zeroed();
             libc::sigemptyset(&mut set);
             libc::pthread_sigmask(libc::SIG_SETMASK, &set, std::ptr::null_mut());
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::signal(libc::SIGQUIT, libc::SIG_DFL);
             Ok(())
         });
     }
     command
 }
 
+/// A string kept for the life of the app, once per distinct text (for APIs
 /// that want `&'static str`, like key parsing of user-chosen shortcuts).
 pub fn intern(text: &str) -> &'static str {
     use std::{collections::HashSet, sync::Mutex};

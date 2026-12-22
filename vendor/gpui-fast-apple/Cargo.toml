@@ -60,8 +60,16 @@ name = "word_shaping"
 path = "tests/word_shaping.rs"
 
 [[test]]
+name = "frame_pace"
+path = "tests/frame_pace.rs"
+
+[[test]]
 name = "resting_surfaces"
 path = "tests/resting_surfaces.rs"
+
+[[test]]
+name = "surface_queue"
+path = "tests/surface_queue.rs"
 
 [dependencies.gpui]
 version = "^0.1.19"
@@ -262,8 +270,8 @@ default-features = false
 version = "0.3.2"
 features = [
     "std",
+    "CADisplayLink",
     "CALayer",
-    "CAMetalDisplayLink",
     "CAMetalLayer",
     "objc2-metal",
     "objc2-core-foundation",

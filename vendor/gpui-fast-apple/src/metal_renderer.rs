@@ -133,6 +133,9 @@ pub struct MetalRenderer {
     is_apple_gpu: bool,
     pub(crate) is_unified_memory: bool,
     presents_with_transaction: bool,
+    /// The surface the latest frame was drawn into, by its texture's address.
+    drew_into: Option<usize>,
+    surface_queue: crate::fast::surface_queue::SurfaceQueue,
     display_link_mode: DisplayLinkMode,
     /// For headless rendering, tracks whether output should be opaque
     opaque: bool,
@@ -405,6 +408,8 @@ impl MetalRenderer {
             device,
             layer,
             presents_with_transaction: false,
+            drew_into: None,
+            surface_queue: Default::default(),
             display_link_mode: DisplayLinkMode::Detached,
             is_apple_gpu,
             is_unified_memory,
@@ -491,6 +496,17 @@ impl MetalRenderer {
         matches!(self.display_link_mode, DisplayLinkMode::Attached { .. })
     }
 
+    /// Whether frames that follow one another should skip a refresh, so that
+    /// the next one needn't wait for a surface.
+    pub fn leaves_out_refresh(&mut self) -> bool {
+        self.surface_queue.leave_out()
+    }
+
+    /// The surface drawn into since this was last asked, if any.
+    pub fn take_drew_into(&mut self) -> Option<usize> {
+        self.drew_into.take()
+    }
+
     pub fn presents_with_transaction(&self) -> bool {
         self.presents_with_transaction
     }
@@ -559,6 +575,7 @@ impl MetalRenderer {
         // A display link's drawable was sized when the link handed it out,
         // which can be before a resize the layer has since taken.
         let texture = drawable.texture();
+        self.drew_into = Some(Retained::as_ptr(&texture) as *const () as usize);
         let viewport_size: Size<DevicePixels> = size(
             (texture.width() as i32).into(),
             (texture.height() as i32).into(),
@@ -571,6 +588,15 @@ impl MetalRenderer {
                 return;
             }
         };
+
+        let shown = self.surface_queue.present();
+        // SAFETY: Metal copies the live block, which owns what it uses and can
+        // run on any thread.
+        unsafe {
+            drawable.addPresentedHandler(RcBlock::as_ptr(&RcBlock::new(
+                move |_: ptr::NonNull<ProtocolObject<dyn MTLDrawable>>| shown(),
+            )));
+        }
 
         if self.presents_with_transaction {
             command_buffer.commit();

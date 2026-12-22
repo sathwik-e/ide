@@ -40,40 +40,39 @@ impl Window {
 
     /// `n` frames in a row, 16 ms apart, over `pool` surfaces.
     fn frames(&mut self, n: usize) {
-        self.surfaces.resume(self.now);
         for _ in 0..n {
-            self.surfaces.update(self.now, 1 + self.next % self.pool);
+            self.surfaces.drew(self.now, 1 + self.next % self.pool);
             self.next += 1;
             self.now += Duration::from_millis(16);
         }
     }
 
-    /// The cursor blinks for `seconds`: two updates every half second.
+    /// The cursor blinks for `seconds`: a frame every half second.
     fn blink(&mut self, seconds: u64) {
         for _ in 0..seconds * 2 {
-            self.frames(2);
-            self.wait(468);
+            self.frames(1);
+            self.wait(484);
         }
     }
 }
 
 #[test]
-fn surfaces_go_back_a_second_after_scrolling() {
+fn surfaces_go_back_two_seconds_after_scrolling() {
     let mut w = Window::new();
-    w.pool = 4;
+    w.pool = 3;
     w.frames(60);
     let end = (w.now - w.start).as_millis() as u64;
     w.wait(5_000);
     assert_eq!(w.given_back.len(), 1, "{:?}", w.given_back);
-    assert!((900..=1_050).contains(&(w.given_back[0] - end)), "{:?} after {end}", w.given_back);
+    assert!((1_900..=2_050).contains(&(w.given_back[0] - end)), "{:?} after {end}", w.given_back);
 }
 
 #[test]
 fn a_blinking_cursor_gives_them_back_once_and_keeps_its_own() {
     let mut w = Window::new();
-    w.pool = 4;
-    w.frames(60);
     w.pool = 3;
+    w.frames(60);
+    w.pool = 2;
     w.blink(30);
     assert_eq!(w.given_back.len(), 1, "{:?}", w.given_back);
     // The window goes to the back and its cursor stops blinking.
@@ -84,7 +83,7 @@ fn a_blinking_cursor_gives_them_back_once_and_keeps_its_own() {
 #[test]
 fn typing_and_scrolling_keep_them() {
     let mut w = Window::new();
-    w.pool = 4;
+    w.pool = 3;
     // Someone typing, 40 to 380 ms between keys, for 40 seconds.
     for key in 0..200u64 {
         w.frames(2 + (key % 3) as usize);
@@ -95,8 +94,9 @@ fn typing_and_scrolling_keep_them() {
 }
 
 #[test]
-fn a_new_link_gives_back_what_the_layer_held_before() {
+fn a_new_source_gives_back_what_the_layer_held_before() {
     let mut w = Window::new();
+    w.pool = 2;
     w.blink(5);
     assert_eq!(w.given_back.len(), 1, "{:?}", w.given_back);
 }
