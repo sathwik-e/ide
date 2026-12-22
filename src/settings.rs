@@ -67,7 +67,7 @@ pub struct Settings {
     pub trim_trailing_whitespace: bool,
     /// Free the memory of saved tabs you haven't looked at for a while.
     pub sleep_inactive_tabs: bool,
-    /// Create a docked shell on launch instead of on first use.
+    /// Open the docked terminal with each window; off: on first use.
     pub terminal_on_startup: bool,
     /// Minutes before an unused, saved tab goes to sleep.
     pub sleep_after_minutes: f32,
@@ -244,7 +244,7 @@ impl Default for Settings {
             local_history: true,
             trim_trailing_whitespace: true,
             sleep_inactive_tabs: true,
-            terminal_on_startup: false,
+            terminal_on_startup: true,
             sleep_after_minutes: 5.0,
             insert_final_newline: true,
             rainbow_indent: true,
@@ -743,12 +743,12 @@ mod startup_preferences {
     use super::Settings;
 
     #[test]
-    fn visual_defaults_stay_on_and_docked_shell_is_opt_in() {
+    fn visual_defaults_and_docked_terminal_stay_on() {
         let (s, errors) = Settings::parse("{}");
         assert!(errors.is_empty());
-        assert!(!s.terminal_on_startup && s.minimap && s.sticky_scroll && s.semantic_highlighting && s.glass);
+        assert!(s.terminal_on_startup && s.minimap && s.sticky_scroll && s.semantic_highlighting && s.glass);
         assert!(!s.helix_mode && !s.vim_mode);
-        let (s, _) = Settings::parse(r#"{"vim_mode":true,"helix_mode":true,"terminal_on_startup":true}"#);
-        assert!(s.helix_mode && !s.vim_mode && s.terminal_on_startup);
+        let (s, _) = Settings::parse(r#"{"vim_mode":true,"helix_mode":true,"terminal_on_startup":false}"#);
+        assert!(s.helix_mode && !s.vim_mode && !s.terminal_on_startup);
     }
 }

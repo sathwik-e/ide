@@ -581,6 +581,9 @@ pub struct Workspace {
     /// Two terminals shown side by side (left, right), while both are open.
     term_split: Option<(EntityId, EntityId)>,
     terminal_visible: bool,
+    /// The docked terminal is showing but its shell starts after the first
+    /// frame, so the window is not kept waiting for it.
+    terminal_starting: bool,
     runner_terminal: Option<EntityId>,
     tool: Option<Tool>,
     browser: Option<Entity<BrowserPanel>>,
@@ -897,6 +900,7 @@ impl Workspace {
             active_terminal: 0,
             term_split: None,
             terminal_visible: false,
+            terminal_starting: false,
             runner_terminal: None,
             tool: None,
             browser: None,
@@ -1205,9 +1209,22 @@ impl Workspace {
                 // `qstar --live [file.html | folder]`
                 this.start_live(live_target, window, cx);
             }
-            // Starting a shell and drawing its grid are optional launch work.
+            // The panel is there from the first frame; the shell starts right
+            // after it, so the window doesn't wait for a process.
             if Settings::get(cx).terminal_on_startup && this.terminals.is_empty() {
-                this.spawn_terminal(None, false, window, cx);
+                this.terminal_starting = true;
+                this.terminal_visible = true;
+                cx.on_next_frame(window, |_, window, cx| {
+                    cx.defer_in(window, |this, window, cx| {
+                        this.terminal_starting = false;
+                        if this.terminals.is_empty() {
+                            let visible = this.terminal_visible;
+                            this.spawn_terminal(None, false, window, cx);
+                            this.terminal_visible = visible;
+                        }
+                        cx.notify();
+                    });
+                });
             }
             // Benchmark mode: show every open tab once, as if browsing them.
             if restore && std::env::args().any(|a| a == "--bench-tabs") {
@@ -5107,7 +5124,7 @@ impl Render for Workspace {
             self.cursor_idle = None;
         }
         self.ext_sync_todos(cx);
-        let show_bottom = self.terminal_visible && (self.bottom_tab != BottomTab::Terminal || !self.terminals.is_empty());
+        let show_bottom = self.terminal_visible && (self.bottom_tab != BottomTab::Terminal || self.terminal_starting || !self.terminals.is_empty());
         let frame_started = std::time::Instant::now();
         self.sync_doc_views(cx);
         let theme = cx.theme().clone();
