@@ -626,6 +626,8 @@ pub struct Workspace {
     cursor_status: Entity<cursor_glue::CursorStatus>,
     /// Each text tab's editor view (see workspace_cursor.rs).
     editor_views: std::cell::RefCell<HashMap<u64, Entity<cursor_glue::EditorPane>>>,
+    /// And the breadcrumbs above it.
+    crumb_views: std::cell::RefCell<HashMap<u64, Entity<cursor_glue::Crumbs>>>,
     session: Rc<std::cell::RefCell<Session>>,
     /// Built-in extension state per text buffer id.
     ext: HashMap<u64, crate::ext::BufferExt>,
@@ -931,6 +933,7 @@ impl Workspace {
             cursors: HashMap::new(),
             line_views: HashMap::new(),
             editor_views: Default::default(),
+            crumb_views: Default::default(),
             cursor_status: {
                 let workspace = cx.entity().downgrade();
                 cx.new(|_| cursor_glue::CursorStatus { workspace })
@@ -4451,6 +4454,7 @@ impl Workspace {
         };
         if small {
             self.crumbs = Some(compute());
+            self.redraw_line_view(id, cx);
             return;
         }
         if self.crumbs.as_ref().is_some_and(|c| c.0 != id) { self.crumbs = None; }
@@ -4461,11 +4465,9 @@ impl Workspace {
                 if this.active.and_then(|ix| this.buffers.get(ix)).is_some_and(|b| b.id == id)
                     && Settings::get(cx).breadcrumbs && this.crumbs.as_ref() != Some(&result)
                 {
-                    // Keep the full index for later cursor moves. Redrawing
-                    // an unchanged breadcrumb also rebuilds the editor tree.
-                    let before = this.line_view(id);
+                    // Keep the full index for later cursor moves.
                     this.crumbs = Some(result);
-                    if this.line_view(id) != before { cx.notify(); }
+                    this.redraw_line_view(id, cx);
                 }
             });
         }));

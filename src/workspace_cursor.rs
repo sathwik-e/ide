@@ -5,11 +5,11 @@
 //!
 //! - the status bar's "Ln, Col" is its own small view, [`CursorStatus`], which
 //!   is all that draws again as the caret moves;
+//! - so are the breadcrumbs above each editor, [`Crumbs`];
 //! - an observer on each editor keeps [`Workspace::cursors`] (line and offset)
-//!   current, and tells the workspace to draw again only when a shown editor's
-//!   caret moves to a line where the breadcrumbs or the outline's highlight
-//!   differ. Paging through a long function changes neither, so only the
-//!   editor draws.
+//!   current. As a shown editor's caret moves to another function it has the
+//!   breadcrumbs draw again, and the workspace only when the outline is open
+//!   and highlights another item.
 
 use super::*;
 
@@ -21,10 +21,7 @@ impl Workspace {
         cx.observe_in(editor, window, move |this, editor, _, cx| {
             let moved = this.cursor_offset(id) != editor.read(cx).cursor();
             if this.note_cursor(id, &editor, cx) && this.is_showing(id) {
-                let now = this.line_view(id);
-                if this.line_views.get(&id) != Some(&now) {
-                    cx.notify();
-                }
+                this.redraw_line_view(id, cx);
             }
             if this.active.and_then(|ix| this.buffers.get(ix)).is_some_and(|b| b.id == id) {
                 if moved {
@@ -57,6 +54,20 @@ impl Workspace {
             .then(|| super::outline_glue::current(self.outline_items_now(), line))
             .flatten();
         LineView { crumbs, test, outline }
+    }
+
+    /// Draw again whatever tab `id`'s caret line decides, if it changed.
+    pub(super) fn redraw_line_view(&mut self, id: u64, cx: &mut Context<Self>) {
+        let now = self.line_view(id);
+        let Some(was) = self.line_views.get(&id) else { return cx.notify() };
+        if was.outline != now.outline {
+            cx.notify();
+        } else if *was != now {
+            if let Some(crumbs) = self.crumb_views.borrow().get(&id) {
+                crumbs.update(cx, |_, cx| cx.notify());
+            }
+        }
+        self.line_views.insert(id, now);
     }
 
     /// As the workspace draws: what each shown tab's caret line decides.
@@ -134,12 +145,43 @@ impl Workspace {
         view
     }
 
-    /// Forget the editor views of tabs that are gone or no longer text.
+    /// The breadcrumbs above text tab `ix`'s editor, unless they are off or
+    /// the tab has no file.
+    pub(super) fn crumbs_pane(&self, ix: usize, cx: &mut Context<Self>) -> Option<Entity<Crumbs>> {
+        let buffer = self.buffers.get(ix).filter(|b| b.path.is_some() && b.editor().is_some() && Settings::get(cx).breadcrumbs)?;
+        let id = buffer.id;
+        if let Some(view) = self.crumb_views.borrow().get(&id) {
+            return Some(view.clone());
+        }
+        let workspace = cx.entity().downgrade();
+        let view = cx.new(|_| Crumbs { workspace, id });
+        self.crumb_views.borrow_mut().insert(id, view.clone());
+        Some(view)
+    }
+
+    /// Forget the views of tabs that are gone or no longer text.
     pub(super) fn prune_editor_panes(&mut self) {
         let buffers = &self.buffers;
-        self.editor_views
-            .get_mut()
-            .retain(|id, _| buffers.iter().any(|b| b.id == *id && matches!(b.kind, BufferKind::Text(_))));
+        let text = |id: &u64| buffers.iter().any(|b| b.id == *id && matches!(b.kind, BufferKind::Text(_)));
+        self.editor_views.get_mut().retain(|id, _| text(id));
+        self.crumb_views.get_mut().retain(|id, _| text(id));
+    }
+}
+
+/// The breadcrumbs above a text tab's editor, as a view of their own, so that
+/// moving into another function draws them again and not the whole window.
+pub(super) struct Crumbs {
+    workspace: WeakEntity<Workspace>,
+    id: u64,
+}
+
+impl Render for Crumbs {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = self.workspace.upgrade().and_then(|workspace| {
+            let ix = workspace.read(cx).buffers.iter().position(|b| b.id == self.id)?;
+            workspace.update(cx, |ws, cx| ws.render_crumbs(ix, cx))
+        });
+        shown.unwrap_or_else(|| div().into_any_element())
     }
 }
 

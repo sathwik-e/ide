@@ -252,7 +252,7 @@ impl Workspace {
                 cx.listener(move |this, _, window, cx| this.focus_pane(pane, window, cx)),
             )
             .child(self.render_tabs(pane, cx))
-            .children(shown.and_then(|ix| self.render_crumbs(ix, cx)))
+            .children(shown.and_then(|ix| self.crumbs_pane(ix, cx)))
             .child(
                 div()
                     .flex_1()
