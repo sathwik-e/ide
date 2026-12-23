@@ -1,5 +1,7 @@
 # QStar and Zed on macOS
 
+> **Read this first.** In files over 256 KB, like the one used here, the builds measured below colour new text only after 150 ms without a key. While the test types, that work is put off, so QStar's typing times and CPU per key look better than they should. The delay is being removed; the typing rows have to be measured again after that.
+
 ## Three paired rounds with the slow keys fixed, 23 December 2026
 
 QStar has the better middle value on every measure but two. Zed was narrowly ahead on the slowest 1% of frames while typing, in all three rounds (2.23 and 2.28 ms; with the same build and a shorter key hold QStar was ahead there in all three). The number of frames drawn while idle is the same.
