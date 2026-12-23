@@ -111,21 +111,19 @@ const LINUX: bool = cfg!(target_os = "linux");
 
 /// What to install to format this kind of file, when nothing is installed.
 pub fn missing_hint(path: &Path) -> Option<&'static str> {
+    let on = |windows: &'static str, mac: &'static str, linux: &'static str| if cfg!(windows) { windows } else if LINUX { linux } else { mac };
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str() {
         "py" | "pyi" => "Install a Python formatter: pip install ruff (or black).",
         "rs" => "Install rustfmt: rustup component add rustfmt",
         "go" => "Install Go to get gofmt.",
-        "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "m" | "mm" | "java" | "cs" if LINUX => "Install clang-format: sudo apt install clang-format",
-        "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "m" | "mm" | "java" | "cs" => "Install clang-format: brew install clang-format",
-        "swift" if LINUX => "Install swift-format from swift.org.",
-        "swift" => "Install swift-format: brew install swift-format",
-        "toml" if LINUX => "Install taplo: cargo install taplo-cli --locked",
-        "toml" => "Install taplo: brew install taplo",
-        "sh" | "bash" if LINUX => "Install shfmt: sudo apt install shfmt",
-        "sh" | "bash" => "Install shfmt: brew install shfmt",
-        "lua" if LINUX => "Install stylua: cargo install stylua",
-        "lua" => "Install stylua: brew install stylua",
+        "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "m" | "mm" | "java" | "cs" => {
+            on("Install clang-format: winget install -e --id LLVM.LLVM", "Install clang-format: brew install clang-format", "Install clang-format: sudo apt install clang-format")
+        }
+        "swift" => on("Install Swift from swift.org to get swift-format.", "Install swift-format: brew install swift-format", "Install swift-format from swift.org."),
+        "toml" => on("Install taplo: cargo install taplo-cli --locked", "Install taplo: brew install taplo", "Install taplo: cargo install taplo-cli --locked"),
+        "sh" | "bash" => on("Install shfmt: winget install -e --id mvdan.shfmt", "Install shfmt: brew install shfmt", "Install shfmt: sudo apt install shfmt"),
+        "lua" => on("Install stylua: cargo install stylua", "Install stylua: brew install stylua", "Install stylua: cargo install stylua"),
         e if PRETTIER_EXTS.contains(&e) => "Install Node.js to format with Prettier.",
         _ => return None,
     })

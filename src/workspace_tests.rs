@@ -37,7 +37,9 @@ impl Workspace {
         let tests = testing::find(&text, &language, &path);
         let test = if all { None } else { testing::at(&tests, line).cloned() };
         if !all && test.is_none() {
-            let text = if tests.is_empty() {
+            let text = if !testing::supported(&language, &path) {
+                "QStar can't find tests in this kind of file yet. If the project has a test task, Run Task lists it.".to_string()
+            } else if tests.is_empty() {
                 "There are no tests in this file.".to_string()
             } else {
                 format!("Put the cursor in a test, or use Run Tests in File ({} here).", tests.len())

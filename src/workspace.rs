@@ -5521,6 +5521,8 @@ impl Render for Workspace {
                     let can = this.buffers[ix].path.as_ref().is_some_and(|p| formatter::can_format(p));
                     if can {
                         this.save_buffer(ix, true, window, cx);
+                    } else if let Some(kit) = crate::kits::for_language(&this.buffers[ix].language).filter(|k| k.formats() && !k.installed()) {
+                        this.offer_kit(kit, None, window, cx);
                     } else {
                         let hint = this.buffers[ix]
                             .path

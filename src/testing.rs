@@ -66,6 +66,11 @@ fn block_end(lines: &[&str], at: usize) -> usize {
     end
 }
 
+/// Whether QStar can find tests in this kind of file at all.
+pub fn supported(language: &str, path: &Path) -> bool {
+    kind(language, path).is_some()
+}
+
 /// The tests in a file, in order.
 pub fn find(text: &str, language: &str, path: &Path) -> Vec<Test> {
     let Some(kind) = kind(language, path) else { return Vec::new() };

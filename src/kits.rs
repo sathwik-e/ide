@@ -243,6 +243,11 @@ impl Kit {
         (self.id == "c" && !WINDOWS) || self.parts.iter().all(|p| manifest().parts[*p].files.contains_key(&system()))
     }
 
+    /// Whether it brings a formatter for its languages.
+    pub fn formats(&self) -> bool {
+        matches!(self.id, "node" | "python" | "go" | "rust") || (self.id == "c" && WINDOWS)
+    }
+
     fn pieces(&self) -> Vec<Piece> {
         let m = manifest();
         let mut pieces: Vec<Piece> = self
