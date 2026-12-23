@@ -2,7 +2,7 @@
 # Install QStar on Linux (Linux Mint 21 or later, Ubuntu 22.04 or later, or
 # another 64-bit Linux with glibc 2.35 or later):
 #
-#   wget -4 -qO- https://raw.githubusercontent.com/sathwik-e/ide/main/script/install.sh | bash
+#   wget -4 -qO- https://raw.githubusercontent.com/sathwik-e/qstar/main/script/install.sh | bash
 #
 # It downloads the latest release, checks it against its published SHA-256,
 # puts QStar in ~/.local/share/qstar, adds it to the app menu and adds the
@@ -13,7 +13,7 @@
 #   … | bash -s -- --file X.tar.gz  install a downloaded tarball
 set -euo pipefail
 
-REPO=sathwik-e/ide
+REPO=sathwik-e/qstar
 APP_ID=dev.qstar.app
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}
 DEST=$DATA/qstar
@@ -37,7 +37,7 @@ case "${1:-}" in
   *) die "unknown option: $1" ;;
 esac
 
-[ "$(uname -s)" = Linux ] || die "this installer is for Linux. On a Mac: brew install --cask sathwik-e/ide/qstar"
+[ "$(uname -s)" = Linux ] || die "this installer is for Linux. On a Mac: brew install --cask sathwik-e/qstar/qstar"
 [ "$(uname -m)" = x86_64 ] || die "QStar for Linux is built for 64-bit Intel and AMD processors (x86_64); this is $(uname -m)."
 [ "$(id -u)" != 0 ] || [ -n "${QSTAR_ALLOW_ROOT:-}" ] || die "run this as yourself, not with sudo: it installs into your home folder and asks for your password only if it needs to."
 

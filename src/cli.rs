@@ -135,7 +135,7 @@ const LINUX_SCRIPT: &str = r#"#!/bin/sh
 # QStar command line launcher (installed by QStar; safe to delete).
 QSTAR=@EXE@
 if [ ! -x "$QSTAR" ]; then
-  echo "qstar: QStar isn't at $QSTAR any more. Install it again: https://github.com/sathwik-e/ide#linux" >&2
+  echo "qstar: QStar isn't at $QSTAR any more. Install it again: https://github.com/sathwik-e/qstar#linux" >&2
   exit 1
 fi
 case "$1" in

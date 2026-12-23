@@ -1,5 +1,5 @@
-# Run the exact script from this private checkout against the public release
-# it downloads. This checks the installer script, not a build of this branch.
+# Runs script/install.ps1 the way people do (irm … | iex) on Windows, from
+# the pushed branch, and checks QStar ends up installed and starts.
 name: Windows install script
 
 on:
@@ -16,23 +16,20 @@ jobs:
   install:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Install with PowerShell Core
+      - name: Install with irm | iex
         shell: pwsh
-        run: Get-Content -LiteralPath ./script/install.ps1 -Encoding UTF8 -Raw | Invoke-Expression
+        run: irm "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/script/install.ps1" | iex
 
       - name: Install with Windows PowerShell 5.1
         shell: powershell
-        run: Get-Content -LiteralPath ./script/install.ps1 -Encoding UTF8 -Raw | Invoke-Expression
+        run: irm "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/script/install.ps1" | iex
 
       - name: Check QStar
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $exe = Join-Path $env:LOCALAPPDATA 'Programs\QStar\QStar.exe'
-          $tag = (Invoke-RestMethod 'https://api.github.com/repos/sathwik-e/ide/releases/latest').tag_name.TrimStart('v')
+          $tag = (Invoke-RestMethod 'https://api.github.com/repos/${{ github.repository }}/releases/latest').tag_name.TrimStart('v')
           $v = (& $exe --version | Out-String).Trim()
           if ($v -ne $tag) { throw "QStar.exe --version said '$v', expected $tag" }
           if (Get-Item $exe -Stream Zone.Identifier -ErrorAction SilentlyContinue) { throw 'QStar.exe is marked as downloaded from the internet' }

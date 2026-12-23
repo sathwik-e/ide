@@ -1,6 +1,6 @@
 # Install QStar on Windows 10 or 11 from PowerShell:
 #
-#   irm https://raw.githubusercontent.com/sathwik-e/ide/main/script/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/sathwik-e/qstar/main/script/install.ps1 | iex
 #
 # It downloads the latest release's installer, checks it against its
 # published SHA-256, and installs QStar for this user (no administrator):
@@ -11,7 +11,7 @@
   $ProgressPreference = 'SilentlyContinue'
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-  $release = Invoke-RestMethod 'https://api.github.com/repos/sathwik-e/ide/releases/latest' -Headers @{ 'User-Agent' = 'qstar-install' } -UseBasicParsing
+  $release = Invoke-RestMethod 'https://api.github.com/repos/sathwik-e/qstar/releases/latest' -Headers @{ 'User-Agent' = 'qstar-install' } -UseBasicParsing
   $asset = $release.assets | Where-Object { $_.name -like 'QStar-*-windows-x64-setup.exe' } | Select-Object -First 1
   if (-not $asset) { throw "qstar install: the latest release ($($release.tag_name)) has no Windows installer" }
   $sum = $release.assets | Where-Object { $_.name -eq "$($asset.name).sha256" } | Select-Object -First 1

@@ -24,7 +24,7 @@ use serde_json::Value;
 use crate::settings::Settings;
 
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
-const FEED: &str = "https://api.github.com/repos/sathwik-e/ide/releases/latest";
+const FEED: &str = "https://api.github.com/repos/sathwik-e/qstar/releases/latest";
 const FIRST_CHECK: Duration = Duration::from_secs(10);
 const RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -128,7 +128,7 @@ fn release_for(v: &Value, builds: &[&str]) -> Result<Release, String> {
         let name = asset_name(&version, build);
         if let (Some(zip), Some(sha)) = (url(&name), url(&format!("{name}.sha256"))) {
             return Ok(Release {
-                page: v["html_url"].as_str().unwrap_or("https://github.com/sathwik-e/ide/releases/latest").to_string(),
+                page: v["html_url"].as_str().unwrap_or("https://github.com/sathwik-e/qstar/releases/latest").to_string(),
                 zip,
                 sha,
                 version,
@@ -762,14 +762,14 @@ mod tests {
     fn reads_a_github_release() {
         let v = serde_json::json!({
             "tag_name": "v0.6.0",
-            "html_url": "https://github.com/sathwik-e/ide/releases/tag/v0.6.0",
+            "html_url": "https://github.com/sathwik-e/qstar/releases/tag/v0.6.0",
             "assets": [
                 {"name": "QStar-0.6.0-macos-arm64.zip.sha256", "browser_download_url": "https://x/sha"},
                 {"name": "QStar-0.6.0-macos-arm64.zip", "browser_download_url": "https://x/zip"}
             ]
         });
         let r = release_from_json(&v).unwrap();
-        assert_eq!(r, Release { version: "0.6.0".into(), page: "https://github.com/sathwik-e/ide/releases/tag/v0.6.0".into(), zip: "https://x/zip".into(), sha: "https://x/sha".into() });
+        assert_eq!(r, Release { version: "0.6.0".into(), page: "https://github.com/sathwik-e/qstar/releases/tag/v0.6.0".into(), zip: "https://x/zip".into(), sha: "https://x/sha".into() });
         let missing = serde_json::json!({"tag_name": "v0.6.0", "assets": []});
         assert!(release_from_json(&missing).is_err());
     }

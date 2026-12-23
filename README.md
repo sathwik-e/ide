@@ -347,7 +347,7 @@ QStar runs on **macOS 12 Monterey or later**, natively on both **Apple silicon a
 With [Homebrew](https://brew.sh):
 
 ```bash
-brew tap sathwik-e/qstar https://github.com/sathwik-e/ide
+brew tap sathwik-e/qstar https://github.com/sathwik-e/qstar
 ```
 
 Homebrew 7 only loads casks from taps you have trusted, so allow this one cask:
@@ -362,11 +362,11 @@ brew install --cask qstar
 
 That installs QStar.app and the `qstar` terminal command. QStar offers new versions itself (see Updates above); `brew upgrade --cask qstar` also works. Releases are built and tested by GitHub Actions when a `v*` tag is pushed (`.github/workflows/release.yml`); `script/publish-release.sh vX.Y.Z` then publishes them and updates `Casks/qstar.rb`.
 
-Or download `QStar-<version>-macos-universal.zip` from [Releases](https://github.com/sathwik-e/ide/releases). Read the next section first: macOS will block it.
+Or download `QStar-<version>-macos-universal.zip` from [Releases](https://github.com/sathwik-e/qstar/releases). Read the next section first: macOS will block it.
 
 ### Windows
 
-Download `QStar-<version>-windows-x64-setup.exe` from [Releases](https://github.com/sathwik-e/ide/releases) and run it. It installs QStar for your user account (no administrator prompt) into `%LOCALAPPDATA%\Programs\QStar`, adds it to the Start Menu, installs the `qstar` command, and adds **Open with QStar** to the right-click menu of files and folders (a checkbox; a desktop shortcut is another). QStar updates itself there. Uninstall it from **Settings → Apps** like any other app; your settings stay in `%APPDATA%\qstar`. Running Setup again repairs or upgrades it, and closes a running QStar first. If you'd rather not install anything, `QStar-<version>-windows-x64.zip` holds the same `QStar.exe`: put it in a folder you can write to and run it.
+Download `QStar-<version>-windows-x64-setup.exe` from [Releases](https://github.com/sathwik-e/qstar/releases) and run it. It installs QStar for your user account (no administrator prompt) into `%LOCALAPPDATA%\Programs\QStar`, adds it to the Start Menu, installs the `qstar` command, and adds **Open with QStar** to the right-click menu of files and folders (a checkbox; a desktop shortcut is another). QStar updates itself there. Uninstall it from **Settings → Apps** like any other app; your settings stay in `%APPDATA%\qstar`. Running Setup again repairs or upgrades it, and closes a running QStar first. If you'd rather not install anything, `QStar-<version>-windows-x64.zip` holds the same `QStar.exe`: put it in a folder you can write to and run it.
 
 QStar.exe isn't code-signed (that needs a paid certificate), so the first time you open it Windows SmartScreen says "Windows protected your PC". Click **More info → Run anyway**. Compare the download with its `.sha256` first if you like: `Get-FileHash QStar-*-setup.exe`.
 
@@ -377,13 +377,13 @@ On Windows, the terminal is Windows PowerShell; Run uses Windows commands (`pyth
 One command installs QStar, and running it again updates it:
 
 ```bash
-wget -4 -qO- https://raw.githubusercontent.com/sathwik-e/ide/main/script/install.sh | bash
+wget -4 -qO- https://raw.githubusercontent.com/sathwik-e/qstar/main/script/install.sh | bash
 ```
 
-It downloads the latest `QStar-<version>-linux-x64.tar.gz` from [Releases](https://github.com/sathwik-e/ide/releases), checks it against its `.sha256`, puts QStar in `~/.local/share/qstar`, adds it to the app menu (**Programming → QStar**, and **Open With** for text files) and adds the `qstar` command in `~/.local/bin`. Nothing goes outside your home folder, so it needs no password, unless a system library QStar uses (GTK and WebKitGTK, which Linux Mint mostly has already) is missing: then it installs that with `sudo apt`. QStar updates itself after that. To remove it (your settings in `~/.config/qstar` stay):
+It downloads the latest `QStar-<version>-linux-x64.tar.gz` from [Releases](https://github.com/sathwik-e/qstar/releases), checks it against its `.sha256`, puts QStar in `~/.local/share/qstar`, adds it to the app menu (**Programming → QStar**, and **Open With** for text files) and adds the `qstar` command in `~/.local/bin`. Nothing goes outside your home folder, so it needs no password, unless a system library QStar uses (GTK and WebKitGTK, which Linux Mint mostly has already) is missing: then it installs that with `sudo apt`. QStar updates itself after that. To remove it (your settings in `~/.config/qstar` stay):
 
 ```bash
-wget -4 -qO- https://raw.githubusercontent.com/sathwik-e/ide/main/script/install.sh | bash -s -- --uninstall
+wget -4 -qO- https://raw.githubusercontent.com/sathwik-e/qstar/main/script/install.sh | bash -s -- --uninstall
 ```
 
 On Linux, the terminal is your login shell (bash on Linux Mint), Run offers `sudo apt install …` for missing tools, opening files from the file manager or the `qstar` command sends them to the QStar that's already open, and **Show in Files** selects a file in Nemo (or your file manager). Settings Sync isn't available on Linux: it goes through iCloud Drive. Every release is installed with this script and started in Linux Mint 21.3 and 22.3 before it's published.

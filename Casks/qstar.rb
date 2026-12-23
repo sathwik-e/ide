@@ -1,14 +1,14 @@
 # Homebrew cask for QStar.
-#   brew tap sathwik-e/qstar https://github.com/sathwik-e/ide
+#   brew tap sathwik-e/qstar https://github.com/sathwik-e/qstar
 #   brew install --cask qstar
 cask "qstar" do
   version "0.9.6"
   sha256 "3a35d0df46e4fb425b365f650ae83dd047e61f2cb550b9aee37478d88b311ea0"
 
-  url "https://github.com/sathwik-e/ide/releases/download/v#{version}/QStar-#{version}-macos-universal.zip"
+  url "https://github.com/sathwik-e/qstar/releases/download/v#{version}/QStar-#{version}-macos-universal.zip"
   name "QStar"
   desc "Fast, native code editor written in Rust"
-  homepage "https://github.com/sathwik-e/ide"
+  homepage "https://github.com/sathwik-e/qstar"
 
   depends_on macos: :monterey
 
@@ -32,6 +32,6 @@ cask "qstar" do
     QStar is not notarized by Apple: it is signed ad hoc, without an Apple
     Developer ID. This cask removes macOS's quarantine flag from QStar.app
     so it opens; Homebrew has already checked the download's SHA-256.
-    Details: https://github.com/sathwik-e/ide#not-notarized
+    Details: https://github.com/sathwik-e/qstar#not-notarized
   EOS
 end
