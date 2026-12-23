@@ -400,15 +400,18 @@ Startup values in ms were 317.41, 237.52, 263.86, 230.14, 250.40, 236.19. Initia
    - Everything else is each app's own default. This is what a new user gets. Where a default makes one app do more work, it's listed under [Known differences](#known-differences-that-affect-the-numbers), not changed.
 4. **Same measuring tools for both.**
    - **Frame time:** both apps are built on GPUI, which has the same timer: `ZED_MEASUREMENTS=1` prints `frame duration` for every frame (`Window::draw` plus `present`). The same code measures both.
-   - **Input:** keystrokes come from outside, from `keys` (CGEvent posted to the app's process), with the same text and the same pace for both. Neither app knows it's being tested.
+   - **Input:** keystrokes come from outside, from `keys` (CGEvent posted to the app's process), with the same text and the same pace for both. Neither app knows it's being tested. Each key is held for 20 ms, as a person's is.
    - **Latency:** from each key being sent to the end of the first frame after it. This includes waiting for the next display refresh, the same for both.
-   - **CPU and memory:** read from the kernel (`proc_pid_rusage`: CPU time and physical footprint), separately for the editor and for its language server.
+   - **CPU and memory:** read from the kernel (`proc_pid_rusage`: CPU time and physical footprint), separately for the editor and for its language server. Memory is the middle one of nine readings half a second apart, because the graphics driver takes and gives back some 50 MB as a window draws.
+   - **Window on screen:** `winwait` asks the window server, from outside both apps, when the first window appears.
+   - **Key to display:** `shown` watches the screen itself for the change a key makes. It checks the frame timer from outside and isn't part of a normal run.
 5. **Same window.** Both windows are moved to (100, 60) and sized 1440×900 before measuring. That's the same number of visible lines at the same font size.
 6. **Same project.** A Cargo project with a 12,000-line `src/main.rs` and 20 files of 1,500 lines (the same generator as `qstar --bench`). Both open the folder with the cursor at line 6,000 of `main.rs`.
-7. **Alternate and repeat.** Runs alternate QStar, Zed, QStar, Zed… so that heat, battery or background activity hits both the same. Report the median of at least 3 valid runs each, and show every run.
+7. **Alternate and repeat.** Runs alternate between the editors, and the one that goes first changes each round, so that heat, battery or background activity hits both the same. Report the median of at least 3 valid runs each, and show every run.
 8. **Quiet machine.**
    - Close other apps, plug in power, and **don't touch the Mac while it runs** (about 15 minutes for 3 rounds).
    - macOS stops drawing a window that's covered, and a cursor stops blinking when its window loses focus. If you use the Mac meanwhile, the numbers are wrong.
+   - **Keep the screen unlocked.** macOS draws no windows behind the lock screen, for either editor, so a run that meets it is thrown away.
    - The script records which app is in front at the start and end of every phase. A run where the editor wasn't in front, or that drew too few frames, is thrown away and redone.
    - Nothing else heavy (builds, indexing, backups) may run at the same time. An earlier attempt run during a QStar build gave 22 ms frames, which is meaningless.
 9. **Report both sides.** Every measure is shown for both apps, including the ones QStar loses.
@@ -452,6 +455,9 @@ These are left as each app ships, and stated next to the results:
 - **Semantic highlighting:** on by default in QStar, off by default in Zed (`semantic_tokens: off`). QStar asks rust-analyzer for more work, which shows up as rust-analyzer CPU and memory. For a like-for-like language-server comparison, add a second set of runs with Zed's `"semantic_tokens": "full"`, or with QStar's semantic highlighting off.
 - **Inlay hints:** off by default in Zed.
 - The working build starts a shell on first use. Enable **Open terminal on startup** to request one at launch. Record the setting on every run. Keep the default for the primary comparison.
+- **What QStar does on its own for the language server.** It starts rust-analyzer with macOS's space-saving memory allocator (`MallocSpaceEfficient=1`), which halves what the server uses, and asks about long files a part at a time. Zed starts the same program without either. These are part of QStar, so they are left on.
+- **Even scrolling.** After two equal steps QStar prepares the colors of the next lines between frames. Page Down at a steady pace, as in this test, gets the most out of that. Irregular scrolling gets less.
+- **Slowed processor.** Between two keys macOS lowers the processor's speed, so the same frame takes 2 ms during steady work and 8 ms after a pause. This holds for both editors, and it's why frame times here are higher than in a busy loop.
 - **Binary:** QStar's release app is universal (Apple silicon + Intel); Zed's download is Apple-silicon only. This matters for size on disk, not speed.
 - **First frame:** QStar draws the file at line 6,000 in its first frame. Zed draws its first frame before the file is placed. "Window on screen" is the fairer startup number.
 

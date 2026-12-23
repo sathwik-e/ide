@@ -21,7 +21,9 @@ for r in $(seq 1 "$2"); do
   done
 done
 for r in $(seq 1 "$2"); do
-  for E in qstar zed; do
+  # The one that goes first changes each round.
+  [ $((r % 2)) = 1 ] && pair="qstar zed" || pair="zed qstar"
+  for E in $pair; do
     D="$WORK/$1-$E-$r"
     bash "$S/measure.sh" "$E" "$D" || exit 1
     if ! valid_run "$D"; then

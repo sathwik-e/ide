@@ -38,7 +38,12 @@ with tempfile.TemporaryDirectory() as tmp:
                 (d / f"cpu-{phase}.txt").write_text(
                     f"42 {k} 234\n43 {k} 123\n44 {k} 790\n"
                 )
-            assert analyze.valid(analyze.run(str(d)))
+            # Nine readings, most of them with the driver's scratch memory.
+            (d / "mem.txt").write_text(
+                "".join(f"42 6 {m}\n" for m in [250] * 4 + [200.5] + [199] * 4)
+            )
+            result = analyze.run(str(d))
+            assert analyze.valid(result) and result["memory_mb"] == 200.5
 
     def table():
         return subprocess.run(
@@ -53,7 +58,7 @@ with tempfile.TemporaryDirectory() as tmp:
         and "123.0" in result.stdout
         and "790.0" not in result.stdout
     )
-    for name in ["marks.txt", "keys-up.txt", "cpu-end.txt", "frames.txt"]:
+    for name in ["marks.txt", "keys-up.txt", "cpu-end.txt", "frames.txt", "mem.txt"]:
         f = d / name
         original = f.read_text()
         f.write_text(
@@ -66,5 +71,5 @@ with tempfile.TemporaryDirectory() as tmp:
         assert table().returncode != 0, name
         f.write_text(original)
     print(
-        "Accepted three pairs, selected actual server, rejected missing frames/keys, wrong focus and missing server."
+        "Accepted three pairs, selected actual server, rejected missing frames/keys, wrong focus, missing server and missing memory readings."
     )
