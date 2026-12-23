@@ -626,7 +626,7 @@ impl Workspace {
                 ("    if that {", "enter", "\n        "),
                 ("// if this", "(", "("),
                 ("\"text ", "(", "("),
-                ("let s = ", "(", "()"),
+                ("\"text \";", "(", "()"),
             ] {
                 let at = large.find(after).unwrap() + after.len();
                 set(cx, at..at);

@@ -9,8 +9,9 @@ if a.count >= 2 && a[1] == "--trusted" { print(AXIsProcessTrusted()); exit(0) }
 let pid = pid_t(a[1])!, text = a[2], ms = Double(a[3])!, rep = a.count > 4 ? Int(a[4])! : 1
 // GPUI draws at once, without logging a frame, when a key goes up while a
 // change is waiting for the display: the key would then be paired with some
-// later frame. Held longer than a 60 Hz refresh, every key gets its own frame.
-let hold: UInt32 = 20_000
+// later frame. Every second or so macOS hands an app a key some 26 ms late,
+// so it is held for longer than that: every key gets its own frame.
+let hold: UInt32 = 35_000
 let src = CGEventSource(stateID: .hidSystemState)
 // The first event a process makes takes tens of milliseconds to set up. That
 // one goes to this process, before any time is printed, not to the editor.
