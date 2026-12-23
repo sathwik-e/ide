@@ -16,6 +16,9 @@ use crate::lsp;
 
 /// Longest wait for a server's import updates before renaming anyway.
 const ASK_FOR: Duration = Duration::from_secs(4);
+/// The same for a server still loading the project, asked again and again:
+/// until it's done it says there is nothing to update.
+const ASK_WHILE_LOADING: Duration = Duration::from_secs(10);
 
 impl Workspace {
     /// Running servers that want to hear about renames before they happen.
@@ -45,13 +48,28 @@ impl Workspace {
         let files = json!({ "files": [{ "oldUri": lsp::path_to_uri(&from), "newUri": lsp::path_to_uri(&to) }] });
         cx.spawn_in(window, async move |this, cx| {
             let mut edits: Vec<WorkspaceEdit> = Vec::new();
+            let mut unsure = None;
             for server in &servers {
-                let ask = server.clone().request("workspace/willRenameFiles", files.clone());
-                let answer = smol::future::or(async { Some(ask.await) }, async {
-                    smol::Timer::after(ASK_FOR).await;
-                    None
-                })
-                .await;
+                let started = std::time::Instant::now();
+                let answer = loop {
+                    let loading = server.loading.load(std::sync::atomic::Ordering::Relaxed);
+                    let limit = if loading { ASK_WHILE_LOADING } else { ASK_FOR };
+                    let ask = server.clone().request("workspace/willRenameFiles", files.clone());
+                    let answer = smol::future::or(async { Some(ask.await) }, async {
+                        smol::Timer::after(limit.saturating_sub(started.elapsed())).await;
+                        None
+                    })
+                    .await;
+                    let nothing = !matches!(&answer, Some(Ok(v)) if !v.is_null());
+                    if !loading || !nothing {
+                        break answer;
+                    }
+                    if started.elapsed() >= limit {
+                        unsure = Some(server.name);
+                        break answer;
+                    }
+                    smol::Timer::after(Duration::from_millis(200)).await;
+                };
                 log::info!("willRenameFiles from {}: {}", server.name, match &answer {
                     None => "no answer in time".to_string(),
                     Some(Err(e)) => format!("error {e}"),
@@ -65,7 +83,13 @@ impl Workspace {
                     edits.push(edit);
                 }
             }
-            let _ = this.update_in(cx, |this, window, cx| this.finish_path_rename(&from, &to, &edits, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.finish_path_rename(&from, &to, &edits, window, cx);
+                if let Some(server) = unsure.filter(|_| edits.is_empty()) {
+                    let text = tr("{} was still loading the project, so check the places that refer to it.").replacen("{}", server, 1);
+                    window.push_notification(Notification::warning(text).title(tr("Renamed")), cx);
+                }
+            });
         })
         .detach();
     }

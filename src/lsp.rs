@@ -294,6 +294,9 @@ pub struct LspClient {
     child: Mutex<Child>,
     /// What the server said it can do, in its initialize answer.
     pub caps: std::sync::OnceLock<Value>,
+    /// The server says it is still loading the project (rust-analyzer's
+    /// `serverStatus`): until then "nothing" may only mean "not yet".
+    pub loading: std::sync::atomic::AtomicBool,
 }
 
 impl Drop for LspClient {
@@ -383,6 +386,7 @@ impl LspClient {
             pending: pending.clone(),
             child: Mutex::new(child),
             caps: std::sync::OnceLock::new(),
+            loading: Default::default(),
         });
 
         // Reader: route responses to waiters, answer server requests,
@@ -475,6 +479,11 @@ impl LspClient {
                                 }
                             }
                         }
+                        (Some("experimental/serverStatus"), None) => {
+                            if let (Some(client), Some(ready)) = (weak.upgrade(), msg.pointer("/params/quiescent").and_then(Value::as_bool)) {
+                                client.loading.store(!ready, Ordering::Relaxed);
+                            }
+                        }
                         (Some("textDocument/publishDiagnostics"), None) => {
                             if let Some(params) = msg.get("params") {
                                 let uri = params.get("uri").and_then(|u| u.as_str()).unwrap_or("").to_string();
@@ -499,6 +508,7 @@ impl LspClient {
                 "workspaceFolders": [{ "uri": root_uri, "name": root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() }],
                 "clientInfo": { "name": "QStar", "version": env!("CARGO_PKG_VERSION") },
                 "capabilities": {
+                    "experimental": { "serverStatusNotification": true },
                     "general": { "positionEncodings": ["utf-16"] },
                     "workspace": {
                         "configuration": true,
