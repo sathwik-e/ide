@@ -1,8 +1,72 @@
 # QStar and Zed on macOS
 
-> **Read this first.** In files over 256 KB, like the one used here, the builds measured below colour new text only after 150 ms without a key. While the test types, that work is put off, so QStar's typing times and CPU per key look better than they should. The delay is being removed; the typing rows have to be measured again after that.
+## Three paired rounds with colours drawn while typing, 24 December 2026
 
-## Three paired rounds with the slow keys fixed, 23 December 2026
+**Every older typing figure for QStar below was measured with work put off.** In files over 256 KB, like the one used here, those builds coloured new text only after 150 ms without a key, and the test types faster than that. From `75def63` on, new text gets its colours as it is typed. These rounds include that work, so they replace the older ones.
+
+QStar has the better middle value in every row but one: the frames drawn while idle are the same. Two are close: the slowest 1% of typing frames (2.24 and 2.29 ms; Zed was ahead in round 3) and the slowest key while typing (35.6 and 39.6 ms, one key out of 264).
+
+What the colours cost QStar: 6.9 ms of processor time per key instead of 5.3. Zed used 16.2.
+
+Build `006d8e6`, marked with the published app's SDK (15.5), against Zed 1.33.0, measured as described under "How to test both, with no partiality". Middle value of three rounds; lower is better. No run was thrown out.
+
+| Measure | QStar | Zed | per-run QStar | per-run Zed |
+|---|---|---|---|---|
+| Startup: first frame (ms) | 225.2 | 243.4 | 213.1, 238.8, 225.2 | 270.3, 243.4, 232.2 |
+| Startup: window on screen (ms) | 238.4 | 288.2 | 228.6, 253.5, 238.4 | 319.8, 288.2, 273.9 |
+| Typing: frame median (ms) | 1.11 | 1.60 | 1.11, 1.10, 1.11 | 1.60, 1.63, 1.60 |
+| Typing: frame p95 (ms) | 1.91 | 2.10 | 1.91, 1.96, 1.83 | 2.04, 2.10, 2.11 |
+| Typing: frame p99 (ms) | 2.24 | 2.29 | 2.18, 2.24, 2.60 | 2.26, 2.44, 2.29 |
+| Typing: frame max (ms) | 4.55 | 7.68 | 2.89, 4.55, 5.77 | 7.01, 9.88, 7.68 |
+| Typing: key to frame, median (ms) | 4.00 | 13.5 | 4.10, 4.00, 4.00 | 13.5, 13.5, 14.2 |
+| Typing: key to frame, p95 (ms) | 12.7 | 21.1 | 12.9, 12.0, 12.7 | 20.6, 21.1, 21.3 |
+| Typing: key to frame, p99 (ms) | 21.7 | 30.5 | 25.1, 21.7, 21.5 | 30.6, 28.7, 30.5 |
+| Typing: key to frame, slowest (ms) | 35.6 | 39.6 | 35.6, 38.6, 22.7 | 40.0, 39.6, 34.6 |
+| Typing: editor CPU per key (ms) | 6.88 | 16.2 | 6.83, 6.88, 6.89 | 16.1, 16.2, 16.2 |
+| Typing: rust-analyzer CPU (ms) | 7087.4 | 7864.4 | 7087.4, 7120.7, 7077.1 | 7935.3, 7864.4, 7864.4 |
+| Scrolling: frame median (ms) | 2.35 | 3.05 | 2.35, 2.45, 2.21 | 3.05, 3.30, 2.99 |
+| Scrolling: frame p95 (ms) | 5.33 | 8.06 | 5.22, 5.33, 5.35 | 8.23, 8.06, 7.70 |
+| Scrolling: frame p99 (ms) | 6.27 | 9.41 | 6.27, 5.89, 6.35 | 9.43, 9.41, 8.85 |
+| Scrolling: frame max (ms) | 6.78 | 9.74 | 6.30, 7.98, 6.78 | 9.85, 9.74, 9.12 |
+| Scrolling: key to frame, median (ms) | 5.60 | 17.5 | 5.50, 5.60, 5.60 | 18.6, 17.5, 17.2 |
+| Scrolling: key to frame, p95 (ms) | 20.5 | 29.6 | 20.5, 13.5, 24.5 | 30.4, 29.6, 28.7 |
+| Scrolling: key to frame, slowest (ms) | 26.6 | 31.0 | 26.6, 26.2, 39.7 | 44.2, 31.0, 31.0 |
+| Scrolling: editor CPU (ms) | 488.3 | 1167.1 | 488.3, 501.2, 487.6 | 1162.2, 1187.6, 1167.1 |
+| Idle 20 s: frames | 39.0 | 39.0 | 39.0, 39.0, 39.0 | 39.0, 39.0, 39.0 |
+| Idle 20 s: CPU (ms) | 192.0 | 341.3 | 192.0, 208.2, 190.4 | 305.3, 341.3, 341.5 |
+| Memory: editor (MiB) | 157.7 | 172.7 | 157.7, 155.6, 158.5 | 198.5, 169.0, 172.7 |
+| Memory: rust-analyzer (MiB) | 184.1 | 405.0 | 184.1, 184.2, 182.8 | 405.5, 405.0, 402.8 |
+
+**A problem these rounds uncovered.** The first three rounds with the new colours (build `71220f4`) had a burst of up to eight frames in a row that took 6 to 9 ms, at the same moment in each round. The slowest 1% of typing frames was 4.82 ms, against 2.21 for Zed. The frames did no extra work. QStar was waiting for the display to give a picture back, because one more than needed was queued and nothing shortened the queue while someone typed. `006d8e6` leaves one frame out when that happens. The older builds could do this too: the three slow frames after keys 131 and 132 mentioned below look the same.
+
+## QStar, Zed and VS Code, watched on the screen, 24 December 2026
+
+VS Code keeps no log of its frames, so this test measures everything from outside, the same way for each editor (`threeway.sh` runs one editor once, `threeway.py` makes the table). Each opens the 12,000-line project alone, with a fresh profile, no extensions, no AI and **no language server**. Three rounds, the order changed each round. Middle value, with the three runs in brackets; lower is better. No run was thrown out.
+
+| Measure | QStar, `006d8e6` | QStar 0.9.6 | Zed 1.33.0 | VS Code 1.148.0 |
+|---|---|---|---|---|
+| Start to window (ms) | 217.9 (220, 212.2, 217.9) | 298.8 (298.1, 300.2, 298.8) | 287.1 (289.8, 269, 287.1) | 317.4 (308.2, 333.3, 317.4) |
+| Typed letter on screen, median (ms) | 32.45 (30.85, 32.45, 33) | 60.15 (60.45, 58.75, 60.15) | 39.5 (39.9, 39.5, 38.95) | 38.6 (37.9, 41.4, 38.6) |
+| Typed letter on screen, slowest 5% (ms) | 51.2 (53.8, 43.5, 51.2) | 72.9 (66.9, 77.2, 72.9) | 50.1 (58.7, 50, 50.1) | 62.3 (62.3, 62.5, 57.1) |
+| Page on screen, median (ms) | 32.4 (32.9, 32.4, 31.9) | 60.55 (60.55, 60.55, 61.9) | 42.2 (42.35, 41.15, 42.2) | 47.95 (47.95, 48.85, 46.4) |
+| Page on screen, slowest 5% (ms) | 43.2 (41.1, 43.2, 50.8) | 80.7 (80.7, 83.4, 67.9) | 65.6 (55.8, 65.6, 70.1) | 68.8 (68.8, 71.4, 61.4) |
+| CPU for the whole typing test (ms) | 2928 (3017, 2913, 2928) | 3678 (3678, 3700, 3636) | 3075 (3169, 3075, 3063) | 3694 (3651, 3812, 3694) |
+| CPU per page (ms) | 9.92 (10.12, 9.92, 9.75) | 16.47 (16.08, 16.47, 16.68) | 34.16 (34.16, 34.47, 33.87) | 55.91 (55.91, 53.52, 56) |
+| CPU while idle, per second (ms) | 10.03 (11.41, 9.96, 10.03) | 12.86 (12.21, 12.96, 12.86) | 19.22 (19.22, 18.6, 20.03) | 56.85 (59.89, 56.85, 55.47) |
+| Memory, whole app (MB) | 142 (141, 142, 142) | 154 (154, 154, 156) | 147 (147, 146, 180) | 906 (901, 906, 911) |
+| Processes | 2 (2, 2, 2) | 2 (2, 2, 2) | 1 (1, 1, 1) | 8 (8, 8, 8) |
+
+- **`006d8e6` has the best middle value in every row but the slowest 5% of letters**, where Zed is ahead by 1.1 ms. That is a tie in practice, and so is the memory (142 and 147 MB). A process count isn't a score.
+- **The published 0.9.6 is behind both others on the screen**: 60 ms to show a letter and 61 ms to show a page.
+- "Start to window" ends when the first window appears. An editor may still be loading behind it.
+- In the typing test a letter is typed and deleted 20 times, with a pause of about 0.2 seconds after each key. The CPU row covers the whole test, including the few letters the tool types first to learn what one looks like.
+- QStar's memory includes the shell of its terminal.
+
+**Two mistakes found on the way.** A first set of rounds turned a page every 50 ms. A page that takes longer than that was counted for the next key, which made 0.9.6 look fastest at 14 ms. Pages are now 150 to 210 ms apart. The page figures further down come from QStar and Zed with keys 50 ms apart, so a page over 50 ms may be counted wrong there too, for either editor. And the tool first watched the wrong part of Zed's window, whose file list is on the right.
+
+## Older: three paired rounds with the slow keys fixed, 23 December 2026
+
+The typing rows here leave out the work of colouring new text, as said above.
 
 QStar has the better middle value on every measure but two. Zed was narrowly ahead on the slowest 1% of frames while typing, in all three rounds (2.23 and 2.28 ms; with the same build and a shorter key hold QStar was ahead there in all three). The number of frames drawn while idle is the same.
 

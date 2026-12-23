@@ -1,6 +1,8 @@
-// pages <pid> <x> <y> <width> <height> <hold-ms>: how long after Page Down or
+// pages <pid> <x> <y> <width> <height> <hold-ms> [<apart-ms>]: how long after Page Down or
 // Page Up the display shows the next page. Presses each 40 times, one every
-// 50 ms, and watches that part of the screen (points from the top left of the
+// 50 ms or, given apart-ms, that long and up to 60 ms more. A page that takes
+// longer than the keys are apart is counted for the next key, so to compare
+// slower editors, keep them well apart. Watches that part of the screen (points from the top left of the
 // main display) through ScreenCaptureKit, which says when each picture went to
 // the display. It needs no frame log, so it checks what the log says. Prints
 // one line per key: D or U with its number, milliseconds until most of the
@@ -10,6 +12,7 @@ import ScreenCaptureKit
 
 let a = CommandLine.arguments
 let pid = pid_t(a[1])!, area = CGRect(x: Double(a[2])!, y: Double(a[3])!, width: Double(a[4])!, height: Double(a[5])!), hold = useconds_t(Double(a[6])! * 1000)
+let apart = a.count > 7 ? useconds_t(Double(a[7])! * 1000) : nil
 
 var base = mach_timebase_info_data_t(); mach_timebase_info(&base)
 func ms(_ ticks: UInt64) -> Double { Double(ticks) * Double(base.numer) / Double(base.denom) / 1e6 }
@@ -65,7 +68,7 @@ var pressed: [(String, UInt64, Double)] = []
 for (name, code) in [("D", CGKeyCode(121)), ("U", CGKeyCode(116))] {
   for i in 0..<40 {
     pressed.append(("\(name)\(i)", mach_absolute_time(), Date().timeIntervalSince1970))
-    key(code); usleep(50_000 - hold)
+    key(code); usleep((apart.map { $0 + .random(in: 0..<60_000) } ?? 50_000) - hold)
   }
   usleep(300_000)
 }

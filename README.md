@@ -37,7 +37,7 @@ How it's measured:
 - **Idle**: with the cursor blinking in the editor, QStar draws 50 frames in 10 s and uses 274 ms of CPU: the blink, plus a burst of frames in the first 2 s after the typing stops. With nothing focused it draws 1 frame in 10 s.
 - **Memory** is macOS's footprint (what Activity Monitor shows) of each app and every process it started, shared memory counted once, measured the same way for both apps from outside. VS Code 1.148.0 runs with a fresh, throwaway profile: no extensions, telemetry off. QStar's count includes the shell of its docked terminal. Language servers aren't counted for either app (neither starts one for Go without gopls installed).
 - Numbers move a little between runs: in two runs on this Mac, the keystroke-frame median was 1.58 and 1.65 ms, QStar's memory 217 and 218 MB and VS Code's 1,330 and 1,096 MB. The table is one complete run.
-- VS Code is compared only on memory and size, which can be measured the same way for both. Frame times aren't compared, because there's no fair way to measure them from outside.
+- VS Code is compared only on memory and size here, because these frame times come from inside QStar. A later test watched the screen from outside, the same way for QStar, Zed and VS Code: see [docs/zed-comparison.md](docs/zed-comparison.md).
 
 Run it yourself on a Mac (it stops only the processes it started, and doesn't touch your settings or extensions):
 
