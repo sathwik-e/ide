@@ -354,6 +354,28 @@ impl TextDecorationCollection {
         });
     }
 
+    /// QStar patch: the decorations that start before `offset`, nearest first,
+    /// for as long as `take` asks for more.
+    pub fn each_before(
+        &self,
+        offset: usize,
+        cx: &App,
+        mut take: impl FnMut(&TextDecoration) -> bool,
+    ) {
+        let _ = self.state.read_with(cx, |state, _| {
+            let Some(entry) = state.extras.decorations.entries.get(&self.id) else {
+                return;
+            };
+            let at = |ix: &usize| &entry.decorations[*ix];
+            let end = (entry.index.indices).partition_point(|ix| at(ix).range.start < offset);
+            for ix in entry.index.indices[..end].iter().rev() {
+                if !take(at(ix)) {
+                    return;
+                }
+            }
+        });
+    }
+
     /// Remove all decorations from this collection.
     ///
     /// This corresponds to Monaco's

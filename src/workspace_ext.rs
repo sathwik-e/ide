@@ -230,6 +230,10 @@ impl Workspace {
                 ext::shift_hints(&mut state.hints, state.hints_lines, lines, cursor, start_empty);
             }
             state.hints_lines = lines;
+            if Settings::get(cx).extensions.bracket_colors {
+                let lang = self.buffers.iter().find(|b| b.id == id).map(|b| b.language.clone()).unwrap_or_default();
+                ext::color_typed_pair(state, &editor, &lang, dark(cx), cx);
+            }
         }
         self.ext_cursor_changed(id, cx);
         self.ext_tags(id, window, cx);
@@ -1514,6 +1518,18 @@ impl Workspace {
                 let (apply, brackets) = this
                     .update(cx, |this, cx| this.ext.get(&big_id).map(|s| (s.last_apply, s.brackets.get_ranges(cx).len())).unwrap_or_default())
                     .unwrap_or_default();
+                // Typed brackets have their colors before the typing rests.
+                let end = this.update(cx, |_, cx| big_editor.read(cx).text().len()).unwrap_or(0);
+                let _ = this.update(cx, |_, cx| big_editor.update(cx, |e, cx| e.set_selected_range(end..end, cx)));
+                type_chars(&this, cx, &big_editor, "\nfn typed(a: [u8; 2").await;
+                let colored = this
+                    .update(cx, |this, cx| {
+                        let text = big_editor.read(cx).text().slice(end..).to_string();
+                        let ranges = this.ext.get(&big_id).map(|s| s.brackets.get_ranges(cx)).unwrap_or_default();
+                        ranges.into_iter().filter(|r| r.start >= end).map(|r| text[r.start - end..r.end - end].to_string()).collect::<String>()
+                    })
+                    .unwrap_or_default();
+                report.push((colored == "()[]", format!("typed brackets colored at once: {colored}")));
                 report.push((
                     worst < Duration::from_millis(16),
                     format!("typing in a {lines}-line file: worst keystroke {:.2}ms", worst.as_secs_f64() * 1000.0),

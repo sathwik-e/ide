@@ -150,7 +150,7 @@ pub fn scan(text: &str, lang: &str, ext: &Extensions, head: Option<&str>) -> Sca
     if ext.todo_highlight {
         out.todos = todos::scan(text, lang);
     }
-    if ext.bracket_colors && small && !matches!(lang, "markdown" | "text" | "csv" | "log") {
+    if ext.bracket_colors && small && has_brackets(lang) {
         out.brackets = brackets::scan(text, &lexer::syntax_for(lang));
     }
     if ext.git_gutter
@@ -166,6 +166,46 @@ pub fn scan(text: &str, lang: &str, ext: &Extensions, head: Option<&str>) -> Sca
             .collect();
     }
     out
+}
+
+fn has_brackets(lang: &str) -> bool {
+    !matches!(lang, "markdown" | "text" | "csv" | "log")
+}
+
+/// The pair of brackets just typed around the cursor gets its color now, from
+/// the bracket before it. The whole file is looked at once the typing rests.
+pub fn color_typed_pair(state: &BufferExt, editor: &Entity<EditorState>, lang: &str, dark: bool, cx: &mut App) {
+    use gpui_kit::component::input::SyntaxContext;
+    if !has_brackets(lang) {
+        return;
+    }
+    let e = editor.read(cx);
+    let (text, cursor) = (e.text(), e.cursor());
+    let Some(open) = cursor.checked_sub(1) else { return };
+    let opens = |b: Option<u8>| matches!(b, Some(b'(' | b'[' | b'{'));
+    let byte = |at: usize| (at < text.len()).then(|| text.byte(at));
+    let pair = matches!((byte(open), byte(cursor)), (Some(b'('), Some(b')')) | (Some(b'['), Some(b']')) | (Some(b'{'), Some(b'}')));
+    if !pair || e.syntax_context_at(open) != SyntaxContext::Code {
+        return;
+    }
+    let palette = bracket_palette(dark);
+    let mut known = false;
+    let mut depth = 0;
+    state.brackets.each_before(cursor, cx, |before| {
+        if before.range.start == open {
+            known = true;
+            return false;
+        }
+        // One without a partner says nothing about how deep this is.
+        let Some(at) = palette.iter().position(|color| before.style.color == Some(*color)) else { return true };
+        depth = at + opens(byte(before.range.start)) as usize;
+        false
+    });
+    if !known {
+        let style = HighlightStyle { color: Some(palette[depth % palette.len()]), ..Default::default() };
+        let pair = [open, cursor].map(|at| TextDecoration::new(at..at + 1, style));
+        state.brackets.append(pair.to_vec(), cx);
+    }
 }
 
 fn bracket_palette(dark: bool) -> [Hsla; 3] {
