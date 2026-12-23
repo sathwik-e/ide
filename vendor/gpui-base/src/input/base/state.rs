@@ -9928,6 +9928,80 @@ mod tests {
         );
     }
 
+    /// QStar patch: what an offset sits in comes from the highlighter where it
+    /// knows, and only then from the provider, which parses the whole text.
+    #[gpui::test]
+    fn test_highlighter_answers_for_the_syntax_first(cx: &mut TestAppContext) {
+        use crate::input::{
+            FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, SyntaxContext,
+        };
+        use gpui::HighlightStyle;
+        use std::cell::Cell;
+
+        struct Knows(Rc<Cell<Option<SyntaxContext>>>);
+        impl InputHighlighter for Knows {
+            fn language(&self) -> SharedString {
+                "knows".into()
+            }
+            fn update(
+                &mut self,
+                _: Option<InputEdit>,
+                _: &Rope,
+                _: bool,
+                _: &mut Window,
+                _: &mut Context<EditorState>,
+            ) {
+            }
+            fn styles(
+                &self,
+                range: &Range<usize>,
+                _: &dyn HighlightStyleResolver,
+            ) -> Vec<(Range<usize>, HighlightStyle)> {
+                vec![(range.clone(), HighlightStyle::default())]
+            }
+            fn context_at(&self, _: &Rope, _: usize) -> Option<SyntaxContext> {
+                self.0.get()
+            }
+            fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {
+                Vec::new()
+            }
+        }
+        struct Asked(Rc<Cell<usize>>);
+        impl crate::input::SyntaxContextProvider for Asked {
+            fn context_at(&self, _: &Rope, _: usize) -> SyntaxContext {
+                self.0.set(self.0.get() + 1);
+                SyntaxContext::String
+            }
+        }
+
+        let known = Rc::new(Cell::new(None));
+        let asked = Rc::new(Cell::new(0));
+        let input_view = InputView::new(cx);
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        cx.update(|window, cx| {
+            input_view.input.update(cx, |s, cx| {
+                set_test_syntax_provider(Rc::new(Asked(asked.clone())), cx);
+                let answers = known.clone();
+                s.set_highlighter_factory(
+                    Rc::new(move |_: &str| {
+                        Some(Box::new(Knows(answers.clone())) as Box<dyn InputHighlighter>)
+                    }),
+                    cx,
+                );
+                s.set_value("let x", window, cx);
+                s.replace_text_in_ranges(&[(5..5, " =".to_string())], window, cx);
+                for context in [SyntaxContext::Comment, SyntaxContext::Code] {
+                    known.set(Some(context));
+                    assert_eq!(s.syntax_context_at(3), context);
+                }
+                assert_eq!(asked.get(), 0);
+                known.set(None);
+                assert_eq!(s.syntax_context_at(3), SyntaxContext::String);
+                assert_eq!(asked.get(), 1);
+            });
+        });
+    }
+
     /// One keypress records a single edit with the text right after it.
     #[gpui::test]
     fn test_last_input_edits_single_insert(cx: &mut TestAppContext) {

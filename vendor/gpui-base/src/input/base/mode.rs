@@ -127,7 +127,18 @@ impl LayoutMode {
         offset: usize,
     ) -> crate::input::SyntaxContext {
         match self {
-            Self::CodeEditor { language, .. } => language.context_at(text, offset),
+            Self::CodeEditor {
+                language,
+                highlighter,
+                ..
+            } => {
+                // QStar patch: the highlighter keeps a tree of the text.
+                let known = highlighter
+                    .borrow()
+                    .as_ref()
+                    .and_then(|highlighter| highlighter.context_at(text, offset));
+                known.unwrap_or_else(|| language.context_at(text, offset))
+            }
             _ => crate::input::SyntaxContext::Code,
         }
     }

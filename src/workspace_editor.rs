@@ -611,6 +611,45 @@ impl Workspace {
             let tabs = this.update(cx, |w, _| w.active.map(|ix| w.buffers[ix].tab.hard_tabs)).ok().flatten();
             report.push((text.contains("\n\tlet total") && text.contains("\n\t\tprintln!") && tabs == Some(true), "Convert Indentation to Tabs rewrites the indents and switches the file to tabs".into()));
 
+            // A file too large to parse at each key: comments and strings in
+            // it are still known, and Return doesn't wait for a parse.
+            let filler = "pub fn filler(a: u32) -> u32 { a + 1 }\n".repeat(10_000);
+            let large = format!("{filler}// if this {{\nlet s = \"text \";\n    if that {{\n{filler}");
+            let path = dir.join("large.rs");
+            std::fs::write(&path, &large).unwrap();
+            let p = path.clone();
+            let _ = this.update_in(cx, |w, window, cx| w.open_path(p, window, cx));
+            until(&this, cx, 10, |w, _| w.active_path().as_deref() == Some(path.as_path())).await;
+            wait(1500).await;
+            for (after, typed, want) in [
+                ("// if this {", "enter", "\n"),
+                ("    if that {", "enter", "\n        "),
+                ("// if this", "(", "("),
+                ("\"text ", "(", "("),
+                ("let s = ", "(", "()"),
+            ] {
+                let at = large.find(after).unwrap() + after.len();
+                set(cx, at..at);
+                wait(100).await;
+                let took = this
+                    .update_in(cx, |w, window, cx| {
+                        let Some(e) = ed(w) else { return Duration::ZERO };
+                        let started = Instant::now();
+                        if typed == "enter" {
+                            window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+                        } else {
+                            e.update(cx, |e, cx| gpui_kit::EntityInputHandler::replace_text_in_range(e, None, typed, window, cx));
+                        }
+                        started.elapsed()
+                    })
+                    .unwrap_or_default();
+                let (text, _) = state(cx);
+                let got = text.get(at..at + text.len().saturating_sub(large.len())).unwrap_or_default().to_string();
+                report.push((got == want, format!("large file: {typed:?} after {after:?} gives {got:?}, in {:.1} ms", took.as_secs_f64() * 1e3)));
+                key(cx, "cmd-z");
+                wait(300).await;
+            }
+
             let failed = report.iter().filter(|(ok, _)| !ok).count();
             let mut out = String::new();
             for (ok, line) in &report {
