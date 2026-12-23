@@ -108,6 +108,19 @@ fn only_frames_ahead_of_the_refresh_interval_are_early() {
 }
 
 #[test]
+fn frames_while_typing_follow_one_another_too() {
+    // By the clock, not the link. With too many surfaces waiting one of them
+    // is left out, or each letter's frame would wait for one until a pause.
+    let mut w = Window::new();
+    assert!(!w.pace.follows(w.start, REFRESH));
+    w.pace.typed(w.start);
+    w.drew(0., 1.);
+    assert_ne!(w.next(17.), Next::Link);
+    assert!(w.pace.follows(w.start + ms(17.), REFRESH));
+    assert!(!w.pace.follows(w.start + ms(40.), REFRESH));
+}
+
+#[test]
 fn a_key_that_cannot_be_drawn_yet_asks_once_a_refresh() {
     let mut w = Window::new();
     w.drew(0., 1.);

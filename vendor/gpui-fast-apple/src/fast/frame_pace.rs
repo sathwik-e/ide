@@ -121,7 +121,7 @@ impl FramePace {
     }
 
     /// Whether a frame at `now` comes right after the last one.
-    fn follows(&self, now: Instant, refresh: Duration) -> bool {
+    pub fn follows(&self, now: Instant, refresh: Duration) -> bool {
         self.last
             .is_some_and(|(_, ended)| now.saturating_duration_since(ended) < refresh * 5 / 4)
     }

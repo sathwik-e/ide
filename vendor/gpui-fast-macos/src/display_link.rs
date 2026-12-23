@@ -338,12 +338,12 @@ impl MetalFrames {
         }
     }
 
-    /// Whether frames are being drawn at each refresh.
-    pub fn is_linked(&self) -> bool {
+    /// See [`MetalFrameSource::is_in_a_row`].
+    pub fn is_in_a_row(&self) -> bool {
         self.source
             .borrow()
             .as_ref()
-            .is_some_and(MetalFrameSource::is_linked)
+            .is_some_and(MetalFrameSource::is_in_a_row)
     }
 
     /// Whether a frame drawn now is less than a refresh after the last.

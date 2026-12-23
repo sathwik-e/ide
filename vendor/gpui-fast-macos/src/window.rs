@@ -3681,7 +3681,7 @@ fn metal_frame(window_state: &Rc<Mutex<MacWindowState>>) -> Frame {
         return Frame::default();
     };
     let metal_frames = metal_frames.clone();
-    if lock.renderer.leaves_out_refresh(metal_frames.is_linked(), metal_frames.is_early()) {
+    if lock.renderer.leaves_out_refresh(metal_frames.is_in_a_row(), metal_frames.is_early()) {
         return Frame {
             surface: None,
             more: true,

@@ -334,6 +334,17 @@ impl MetalFrameSource {
     pub fn is_linked(&self) -> bool {
         self.frames.is_linked()
     }
+
+    /// Whether frames are following one another, paced by the link or, while
+    /// someone types, by the clock.
+    pub fn is_in_a_row(&self) -> bool {
+        self.is_linked()
+            || self
+                .frames
+                .pace
+                .borrow()
+                .follows(Instant::now(), self.frames.refresh_interval())
+    }
 }
 
 impl Drop for MetalFrameSource {
