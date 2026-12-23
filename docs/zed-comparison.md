@@ -34,6 +34,7 @@ Build `ee9ec5d`, measured as described under "How to test both, with no partiali
 | Memory: rust-analyzer (MiB) | 188.5 | 406.8 | 200.3, 188.5, 171.6 | 387.8, 451.5, 406.8 |
 
 - **Behind: the slowest keys.** Return at the end of a line waited 25–34 ms for its frame in all three QStar runs, and in two runs one key waited about 54 ms. The frames themselves took 1–2 ms.
+  Two causes were found and changed afterwards, in `f874002` and `1c17c11`, and **are not measured against Zed yet**. Return parsed the whole file, gave up after 5 ms and then treated comments and strings as code. And three small frames in a row after a letter counted as an animation, after which macOS delivers keys only at each refresh: 126 of the 792 keys came after such a run, with a 99th percentile of 25.6 ms against 19.1 ms for the rest. The two keys of about 54 ms are not explained.
 - **Level: first frame.** The middle values differ by less than the runs do. In 12 more starts of each, one after the other, QStar drew its first frame after 270 ms and Zed after 277 ms, and QStar was first in 7 of 12 pairs. Its window was on screen first in all 12 (282 and 331 ms). Those starts followed each other too closely and affected one another; `startup.sh` now waits longer between them.
 - **One run was thrown out.** Another app came to the front during the first QStar run, so it was repeated.
 
