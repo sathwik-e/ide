@@ -12,6 +12,9 @@ let pid = pid_t(a[1])!, text = a[2], ms = Double(a[3])!, rep = a.count > 4 ? Int
 // later frame. Held longer than a 60 Hz refresh, every key gets its own frame.
 let hold: UInt32 = 20_000
 let src = CGEventSource(stateID: .hidSystemState)
+// The first event a process makes takes tens of milliseconds to set up. That
+// one goes to this process, before any time is printed, not to the editor.
+CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true)?.postToPid(getpid())
 func send(_ code: CGKeyCode, _ ch: String?) {
   for down in [true, false] {
     let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down)!

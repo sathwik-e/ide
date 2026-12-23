@@ -533,6 +533,9 @@ pub fn shift_hints(hints: &mut Vec<(u32, String)>, before: usize, after: usize, 
 /// arguments they'd only be noise.
 pub fn inlay_hint_lines(text: &str, value: &serde_json::Value) -> Vec<(u32, String)> {
     let mut by_line: std::collections::BTreeMap<u32, Vec<(u32, String)>> = Default::default();
+    // Where each line starts. A long file has thousands of hints: finding each
+    // one's line from the top of the file held the window up for over 100 ms.
+    let starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
     for hint in value.as_array().into_iter().flatten() {
         // 2 = parameter.
         if hint.get("kind").and_then(|k| k.as_u64()) == Some(2) {
@@ -548,7 +551,9 @@ pub fn inlay_hint_lines(text: &str, value: &serde_json::Value) -> Vec<(u32, Stri
             continue;
         }
         let Ok(pos) = serde_json::from_value::<lsp_types::Position>(hint.get("position").cloned().unwrap_or_default()) else { continue };
-        let offset = crate::lsp::to_offset(text, pos);
+        let offset = starts.get(pos.line as usize).map_or(text.len(), |&start| {
+            start + crate::lsp::to_offset(&text[start..], lsp_types::Position::new(0, pos.character))
+        });
         // The name the hint belongs to: the identifier right before it.
         let name: String = text[..offset]
             .chars()

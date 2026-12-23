@@ -327,14 +327,24 @@ impl LspClient {
         init_options: Value,
         events: smol::channel::Sender<ServerEvent>,
     ) -> Result<Arc<Self>> {
-        let mut child = crate::util::cmd(bin)
+        let mut command = crate::util::cmd(bin);
+        command
             .args(spec.args)
             .args(extra_args)
             .current_dir(root)
             .env("PATH", crate::util::login_path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        // macOS's allocator can favor memory over a little time, as it does on
+        // iPhones. rust-analyzer then needs half the memory (180 MB instead of
+        // 360 MB with a 12,000-line file open) for 3% more processor time.
+        // Only for language servers, and never over the user's own setting.
+        #[cfg(target_os = "macos")]
+        if std::env::var_os("MallocSpaceEfficient").is_none() {
+            command.env("MallocSpaceEfficient", "1");
+        }
+        let mut child = command
             .spawn()
             .map_err(|e| anyhow!("{}: {e}", spec.command))?;
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;

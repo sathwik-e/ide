@@ -3533,7 +3533,6 @@ impl Workspace {
             .active
             .and_then(|ix| self.buffers.get(ix))
             .is_some_and(|b| matches!(b.kind, BufferKind::Settings(_)));
-        let recent: Vec<PathBuf> = self.session.borrow().recent.iter().filter(|p| p.is_dir()).take(8).cloned().collect();
 
         let tool = |id: &'static str, icon: Lucide, active: bool, tip: &'static str| {
             Button::new(id).ghost().small().icon(icon).selected(active).tooltip(tip)
@@ -3581,7 +3580,11 @@ impl Workspace {
                                     )
                                     .child(gpui_kit::component::Icon::new(IconName::ChevronDown).size(px(11.)).text_color(theme.muted_foreground)),
                             )
-                            .dropdown_menu(move |mut menu, _, _| {
+                            .dropdown_menu(move |mut menu, _, cx| {
+                                // Looked up as the menu opens: a folder can be
+                                // on a disk that takes long to answer.
+                                let recent = ws.read(cx).session.borrow().recent.clone();
+                                let recent: Vec<PathBuf> = recent.into_iter().filter(|p| p.is_dir()).take(8).collect();
                                 for path in &recent {
                                     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                                     let p = path.clone();
