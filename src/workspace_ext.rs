@@ -72,12 +72,24 @@ pub fn commands() -> Vec<(&'static str, Option<&'static str>, Box<dyn Action>)> 
     ]
 }
 
+/// The cursor rests on a symbol this long before its other uses are found.
+const CURSOR_REST: Duration = Duration::from_millis(75);
+/// The same, after typing.
+const EDIT_REST: Duration = Duration::from_millis(250);
+/// Typing rests this long before inlay hints are asked for again.
+const HINTS_REST: Duration = Duration::from_millis(400);
+/// How often to ask a server that wouldn't answer for the same hints again.
+const HINTS_REFUSALS: u32 = 5;
+
 /// The project-wide TODO list shown in the bottom panel.
 #[derive(Default)]
 pub struct TodoList {
     pub items: Vec<todos::ProjectTodo>,
     pub scanning: bool,
     pub generation: u64,
+    visible: bool,
+    pending: Option<Task<()>>,
+    live: Option<Arc<()>>,
 }
 
 /// The commit HEAD points at, read straight from `.git` (no process).
@@ -138,7 +150,7 @@ impl Workspace {
             if tags::is_markup(&lang, &ext_name)
                 && let Some(state) = self.ext.get_mut(&id)
             {
-                state.last_text = Some(editor.read(cx).value().to_string());
+                state.last_text = Some(editor.read(cx).text().to_string());
             }
             if settings.editorconfig {
                 let props = editorconfig::resolve(path);
@@ -206,6 +218,20 @@ impl Workspace {
     /// React to an edit. Runs Auto Rename Tag / Auto Close Tag, then
     /// schedules the decoration refresh.
     pub(super) fn ext_on_change(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.buffers.iter().find(|b| b.id == id).and_then(|b| b.editor().cloned());
+        if let (Some(editor), Some(state)) = (editor, self.ext.get_mut(&id)) {
+            state.edited = Some(std::time::Instant::now());
+            let e = editor.read(cx);
+            let (text, lines) = (e.text(), e.text().lines_len());
+            if lines != state.hints_lines && !state.hints.is_empty() {
+                let cursor = e.cursor_position().line;
+                let start = (cursor as usize).saturating_sub(lines.saturating_sub(state.hints_lines));
+                let start_empty = text.slice_line(start).to_string().trim().is_empty();
+                ext::shift_hints(&mut state.hints, state.hints_lines, lines, cursor, start_empty);
+            }
+            state.hints_lines = lines;
+        }
+        self.ext_cursor_changed(id, cx);
         self.ext_tags(id, window, cx);
         self.ext_schedule_refresh(id, window, cx);
     }
@@ -226,7 +252,7 @@ impl Workspace {
         let Some(old) = state.last_text.take() else { return };
         let (new, cursor, selection_empty) = {
             let e = editor.read(cx);
-            (e.value().to_string(), e.cursor(), e.selected_range().is_empty())
+            (e.text().to_string(), e.cursor(), e.selected_range().is_empty())
         };
         if new == old || !selection_empty {
             state.last_text = Some(new);
@@ -271,7 +297,7 @@ impl Workspace {
         // The Change event for our own edit arrives later; with the snapshot
         // already matching, it is a no-op.
         if let Some(state) = self.ext.get_mut(&id) {
-            state.last_text = Some(editor.read(cx).value().to_string());
+            state.last_text = Some(editor.read(cx).text().to_string());
         }
     }
 
@@ -302,7 +328,7 @@ impl Workspace {
         let Some(state) = self.ext.get_mut(&id) else { return };
         state.refresh_gen += 1;
         let generation = state.refresh_gen;
-        let text = editor.read(cx).value().to_string();
+        let snapshot = editor.read(cx).text().clone();
         let repo = if allow_git { state.repo.clone() } else { Some(None) };
         let head = state.head.clone();
         let git_gutter = settings.git_gutter;
@@ -319,7 +345,7 @@ impl Workspace {
                 },
                 None => None,
             };
-            let scan = ext::scan(&text, &lang, &settings, head.as_deref().map(|s| s.as_str()));
+            let scan = ext::scan(&snapshot.to_string(), &lang, &settings, head.as_deref().map(|s| s.as_str()));
             (repo, head, scan)
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -328,19 +354,22 @@ impl Workspace {
                 let dark = dark(cx);
                 let accent = cx.theme().primary;
                 let Some(state) = this.ext.get_mut(&id) else { return };
+                if state.refresh_gen != generation {
+                    return;
+                }
+                let found_repo = state.repo.is_none() && repo.is_some();
                 state.repo = Some(repo);
                 if git_gutter {
                     state.head = Some(head);
-                }
-                // A newer refresh started meanwhile: its result wins.
-                if state.refresh_gen != generation {
-                    return;
                 }
                 let started = std::time::Instant::now();
                 ext::apply(state, &scan, dark, accent, cx);
                 state.last_apply = started.elapsed();
                 if state.last_apply > Duration::from_millis(8) {
                     log::warn!("extensions: slow decoration update {:.1}ms", state.last_apply.as_secs_f64() * 1000.0);
+                }
+                if found_repo && this.active.and_then(|ix| this.buffers.get(ix)).is_some_and(|b| b.id == id) {
+                    this.ext_start(cx);
                 }
             });
         })
@@ -370,6 +399,9 @@ impl Workspace {
                 e.carry_semantic_tokens(colors, cx);
             }
         });
+        if self.active.and_then(|ix| self.buffers.get(ix)).is_some_and(|b| b.id == id) {
+            self.refresh_crumbs(cx);
+        }
         if !bookmarks.is_empty() {
             self.ext_set_bookmark_lines(id, &bookmarks, cx);
         }
@@ -377,11 +409,12 @@ impl Workspace {
             state.pair = None;
             state.blame = None;
             if state.last_text.is_some() {
-                state.last_text = Some(editor.read(cx).value().to_string());
+                state.last_text = Some(editor.read(cx).text().to_string());
             }
         }
         let diagnostics = path.and_then(|p| self.diagnostics.get(&p).cloned()).unwrap_or_default();
         self.ext_diagnostics(id, &diagnostics, cx);
+        self.ext_cursor_changed(id, cx);
         self.ext_schedule_refresh(id, window, cx);
     }
 
@@ -405,9 +438,13 @@ impl Workspace {
         for id in ids {
             if let Some(state) = self.ext.get_mut(&id) {
                 state.head = None;
+                state.blame_gen += 1;
+                state.blame = None;
             }
+            self.ext_annotate(id, cx);
             self.ext_schedule_refresh(id, window, cx);
         }
+        self.ext_start(cx);
     }
 
     pub(super) fn ext_settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -429,11 +466,8 @@ impl Workspace {
             self.ext_annotate(id, cx);
             self.ext_refresh(id, window, cx);
         }
-        if settings.todo_highlight {
-            self.ext_scan_todos(cx);
-        } else {
-            self.todo_list.items.clear();
-        }
+        self.ext_sync_todos(cx);
+        self.ext_start(cx);
     }
 
     /// Error Lens: called with the buffer's current diagnostics.
@@ -446,50 +480,185 @@ impl Workspace {
             state.errors = errors;
         }
         self.ext_annotate(id, cx);
-        // New diagnostics mean the server has looked at the latest text.
-        self.ext_inlay_hints(id, cx);
+        // New diagnostics mean the server has looked at the latest text. They
+        // keep coming while you type, and an answer for a text that changes
+        // again is thrown away. So ask once typing rests.
+        self.ext_hints_after_rest(id, cx);
     }
 
-    /// Ask the buffer's language server for inlay hints and show the type
-    /// hints at the end of their lines.
+    /// Ask for type hints again once typing has rested.
+    fn ext_hints_after_rest(&mut self, id: u64, cx: &mut Context<Self>) {
+        let wait = cx.spawn(async move |this, cx| loop {
+            let left = this.update(cx, |this, _| this.ext_until_rest(id, HINTS_REST)).ok().flatten();
+            match left {
+                Some(left) => smol::Timer::after(left).await,
+                None => {
+                    let _ = this.update(cx, |this, cx| this.ext_inlay_hints(id, cx));
+                    break;
+                }
+            };
+        });
+        if let Some(state) = self.ext.get_mut(&id) {
+            state.hints_wait = Some(wait);
+        }
+    }
+
+    /// The language server would answer differently now (see
+    /// [`lsp::ServerEvent::Refresh`]). Servers say so in bursts, and some
+    /// after every edit, so gather them for a moment.
+    pub(super) fn ext_server_refresh(&mut self, client: std::sync::Weak<lsp::LspClient>, colors: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let now = std::time::Instant::now();
+        self.server_refreshes.retain(|r| !(r.1 == colors && r.0.ptr_eq(&client)));
+        self.server_refreshes.push((client, colors, now));
+        self.server_refresh_wait = Some(cx.spawn_in(window, async move |this, cx| {
+            smol::Timer::after(Duration::from_millis(150)).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                for (client, colors, said) in std::mem::take(&mut this.server_refreshes) {
+                    if let Some(client) = client.upgrade() {
+                        this.ext_refresh_from(&client, colors, said, window, cx);
+                    }
+                }
+            });
+        }));
+    }
+
+    /// Ask `client` again about the files on screen, unless they were asked
+    /// about since it `said` its answers changed. The other tabs' turn comes
+    /// when they are shown.
+    fn ext_refresh_from(&mut self, client: &std::sync::Arc<lsp::LspClient>, colors: bool, said: std::time::Instant, window: &mut Window, cx: &mut Context<Self>) {
+        let theirs: Vec<(u64, Entity<EditorState>)> = self
+            .buffers
+            .iter()
+            .filter(|b| b.doc.as_ref().is_some_and(|d| std::sync::Arc::ptr_eq(&d.client, client)))
+            .filter_map(|b| Some((b.id, b.editor()?.clone())))
+            .collect();
+        for (id, editor) in theirs {
+            let on_screen = self.is_showing(id);
+            if colors {
+                editor.update(cx, |e, cx| {
+                    if e.semantic_tokens_asked_at().is_some_and(|asked| asked > said) {
+                    } else if on_screen {
+                        e.refresh_lsp_decorations(window, cx);
+                    } else {
+                        e.stale_semantic_tokens();
+                    }
+                });
+            } else if self.ext.get(&id).is_none_or(|s| s.hints_asked.is_some_and(|asked| asked > said)) {
+            } else if on_screen {
+                self.ext_hints_after_rest(id, cx);
+            } else {
+                editor.update(cx, |e, _| e.stale_hint_parts());
+            }
+        }
+    }
+
+    /// How long until tab `id` has gone `rest` without an edit; `None` when
+    /// it already has.
+    fn ext_until_rest(&self, id: u64, rest: Duration) -> Option<Duration> {
+        let edited = self.ext.get(&id)?.edited?;
+        rest.checked_sub(edited.elapsed()).filter(|left| !left.is_zero())
+    }
+
+    /// Ask the buffer's language server for inlay hints again and show the
+    /// type hints at the end of their lines. The old ones stay until the
+    /// answer comes.
     pub(super) fn ext_inlay_hints(&mut self, id: u64, cx: &mut Context<Self>) {
         let enabled = Settings::get(cx).extensions.inlay_hints;
         let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
-        let (Some(editor), doc) = (b.editor().cloned(), b.doc.clone()) else { return };
+        let (Some(editor), has_server) = (b.editor().cloned(), b.doc.is_some()) else { return };
         let Some(state) = self.ext.get_mut(&id) else { return };
-        state.hints_gen += 1;
-        let generation = state.hints_gen;
-        let Some(doc) = doc.filter(|_| enabled) else {
+        state.hints_task = None;
+        if !enabled || !has_server {
+            editor.update(cx, |e, _| e.clear_hint_parts());
             if !state.hints.is_empty() {
                 state.hints.clear();
                 self.ext_annotate(id, cx);
             }
             return;
+        }
+        let this = cx.weak_entity();
+        editor.update(cx, |e, _| {
+            e.stale_hint_parts();
+            e.on_hints_needed(move |_, cx| {
+                let _ = this.update(cx, |this, cx| this.ext_hints_needed(id, cx));
+            });
+        });
+        self.ext_ask_hints(id, cx);
+    }
+
+    /// Lines without their hints came into view.
+    fn ext_hints_needed(&mut self, id: u64, cx: &mut Context<Self>) {
+        // While typing, and when an answer is on its way, the next part is
+        // asked for afterwards anyway.
+        let asking = self.ext.get(&id).is_none_or(|s| s.hints_task.is_some());
+        if asking || !Settings::get(cx).extensions.inlay_hints {
+            return;
+        }
+        if self.ext_until_rest(id, HINTS_REST).is_some() {
+            self.ext_hints_after_rest(id, cx);
+        } else {
+            self.ext_ask_hints(id, cx);
+        }
+    }
+
+    /// Ask for the hints of what is on screen, then of what is around it,
+    /// until nothing near is missing.
+    fn ext_ask_hints(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
+        let (Some(editor), Some(doc)) = (b.editor().cloned(), b.doc.clone()) else { return };
+        let Some(state) = self.ext.get_mut(&id) else { return };
+        let e = editor.read(cx);
+        let Some(part) = e.next_hint_part() else {
+            state.hints_task = None;
+            return;
         };
-        let text = editor.read(cx).value().to_string();
+        let rope = e.text().clone();
+        let revision = e.hint_revision();
+        let text = rope.to_string();
+        let (start, end) = (lsp::to_position(&text, part.start), lsp::to_position(&text, part.end));
+        let rows = start.line..end.line + u32::from(end.character > 0);
         doc.sync(&text);
-        let end = lsp::to_position(&text, text.len());
+        state.hints_asked = Some(std::time::Instant::now());
         let params = serde_json::json!({
             "textDocument": {"uri": doc.uri},
-            "range": {"start": {"line": 0, "character": 0}, "end": {"line": end.line, "character": end.character}},
+            "range": {"start": start, "end": end},
         });
         let client = doc.client.clone();
-        cx.spawn(async move |this, cx| {
-            let Ok(value) = client.request("textDocument/inlayHint", params).await else { return };
+        state.hints_task = Some(cx.spawn(async move |this, cx| {
+            let hints = match client.request("textDocument/inlayHint", params).await {
+                Ok(value) => Some(cx.background_spawn(async move { ext::inlay_hint_lines(&text, &value) }).await),
+                Err(_) => None,
+            };
             let _ = this.update(cx, |this, cx| {
                 let Some(state) = this.ext.get_mut(&id) else { return };
-                if state.hints_gen != generation {
-                    return;
-                }
                 // Only for the text they were computed for.
-                if editor.read(cx).value().to_string() != text {
+                if editor.read(cx).hint_revision() != revision {
+                    state.hints_task = None;
                     return;
                 }
-                state.hints = ext::inlay_hint_lines(&text, &value);
-                this.ext_annotate(id, cx);
+                // Servers refuse while they load a project: ask again soon.
+                if hints.is_none() && state.hints_refused < HINTS_REFUSALS {
+                    state.hints_refused += 1;
+                    let wait = HINTS_REST * state.hints_refused;
+                    state.hints_task = Some(cx.spawn(async move |this, cx| {
+                        smol::Timer::after(wait).await;
+                        let _ = this.update(cx, |this, cx| this.ext_ask_hints(id, cx));
+                    }));
+                    return;
+                }
+                if hints.is_some() {
+                    state.hints_refused = 0;
+                }
+                editor.update(cx, |e, _| e.hint_part_answered(&part));
+                if let Some(hints) = hints
+                    && ext::replace_hints(&mut state.hints, &rows, hints)
+                {
+                    state.hints_lines = rope.lines_len();
+                    this.ext_annotate(id, cx);
+                }
+                this.ext_ask_hints(id, cx);
             });
-        })
-        .detach();
+        }));
     }
 
     /// Highlight the other uses of the symbol at `offset`: the language
@@ -506,7 +675,7 @@ impl Workspace {
             collection.clear(cx);
             return;
         }
-        let text = editor.read(cx).value().to_string();
+        let snapshot = editor.read(cx).text().clone();
         let color = cx.theme().primary.opacity(0.16);
         let paint = move |ranges: Vec<std::ops::Range<usize>>, cx: &mut App| {
             // One use alone isn't worth marking.
@@ -521,21 +690,25 @@ impl Workspace {
             collection.set(decorations, cx);
         };
         let Some(doc) = doc else {
-            paint(ext::word_occurrences(&text, offset), cx);
+            let task = cx.background_spawn(async move { ext::word_occurrences(&snapshot.to_string(), offset) });
+            cx.spawn(async move |this, cx| {
+                let ranges = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.ext.get(&id).is_some_and(|s| s.highlight_gen == generation) {
+                        paint(ranges, cx);
+                    }
+                });
+            }).detach();
             return;
         };
+        let text = snapshot.to_string();
         let params = doc.at(&text, offset);
         let client = doc.client.clone();
         cx.spawn(async move |this, cx| {
             let result = client.request("textDocument/documentHighlight", params).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.ext.get(&id).is_none_or(|s| s.highlight_gen != generation) {
-                    return;
-                }
-                if editor.read(cx).value().to_string() != text {
-                    return;
-                }
-                let ranges = match result {
+            // Off the main thread: in a long file each place takes a moment to find.
+            let ranges = cx.background_spawn(async move {
+                match result {
                     Ok(value) if value.is_array() => value
                         .as_array()
                         .into_iter()
@@ -547,7 +720,12 @@ impl Workspace {
                         .collect(),
                     // No answer (or the server doesn't do it): same word.
                     _ => ext::word_occurrences(&text, offset),
-                };
+                }
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.ext.get(&id).is_none_or(|s| s.highlight_gen != generation) || *editor.read(cx).text() != snapshot {
+                    return;
+                }
                 paint(ranges, cx);
             });
         })
@@ -595,55 +773,62 @@ impl Workspace {
         editor.update(cx, |e, cx| e.set_line_annotations(notes, cx));
     }
 
-    /// Start the blame timer. It looks at the active editor's cursor every
-    /// 300 ms and blames the line once the cursor has rested on it.
+    pub(super) fn ext_cursor_changed(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(state) = self.ext.get_mut(&id) {
+            state.highlight_at = None;
+            state.highlight_gen += 1;
+        }
+        if self.active.and_then(|ix| self.buffers.get(ix)).is_some_and(|b| b.id == id) {
+            self.ext_start(cx);
+        }
+    }
+
+    /// One cancellable rest timer after a cursor, document or provider change.
+    /// A stationary window has no periodic highlighting or blame timer.
     pub(super) fn ext_start(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let mut last: Option<(u64, u32)> = None;
-            let mut last_spot: Option<(u64, usize, usize)> = None;
-            loop {
-                smol::Timer::after(Duration::from_millis(300)).await;
-                let ok = this.update(cx, |this, cx| {
-                    // Symbol highlights follow the cursor once it rests.
-                    let spot = this.active.and_then(|ix| this.buffers.get(ix)).and_then(|b| {
-                        let e = b.editor()?.read(cx);
-                        Some((b.id, e.cursor(), e.text().len()))
-                    });
-                    if spot != last_spot {
-                        if let Some((id, offset, len)) = spot {
-                            let asked = this.ext.get(&id).and_then(|s| s.highlight_at);
-                            if asked != Some((offset, len)) {
-                                if let Some(state) = this.ext.get_mut(&id) {
-                                    state.highlight_at = Some((offset, len));
-                                }
-                                this.ext_symbol_highlight(id, offset, cx);
-                            }
-                        }
-                        last_spot = spot;
+        self.cursor_idle = None;
+        let Some(b) = self.active.and_then(|ix| self.buffers.get(ix)) else { return };
+        let id = b.id;
+        if b.editor().is_none() { return; }
+        let line = self.ext_cursor_line(cx);
+        let Some(state) = self.ext.get_mut(&id) else { return };
+        let clear = state.blame.as_ref().is_some_and(|(l, _)| line != Some((id, *l)));
+        if clear {
+            state.blame = None;
+            state.blame_gen += 1;
+        }
+        let blame = line.is_some() && state.blame.is_none() && matches!(&state.repo, Some(Some(_)));
+        let highlight = Settings::get(cx).extensions.symbol_highlight;
+        if !highlight {
+            state.highlights.clear(cx);
+            state.highlight_gen += 1;
+            state.highlight_at = None;
+        }
+        if clear {
+            self.ext_annotate(id, cx);
+        }
+        if !highlight && !blame { return; }
+        // Longer after an edit than after a move: a fast typist's keys are
+        // 50 ms apart, and each question about a long file costs the server
+        // (and copying the text) more than a key should.
+        let rest = CURSOR_REST.max(self.ext_until_rest(id, EDIT_REST).unwrap_or_default());
+        self.cursor_idle = Some(cx.spawn(async move |this, cx| {
+            smol::Timer::after(rest).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(b) = this.active.and_then(|ix| this.buffers.get(ix)).filter(|b| b.id == id) else { return };
+                if highlight && let Some(editor) = b.editor() {
+                    let e = editor.read(cx);
+                    let spot = (e.cursor(), e.text().len());
+                    if let Some(state) = this.ext.get_mut(&id) && state.highlight_at != Some(spot) {
+                        state.highlight_at = Some(spot);
+                        this.ext_symbol_highlight(id, spot.0, cx);
                     }
-                    let now = this.ext_cursor_line(cx);
-                    if now != last {
-                        // The cursor moved: drop the old note right away.
-                        if let Some((id, _)) = last
-                            && let Some(state) = this.ext.get_mut(&id)
-                            && state.blame.take().is_some()
-                        {
-                            this.ext_annotate(id, cx);
-                        }
-                        last = now;
-                    } else if let Some((id, line)) = now {
-                        let needs = this.ext.get(&id).is_some_and(|s| s.blame.as_ref().map(|b| b.0) != Some(line));
-                        if needs {
-                            this.ext_blame(id, line, cx);
-                        }
-                    }
-                });
-                if ok.is_err() {
-                    break;
                 }
-            }
-        })
-        .detach();
+                if blame && let Some((_, row)) = this.ext_cursor_line(cx) {
+                    this.ext_blame(id, row, cx);
+                }
+            });
+        }));
     }
 
     fn ext_cursor_line(&self, cx: &App) -> Option<(u64, u32)> {
@@ -665,8 +850,8 @@ impl Workspace {
         state.blame_gen += 1;
         let generation = state.blame_gen;
         state.blame = Some((line, String::new()));
-        let text = editor.read(cx).value().to_string();
-        let task = cx.background_spawn(async move { git_lines::blame_line(&root, &path, line + 1, &text) });
+        let snapshot = editor.read(cx).text().clone();
+        let task = cx.background_spawn(async move { git_lines::blame_line(&root, &path, line + 1, &snapshot.to_string()) });
         cx.spawn(async move |this, cx| {
             let blame = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -819,44 +1004,52 @@ impl Workspace {
 
     // ---------------------------------------------------------------- TODOs
 
-    pub(super) fn ext_scan_todos(&mut self, cx: &mut Context<Self>) {
-        if !Settings::get(cx).extensions.todo_highlight {
-            return;
+    fn todos_requested(&self, cx: &App) -> bool {
+        self.terminal_visible && self.bottom_tab == BottomTab::Todos && Settings::get(cx).extensions.todo_highlight
+    }
+
+    /// Also handles restoring the panel after Zen mode.
+    pub(super) fn ext_sync_todos(&mut self, cx: &mut Context<Self>) {
+        if self.todo_list.visible != self.todos_requested(cx) {
+            self.ext_scan_todos(cx);
         }
-        let Some(root) = self.root(cx) else {
-            self.todo_list.items.clear();
-            return;
-        };
-        self.todo_list.generation += 1;
-        let generation = self.todo_list.generation;
+    }
+
+    pub(super) fn ext_scan_todos(&mut self, cx: &mut Context<Self>) {
+        let visible = self.todos_requested(cx);
+        self.todo_list = TodoList { visible, generation: self.todo_list.generation + 1, ..Default::default() };
+        if !visible { return; }
+        let Some(root) = self.root(cx) else { return };
+        let trace = crate::demand_start();
+        let token = Arc::new(());
+        let weak = Arc::downgrade(&token);
+        self.todo_list.live = Some(token);
         self.todo_list.scanning = true;
-        let task = cx.background_spawn(async move { todos::scan_project(&root) });
+        let generation = self.todo_list.generation;
+        let task = cx.background_spawn(async move { todos::scan_project(&root, || weak.strong_count() == 0) });
         cx.spawn(async move |this, cx| {
             let items = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.todo_list.generation == generation {
+                if this.todo_list.generation == generation && this.todos_requested(cx) {
                     this.todo_list.items = items;
                     this.todo_list.scanning = false;
+                    this.todo_list.live = None;
+                    if let Some(t) = trace {
+                        crate::demand_elapsed("todo-scan", t);
+                        this.demand_frame = Some(("todo-results", t));
+                    }
                     cx.notify();
                 }
             });
-        })
-        .detach();
+        }).detach();
     }
 
-    /// Debounced rescan after files change on disk.
     pub(super) fn ext_schedule_todo_scan(&mut self, cx: &mut Context<Self>) {
-        self.todo_list.generation += 1;
-        let generation = self.todo_list.generation;
-        cx.spawn(async move |this, cx| {
+        if !self.todos_requested(cx) { return; }
+        self.todo_list.pending = Some(cx.spawn(async move |this, cx| {
             smol::Timer::after(Duration::from_millis(800)).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.todo_list.generation == generation {
-                    this.ext_scan_todos(cx);
-                }
-            });
-        })
-        .detach();
+            let _ = this.update(cx, |this, cx| this.ext_scan_todos(cx));
+        }));
     }
 
     pub(super) fn render_todos(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1102,7 +1295,7 @@ impl Workspace {
             let _ = this.update(cx, |_, cx| editor.update(cx, |e, cx| e.set_selected_range(4..4, cx)));
             type_chars(&this, cx, &editor, "v").await;
             wait(50).await;
-            let (value, cursor) = this.update(cx, |_, cx| (editor.read(cx).value().to_string(), editor.read(cx).cursor())).unwrap();
+            let (value, cursor) = this.update(cx, |_, cx| (editor.read(cx).text().to_string(), editor.read(cx).cursor())).unwrap();
             report.push((
                 value == "<divv class=\"a\">\n  <p>hi</p>\n</divv>\n" && cursor == 5,
                 format!("auto rename tag (open→close): {value:?} cursor {cursor}"),
@@ -1111,7 +1304,7 @@ impl Workspace {
             // One undo reverts the keystroke and the mirrored rename together.
             let _ = this.update_in(cx, |_, window, cx| editor.update(cx, |e, cx| e.perform_undo(window, cx)));
             wait(50).await;
-            let value = this.update(cx, |_, cx| editor.read(cx).value().to_string()).unwrap();
+            let value = this.update(cx, |_, cx| editor.read(cx).text().to_string()).unwrap();
             report.push((value == original, format!("undo reverts rename in one step: {value:?}")));
 
             // Rename from the closing tag.
@@ -1119,7 +1312,7 @@ impl Workspace {
             let _ = this.update(cx, |_, cx| editor.update(cx, |e, cx| e.set_selected_range(close_at..close_at, cx)));
             type_chars(&this, cx, &editor, "x").await;
             wait(50).await;
-            let value = this.update(cx, |_, cx| editor.read(cx).value().to_string()).unwrap();
+            let value = this.update(cx, |_, cx| editor.read(cx).text().to_string()).unwrap();
             report.push((value.starts_with("<divx class") && value.contains("</divx>"), format!("auto rename tag (close→open): {value:?}")));
 
             // Auto Close Tag on `>`, then `</` completion.
@@ -1127,7 +1320,7 @@ impl Workspace {
             let _ = this.update(cx, |_, cx| editor.update(cx, |e, cx| e.set_selected_range(end..end, cx)));
             type_chars(&this, cx, &editor, "<section>").await;
             wait(50).await;
-            let (value, cursor) = this.update(cx, |_, cx| (editor.read(cx).value().to_string(), editor.read(cx).cursor())).unwrap();
+            let (value, cursor) = this.update(cx, |_, cx| (editor.read(cx).text().to_string(), editor.read(cx).cursor())).unwrap();
             report.push((
                 value.ends_with("<section></section>") && cursor == value.len() - "</section>".len(),
                 format!("auto close tag: …{:?} cursor at {}", &value[value.len().saturating_sub(20)..], value.len() - cursor),
@@ -1139,14 +1332,14 @@ impl Workspace {
             wait(30).await;
             type_chars(&this, cx, &editor, "</").await;
             wait(50).await;
-            let value = this.update(cx, |_, cx| editor.read(cx).value().to_string()).unwrap();
+            let value = this.update(cx, |_, cx| editor.read(cx).text().to_string()).unwrap();
             report.push((value.ends_with("<ul><li>a</li>"), format!("closing tag on </: …{:?}", &value[value.len().saturating_sub(22)..])));
             // With the closer already there (auto-closed), `</` adds nothing.
             let end = value.len();
             let _ = this.update(cx, |_, cx| editor.update(cx, |e, cx| e.set_selected_range(end..end, cx)));
             type_chars(&this, cx, &editor, "<b>x</").await;
             wait(50).await;
-            let value = this.update(cx, |_, cx| editor.read(cx).value().to_string()).unwrap();
+            let value = this.update(cx, |_, cx| editor.read(cx).text().to_string()).unwrap();
             report.push((value.ends_with("<b>x</</b>"), format!("no duplicate closer: …{:?}", &value[value.len().saturating_sub(12)..])));
 
             // Path IntelliSense.
@@ -1181,7 +1374,7 @@ impl Workspace {
             let colors = this
                 .update(cx, |this, cx| {
                     let (id, editor) = this.buffer_for(&css)?;
-                    let text = editor.read(cx).value().to_string();
+                    let text = editor.read(cx).text().to_string();
                     Some(this.ext.get(&id)?.colors.get_ranges(cx).into_iter().map(|r| text[r].to_string()).collect::<Vec<_>>())
                 })
                 .ok()
@@ -1264,13 +1457,13 @@ impl Workspace {
             wait(300).await;
             let _ = this.update_in(cx, |this, window, cx| this.transform_lines(text_tools::LineOp::SortAsc, window, cx));
             let Ok(Some((_, list_editor))) = this.update(cx, |this, _| this.buffer_for(&list)) else { return };
-            let value = this.update(cx, |_, cx| list_editor.read(cx).value().to_string()).unwrap();
+            let value = this.update(cx, |_, cx| list_editor.read(cx).text().to_string()).unwrap();
             report.push((value == "apple\nfig2\nfig10\npear\n", format!("sort lines (natural): {value:?}")));
             let _ = this.update_in(cx, |this, window, cx| {
                 list_editor.update(cx, |e, cx| e.set_selected_range(1..1, cx));
                 this.transform_case(text_tools::Case::Upper, window, cx);
             });
-            let value = this.update(cx, |_, cx| list_editor.read(cx).value().to_string()).unwrap();
+            let value = this.update(cx, |_, cx| list_editor.read(cx).text().to_string()).unwrap();
             report.push((value.starts_with("APPLE\n"), format!("uppercase word at cursor: {value:?}")));
 
             // Whole-text replacement (format on save, reload) keeps bookmarks.
@@ -1285,7 +1478,12 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| this.ext_set_bookmark_lines(list_id, &[], cx));
 
             // TODOs panel.
-            let _ = this.update(cx, |this, cx| this.ext_scan_todos(cx));
+            let _ = this.update(cx, |this, cx| {
+                this.terminal_visible = true;
+                this.bottom_tab = BottomTab::Todos;
+                this.ext_scan_todos(cx);
+                cx.notify();
+            });
             wait(800).await;
             let todos = this
                 .update(cx, |this, _| this.todo_list.items.iter().map(|t| (t.line, t.text.clone())).collect::<Vec<_>>())

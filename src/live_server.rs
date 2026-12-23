@@ -28,7 +28,7 @@ pub struct LiveServer {
     stop: Arc<AtomicBool>,
     server: Arc<Server>,
     changes: smol::channel::Receiver<(u64, u64)>,
-    _watcher: notify::RecommendedWatcher,
+    _watcher: Option<notify::RecommendedWatcher>,
 }
 
 impl Drop for LiveServer {
@@ -42,6 +42,44 @@ struct Version {
     /// (current version, version of the last change that wasn't CSS-only)
     value: Mutex<(u64, u64)>,
     changed: Condvar,
+}
+
+fn excluded(name: &std::ffi::OsStr) -> bool {
+    matches!(name.to_str(), Some(".git" | "node_modules" | "target"))
+}
+
+fn stylesheet(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("css"))
+}
+
+// File timestamps retain subsecond precision. Never hash the whole project
+// or follow links to an unrelated tree. No scanning on the UI thread.
+type Snapshot = std::collections::HashMap<PathBuf, (std::time::SystemTime, u64)>;
+
+fn snapshot(root: &Path, stopped: &AtomicBool) -> Snapshot {
+    ignore::WalkBuilder::new(root)
+        .standard_filters(false)
+        .follow_links(false)
+        .filter_entry(|entry| entry.depth() == 0 || !excluded(entry.file_name()))
+        .build()
+        .take_while(|_| !stopped.load(Ordering::Acquire))
+        .filter_map(|item| {
+            let entry = item.ok()?;
+            if !entry.file_type()?.is_file() { return None; }
+            let metadata = entry.metadata().ok()?;
+            Some((entry.into_path(), (metadata.modified().ok()?, metadata.len())))
+        }).collect()
+}
+
+fn change_kind(old: &Snapshot, new: &Snapshot) -> Option<bool> {
+    let changed = new.iter().filter(|(p, stamp)| old.get(*p) != Some(*stamp)).map(|(p, _)| p);
+    let removed = old.keys().filter(|p| !new.contains_key(*p));
+    let mut css = None;
+    for path in changed.chain(removed) {
+        if !stylesheet(path) { return Some(false); }
+        css = Some(true);
+    }
+    css
 }
 
 impl LiveServer {
@@ -69,33 +107,57 @@ impl LiveServer {
 
         let watch_version = version.clone();
         let (change_tx, changes) = smol::channel::unbounded::<(u64, u64)>();
-        let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            if let Ok(event) = res {
-                let relevant = event.paths.iter().any(|p| {
-                    !p.components().any(|c| {
-                        matches!(c.as_os_str().to_str(), Some(".git" | "node_modules" | "target"))
-                    })
-                });
-                if relevant && (event.kind.is_modify() || event.kind.is_create() || event.kind.is_remove()) {
-                    let css_only = event.paths.iter().all(|p| {
-                        p.extension().is_some_and(|e| e.eq_ignore_ascii_case("css"))
-                    });
-                    let mut v = watch_version.value.lock().unwrap();
-                    v.0 += 1;
-                    if !css_only {
-                        v.1 = v.0;
-                    }
-                    log::info!(
-                        "live: change v{} ({})",
-                        v.0,
-                        if css_only { "css" } else { "reload" }
-                    );
-                    let _ = change_tx.try_send(*v);
-                    watch_version.changed.notify_all();
-                }
+        let publish = move |css_only: bool| {
+            let mut v = watch_version.value.lock().unwrap();
+            v.0 += 1;
+            if !css_only {
+                v.1 = v.0;
             }
-        })?;
-        watcher.watch(&root, RecursiveMode::Recursive)?;
+            log::info!("live: change v{} ({})", v.0, if css_only { "css" } else { "reload" });
+            let _ = change_tx.try_send(*v);
+            watch_version.changed.notify_all();
+        };
+        let native = publish.clone();
+        let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            if let Ok(event) = res
+                && (event.kind.is_modify() || event.kind.is_create() || event.kind.is_remove())
+                && event.paths.iter().any(|p| !p.components().any(|c| excluded(c.as_os_str())))
+            {
+                native(event.paths.iter().all(|p| stylesheet(p)));
+            }
+        }).and_then(|mut watcher| {
+            watcher.watch(&root, RecursiveMode::Recursive)?;
+            Ok(watcher)
+        });
+        let watcher = match watcher {
+            Ok(watcher) => Some(watcher),
+            Err(error) => {
+                // FSEvents can be unavailable on restricted or remote volumes.
+                // Keep the native fast path everywhere else.
+                let folder = root.canonicalize()?;
+                std::fs::read_dir(&folder)?;
+                log::warn!("live: native watcher unavailable ({error}), checking file metadata");
+                let stopped = stop.clone();
+                thread::Builder::new().name("live-file-check".into()).spawn(move || {
+                    let mut last = snapshot(&folder, &stopped);
+                    while !stopped.load(Ordering::Acquire) {
+                        let start = std::time::Instant::now();
+                        thread::sleep(Duration::from_millis(75));
+                        if stopped.load(Ordering::Acquire) { break; }
+                        let next = snapshot(&folder, &stopped);
+                        if stopped.load(Ordering::Acquire) { break; }
+                        if let Some(css) = change_kind(&last, &next) {
+                            publish(css);
+                        }
+                        last = next;
+                        // Back off on large trees instead of keeping a core busy.
+                        let work = start.elapsed().saturating_sub(Duration::from_millis(75));
+                        thread::sleep((work * 10).min(Duration::from_secs(2)));
+                    }
+                })?;
+                None
+            }
+        };
 
         let accept_server = server.clone();
         let accept_stop = stop.clone();
@@ -112,6 +174,9 @@ impl LiveServer {
                     let stop = accept_stop.clone();
                     thread::spawn(move || handle(request, &root, &version, &stop));
                 }
+            }).map_err(|err| {
+                stop.store(true, Ordering::Release);
+                err
             })?;
 
         Ok(Self {
@@ -405,6 +470,23 @@ fn directory_listing(dir: &Path, url_path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_backend_handles_removal_and_subsecond_edits() {
+        use std::time::UNIX_EPOCH;
+        let first = (UNIX_EPOCH, 10);
+        let later = (UNIX_EPOCH + Duration::from_millis(1), 10);
+        let mut files = Snapshot::from([(PathBuf::from("page.CSS"), first)]);
+        assert_eq!(change_kind(&files, &files), None);
+        assert_eq!(change_kind(&files, &Snapshot::new()), Some(true));
+        let old = files.clone();
+        files.insert(PathBuf::from("page.CSS"), later);
+        assert_eq!(change_kind(&old, &files), Some(true));
+        files.insert(PathBuf::from("index.html"), first);
+        assert_eq!(change_kind(&old, &files), Some(false));
+        assert_eq!(change_kind(&files, &old), Some(false));
+        for name in [".git", "node_modules", "target"] { assert!(excluded(name.as_ref())); }
+    }
 
     #[test]
     fn percent_decode_multibyte() {

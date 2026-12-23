@@ -102,6 +102,7 @@ impl Workspace {
             editor.update(cx, |e, cx| e.set_highlighter(language, cx));
         }
         self.attach_lsp(id, window, cx);
+        self.refresh_crumbs(cx);
         cx.notify();
     }
 

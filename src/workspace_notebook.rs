@@ -41,9 +41,15 @@ pub struct NotebookState {
     queue: HashMap<PathBuf, VecDeque<(usize, bool)>>,
     running: HashMap<PathBuf, usize>,
     counts: HashMap<PathBuf, u64>,
-    polling: bool,
+    listener: Option<(PathBuf, notebook::Listener, Task<()>)>,
     /// Notebooks whose kernel was restarted while a cell ran: drop its answer.
     restarted: HashSet<PathBuf>,
+}
+
+impl NotebookState {
+    pub(super) fn stop_listening(&mut self) {
+        self.listener = None;
+    }
 }
 
 struct NotebookNotice;
@@ -78,36 +84,28 @@ impl Workspace {
         matches!(b.kind, BufferKind::Doc(_, DocKind::Notebook)).then(|| b.path.clone()).flatten()
     }
 
-    /// Pick up ▶ Run clicks from notebook pages (once per window).
+    /// Deliver Run immediately. Keep kernel state when leaving the tab.
     pub(super) fn nb_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.notebooks.polling {
+        let active = self.nb_active();
+        if self.notebooks.listener.as_ref().map(|v| &v.0) == active.as_ref() {
             return;
         }
-        self.notebooks.polling = true;
-        cx.spawn_in(window, async move |this, cx| {
-            loop {
-                smol::Timer::after(Duration::from_millis(150)).await;
-                let requests = notebook::take_requests();
-                if requests.is_empty() {
-                    continue;
-                }
-                let alive = this
-                    .update_in(cx, |w, window, cx| {
-                        for (path, cell) in requests {
-                            // Only from the notebook in front: a link in one
-                            // document can't run another.
-                            if w.nb_active().as_deref() == Some(path.as_path()) {
-                                w.nb_run(path, vec![(cell, false)], window, cx);
-                            }
-                        }
-                    })
-                    .is_ok();
-                if !alive {
+        self.notebooks.listener = None;
+        let Some(path) = active else { return };
+        let (listener, rx) = notebook::listen(path.clone());
+        let source = path.clone();
+        let task = cx.spawn_in(window, async move |this, cx| {
+            while let Ok(cell) = rx.recv().await {
+                if this.update_in(cx, |w, window, cx| {
+                    if w.nb_active().as_ref() == Some(&source) {
+                        w.nb_run(source.clone(), vec![(cell, false)], window, cx);
+                    }
+                }).is_err() {
                     break;
                 }
             }
-        })
-        .detach();
+        });
+        self.notebooks.listener = Some((path, listener, task));
     }
 
     /// Status for the notebook header, e.g. "Running cell 3".

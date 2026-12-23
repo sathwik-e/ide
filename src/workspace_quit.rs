@@ -75,6 +75,7 @@ impl Workspace {
         let mut u = Unsaved::default();
         for b in self.buffers.iter().filter(|b| b.dirty) {
             match &b.path {
+                None if b.results.is_some() => u.named.push(b.title()),
                 Some(_) => u.named.push(b.title().to_string()),
                 None => u.untitled += 1,
             }
@@ -84,7 +85,7 @@ impl Workspace {
 
     /// Save every named file with changes (untitled ones are left).
     fn save_named(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ixs: Vec<usize> = (0..self.buffers.len()).filter(|&ix| self.buffers[ix].dirty && self.buffers[ix].path.is_some()).collect();
+        let ixs: Vec<usize> = (0..self.buffers.len()).filter(|&ix| self.buffers[ix].dirty && (self.buffers[ix].path.is_some() || self.buffers[ix].results.is_some())).collect();
         for ix in ixs {
             self.save_buffer(ix, false, window, cx);
         }

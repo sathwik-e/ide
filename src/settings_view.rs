@@ -545,7 +545,10 @@ impl Render for SettingsView {
                             .child(row("Sticky scroll", "Keep the lines that open the current function, class or block at the top", toggle("set-sticky", s.sticky_scroll, |s, v| s.sticky_scroll = v), cx))
                             .child(row("Semantic highlighting", "Color names by what the language server says they are: parameters, types, macros", toggle("set-semantic", s.semantic_highlighting, |s, v| s.semantic_highlighting = v), cx))
                             .child(row("Preview tabs", "A single click in the Explorer shows the file in a tab the next click reuses; edit it or double-click to keep it", toggle("set-preview-tabs", s.preview_tabs, |s, v| s.preview_tabs = v), cx))
-                            .child(row("Vim mode", "Vim keys in the editor: Esc for Normal mode, i to type, : for commands", toggle("set-vim", s.vim_mode, |s, v| s.vim_mode = v), cx))
+                            .child(row("Open terminal on startup", "Start a shell with each window. Otherwise use the terminal shortcut when needed.",
+                                toggle("set-start-terminal", s.terminal_on_startup, |s, v| s.terminal_on_startup = v), cx))
+                            .child(row("Vim mode", "Vim keys in the editor: Esc for Normal mode, i to type, : for commands", toggle("set-vim", s.vim_mode, |s, v| { s.vim_mode = v; if v { s.helix_mode = false; } }), cx))
+                            .child(row("Helix mode (preview)", "Select a word with w or a line with x, then d to delete or c to change. Press i to type.", toggle("set-helix", s.helix_mode, |s, v| { s.helix_mode = v; if v { s.vim_mode = false; } }), cx))
                             .child(row("Rainbow indent guides", "Color each indentation level", toggle("set-rainbow", s.rainbow_indent, |s, v| s.rainbow_indent = v), cx))
                             .child(row("Breadcrumbs", "The file's path and the function you're in, above the editor", toggle("set-breadcrumbs", s.breadcrumbs, |s, v| s.breadcrumbs = v), cx))
                             .child(row("Line numbers", "Show the gutter", toggle("set-lines", s.line_numbers, |s, v| s.line_numbers = v), cx))

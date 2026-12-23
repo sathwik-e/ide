@@ -22,8 +22,14 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use std::{collections::{BTreeMap, HashMap}, rc::Rc, sync::Arc, time::SystemTime};
 
+#[path = "workspace_tools.rs"]
+mod tool_review;
+#[path = "workspace_kits.rs"]
+mod kits_glue;
 #[path = "workspace_ext.rs"]
 mod ext_glue;
+#[path = "workspace_multibuffer.rs"]
+mod results_glue;
 #[path = "workspace_peek.rs"]
 mod peek_glue;
 #[path = "workspace_split.rs"]
@@ -135,6 +141,8 @@ actions!(
     ide,
     [
         NewWindow,
+        ReviewDevelopmentTools,
+        SetUpLanguages,
         InstallShellCommand,
         UninstallShellCommand,
         OpenFolder,
@@ -149,6 +157,9 @@ actions!(
         ToggleSidebar,
         ShowExplorer,
         FindInFiles,
+        JumpToResultSource,
+        EditSearchResults,
+        EditProblems,
         ToggleTerminal,
         NewTerminal,
         SplitTerminal,
@@ -229,6 +240,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::util::shortcut("cmd-w"), CloseTab, None),
         KeyBinding::new(crate::util::shortcut("cmd-p"), QuickOpen, None),
         KeyBinding::new(crate::util::shortcut("cmd-shift-p"), CommandPalette, None),
+        KeyBinding::new("alt-enter", JumpToResultSource, Some(EDITOR_CTX)),
         KeyBinding::new("ctrl-g", GoToLine, None),
         KeyBinding::new(crate::util::shortcut("cmd-b"), ToggleSidebar, None),
         KeyBinding::new(crate::util::shortcut("cmd-shift-e"), ShowExplorer, None),
@@ -293,6 +305,8 @@ pub fn set_menus(cx: &mut App) {
                 MenuItem::action(tr("Toggle Light/Dark"), ToggleTheme),
                 MenuItem::action(tr("Edit settings.json"), OpenSettingsJson),
                 MenuItem::separator(),
+                MenuItem::action(tr("Set Up Languages…"), SetUpLanguages),
+                MenuItem::action(tr("Review Development Tools"), ReviewDevelopmentTools),
                 MenuItem::action(tr("Install 'qstar' Command in PATH"), InstallShellCommand),
                 MenuItem::separator(),
                 MenuItem::action(tr("Quit QStar"), Quit),
@@ -436,8 +450,35 @@ enum BufferKind {
     /// A saved text tab whose editor was released to save memory; it wakes
     /// (reloads from disk) at the same cursor when shown.
     Sleeping(Position),
+    /// A restored tab whose file has not been read yet.
+    Deferred,
     /// First bytes of a non-text file (for the hex view) and its full size.
     Binary(Rc<Vec<u8>>, u64),
+}
+
+/// All edits in one timer interval share a single wake-up.
+#[derive(Default)]
+struct PendingSync(std::collections::HashSet<u64>);
+
+impl PendingSync {
+    fn queue(&mut self, id: u64) -> bool {
+        let first = self.0.is_empty();
+        self.0.insert(id);
+        first
+    }
+}
+
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn pending_sync_coalesces_edits_by_tab_not_position() {
+    let mut pending = PendingSync::default();
+    assert!(pending.queue(9));
+    assert!(!pending.queue(9));
+    assert!(!pending.queue(4));
+    let tabs = [4, 12, 9, 20];
+    assert_eq!(tabs.into_iter().filter(|id| pending.0.contains(id)).collect::<Vec<_>>(), [4, 9]);
+    pending.0.clear();
+    assert!(pending.queue(4));
 }
 
 struct Buffer {
@@ -445,6 +486,7 @@ struct Buffer {
     /// Which side of a split editor the tab is on (0 left, 1 right).
     pane: usize,
     path: Option<PathBuf>,
+    results: Option<Box<results_glue::ResultTab>>,
     kind: BufferKind,
     language: String,
     dirty: bool,
@@ -466,6 +508,7 @@ pub(crate) struct TextFormat {
 
 impl Buffer {
     fn title(&self) -> String {
+        if let Some(tab) = &self.results { return tab.model.title.clone(); }
         if matches!(self.kind, BufferKind::Settings(_)) {
             return "Settings".into();
         }
@@ -542,13 +585,20 @@ pub struct Workspace {
     /// Two terminals shown side by side (left, right), while both are open.
     term_split: Option<(EntityId, EntityId)>,
     terminal_visible: bool,
+    /// The docked terminal is showing but its shell starts after the first
+    /// frame, so the window is not kept waiting for it.
+    terminal_starting: bool,
     runner_terminal: Option<EntityId>,
+    /// Kits this window waits for, and what goes on once each is there.
+    kit_waiting: Vec<(&'static crate::kits::Kit, Option<kits_glue::Waiting>)>,
+    /// Package installs you chose to run without: not asked again.
+    packages_skipped: std::collections::HashSet<String>,
     tool: Option<Tool>,
     browser: Option<Entity<BrowserPanel>>,
     http: Option<Entity<HttpPanel>>,
     ai: Option<Entity<AiPanel>>,
     palette: Option<Entity<Palette>>,
-    files_index: Vec<String>,
+    files_index: Rc<Vec<String>>,
     live: Option<LiveServer>,
     branch: Option<String>,
     git: Entity<GitPanel>,
@@ -559,7 +609,7 @@ pub struct Workspace {
     diagnostics: BTreeMap<PathBuf, Vec<lsp_types::Diagnostic>>,
     closed: Vec<PathBuf>,
     zen: Option<(bool, bool, Option<Tool>)>,
-    sync_pending: bool,
+    sync_pending: PendingSync,
     /// Signature help: the tab showing it, and the latest request's number
     /// (older answers are dropped). See `code_glue`.
     signature: Option<u64>,
@@ -572,19 +622,34 @@ pub struct Workspace {
     /// Inspector data for the active file: (buffer id, line count, symbols).
     inspector: Option<(u64, usize, Vec<symbols::Symbol>)>,
     /// The active file's symbols and where each ends, for the breadcrumbs.
+    crumb_task: Option<Task<()>>,
     crumbs: Option<(u64, Vec<symbols::Symbol>, Vec<u32>, Vec<crate::testing::Test>)>,
     /// Each tab's caret (line, offset), kept by an observer so drawing needn't
     /// read the editors (see workspace_cursor.rs).
     cursors: HashMap<u64, (u32, usize)>,
+    /// What the caret's line decides on screen (breadcrumbs, the outline's
+    /// highlight), per shown tab, as last drawn.
+    line_views: HashMap<u64, cursor_glue::LineView>,
     /// The status bar's caret position, a view of its own.
     cursor_status: Entity<cursor_glue::CursorStatus>,
     /// Each text tab's editor view (see workspace_cursor.rs).
     editor_views: std::cell::RefCell<HashMap<u64, Entity<cursor_glue::EditorPane>>>,
+    /// And the breadcrumbs above it.
+    crumb_views: std::cell::RefCell<HashMap<u64, Entity<cursor_glue::Crumbs>>>,
     session: Rc<std::cell::RefCell<Session>>,
     /// Built-in extension state per text buffer id.
     ext: HashMap<u64, crate::ext::BufferExt>,
     ext_settings: crate::settings::Extensions,
     ext_theme_key: String,
+    demand_frame: Option<(&'static str, std::time::Instant)>,
+    /// How many times the whole window was built, for a self-test: moving
+    /// around in a file mustn't.
+    builds: usize,
+    cursor_idle: Option<Task<()>>,
+    unused_servers: HashMap<&'static str, std::time::Instant>,
+    /// Servers that said their colors (`true`) or type hints changed, and when.
+    server_refreshes: Vec<(std::sync::Weak<lsp::LspClient>, bool, std::time::Instant)>,
+    server_refresh_wait: Option<Task<()>>,
     todo_list: ext_glue::TodoList,
     /// HEAD commit last seen, to refresh git gutters after commits.
     last_head: Option<String>,
@@ -768,6 +833,8 @@ impl Workspace {
                     for id in ids {
                         this.ext_set_completions(id, cx);
                     }
+                    // The path decides whether a file has tests.
+                    this.refresh_crumbs(cx);
                     cx.notify();
                 }
             }),
@@ -776,6 +843,7 @@ impl Workspace {
                     this.open_path(path.clone(), window, cx);
                     this.go_to(*line, 1, window, cx);
                 }
+                SearchEvent::EditResults => this.edit_search_results(window, cx),
                 SearchEvent::ReplaceAll(request) => this.replace_in_files(request.clone(), window, cx),
             }),
         ];
@@ -823,6 +891,9 @@ impl Workspace {
                     lsp::ServerEvent::ApplyEdit(edit) => this.update_in(cx, |this, window, cx| {
                         this.apply_workspace_edit(&edit, "Quick Fix", window, cx);
                     }),
+                    lsp::ServerEvent::Refresh { client, colors } => {
+                        this.update_in(cx, |this, window, cx| this.ext_server_refresh(client, colors, window, cx))
+                    }
                 };
                 if ok.is_err() {
                     break;
@@ -850,13 +921,16 @@ impl Workspace {
             active_terminal: 0,
             term_split: None,
             terminal_visible: false,
+            terminal_starting: false,
             runner_terminal: None,
+            kit_waiting: Vec::new(),
+            packages_skipped: Default::default(),
             tool: None,
             browser: None,
             http: None,
             ai: None,
             palette: None,
-            files_index: Vec::new(),
+            files_index: Rc::default(),
             live: None,
             branch: None,
             git,
@@ -867,7 +941,7 @@ impl Workspace {
             diagnostics: BTreeMap::new(),
             closed: Vec::new(),
             zen: None,
-            sync_pending: false,
+            sync_pending: PendingSync::default(),
             signature: None,
             signature_seq: 0,
             auto_save_gen: 0,
@@ -875,9 +949,12 @@ impl Workspace {
             _live_task: None,
             preview: None,
             inspector: None,
+            crumb_task: None,
             crumbs: None,
             cursors: HashMap::new(),
+            line_views: HashMap::new(),
             editor_views: Default::default(),
+            crumb_views: Default::default(),
             cursor_status: {
                 let workspace = cx.entity().downgrade();
                 cx.new(|_| cursor_glue::CursorStatus { workspace })
@@ -885,6 +962,12 @@ impl Workspace {
             ext: HashMap::new(),
             ext_settings: Settings::get(cx).extensions.clone(),
             ext_theme_key: String::new(),
+            demand_frame: None,
+            builds: 0,
+            cursor_idle: None,
+            unused_servers: HashMap::new(),
+            server_refreshes: Vec::new(),
+            server_refresh_wait: None,
             todo_list: ext_glue::TodoList::default(),
             prompt_items: None,
             prompt_answer: None,
@@ -907,6 +990,10 @@ impl Workspace {
             _subscriptions: subs,
         };
 
+        if crate::demand_start().is_some() && let Some(start) = crate::STARTED.get().copied() {
+            window.on_next_frame(move |_, _| crate::demand_elapsed("main-to-callback", start));
+        }
+
         // Open the project after the first frame, so the window appears even
         // while macOS asks for folder access.
         cx.defer_in(window, move |this, window, cx| {
@@ -920,8 +1007,14 @@ impl Workspace {
             // First launch: introduce QStar (once, in the first window only).
             // (Never during self-tests, benchmarks and screenshots, which drive the window.)
             let scripted = std::env::args().any(|a| a.starts_with("--selftest") || a.starts_with("--bench") || a == "--screenshots");
-            if !scripted && !Settings::get(cx).tour_seen && crate::opener::Windows::count(cx) <= 1 {
-                crate::tour::Tour::open(cx.entity().downgrade(), window, cx);
+            if !scripted && crate::opener::Windows::count(cx) <= 1 {
+                let first = !Settings::get(cx).tour_seen;
+                if first {
+                    crate::tour::Tour::open(cx.entity().downgrade(), window, cx);
+                }
+                if first || std::env::args().any(|a| a == "--review-tools") {
+                    this.review_tools(first, window, cx);
+                }
             }
             // Back up unsaved tabs, in case QStar doesn't get to close.
             cx.spawn(async move |this, cx| loop {
@@ -1064,6 +1157,10 @@ impl Workspace {
                 this.terms_selftest(window, cx);
                 return;
             }
+            if restore && std::env::args().any(|a| a == "--selftest-kits") {
+                this.kits_selftest(window, cx);
+                return;
+            }
             if restore && std::env::args().any(|a| a == "--selftest-outline") {
                 this.outline_selftest(window, cx);
                 return;
@@ -1143,8 +1240,23 @@ impl Workspace {
                 // `qstar --live [file.html | folder]`
                 this.start_live(live_target, window, cx);
             }
-            // A terminal is always docked and ready, without taking focus.
-            this.spawn_terminal(None, false, window, cx);
+            // The panel is there from the first frame; the shell starts right
+            // after it, so the window doesn't wait for a process.
+            if Settings::get(cx).terminal_on_startup && this.terminals.is_empty() {
+                this.terminal_starting = true;
+                this.terminal_visible = true;
+                cx.on_next_frame(window, |_, window, cx| {
+                    cx.defer_in(window, |this, window, cx| {
+                        this.terminal_starting = false;
+                        if this.terminals.is_empty() {
+                            let visible = this.terminal_visible;
+                            this.spawn_terminal(None, false, window, cx);
+                            this.terminal_visible = visible;
+                        }
+                        cx.notify();
+                    });
+                });
+            }
             // Benchmark mode: show every open tab once, as if browsing them.
             if restore && std::env::args().any(|a| a == "--bench-tabs") {
                 cx.spawn_in(window, async move |this, cx| {
@@ -1195,7 +1307,8 @@ impl Workspace {
             session.save();
             window.set_window_title(crate::APP_NAME);
         }
-        self.files_index.clear();
+        self.files_index = Rc::default();
+        self._index_task = None;
         if let (Some(r), Some(term)) = (root.as_ref(), self.terminals.first().cloned()) {
             let cd = runner::Shell::LOCAL.cd(r);
             term.update(cx, |t, _| t.run(&cd, true));
@@ -1238,7 +1351,7 @@ impl Workspace {
         self._index_task = Some(cx.spawn(async move |this, cx| {
             let files = task.await;
             let _ = this.update(cx, |this, _| {
-                this.files_index = files;
+                this.files_index = Rc::new(files);
                 this.collab_files_changed();
             });
         }));
@@ -1283,9 +1396,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<EditorState> {
+        let tab = detect_indent(&text, Settings::get(cx).tab_size);
+        self.make_editor_with_tab(text, language, tab, window, cx)
+    }
+
+    fn make_editor_with_tab(
+        &mut self,
+        text: String,
+        language: &str,
+        tab: TabSize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
         let settings = Settings::get(cx).clone();
         let ws = cx.weak_entity();
-        let tab = detect_indent(&text, settings.tab_size);
         let language = language.to_string();
         cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
@@ -1337,6 +1461,9 @@ impl Workspace {
         let cursor = self.observe_cursor(id, editor, window, cx);
         let events = cx.subscribe_in(editor, window, move |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::Change) {
+                if this.active.and_then(|ix| this.buffers.get(ix)).is_some_and(|b| b.id == id) {
+                    this.crumb_task = None;
+                }
                 this.collab_on_change(id, cx);
                 this.ext_on_change(id, window, cx);
                 this.peek_on_change(id, cx);
@@ -1351,7 +1478,7 @@ impl Workspace {
                 if Settings::get(cx).auto_save {
                     this.schedule_auto_save(id, window, cx);
                 }
-                this.schedule_lsp_sync(window, cx);
+                this.schedule_lsp_sync(id, window, cx);
                 this.signature_on_change(id, window, cx);
                 if this.tool == Some(Tool::Preview) {
                     this.refresh_preview(cx);
@@ -1362,24 +1489,26 @@ impl Workspace {
     }
 
     /// Push edited documents to their language servers, debounced.
-    fn schedule_lsp_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sync_pending {
+    fn schedule_lsp_sync(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.sync_pending.queue(id) {
             return;
         }
-        self.sync_pending = true;
         cx.spawn_in(window, async move |this, cx| {
             smol::Timer::after(std::time::Duration::from_millis(250)).await;
             let _ = this.update(cx, |this, cx| {
-                this.sync_pending = false;
-                for b in &this.buffers {
+                // IDs survive tab moves. Closed tabs simply have no match.
+                for b in this.buffers.iter().filter(|b| this.sync_pending.0.contains(&b.id)) {
                     if let (Some(doc), Some(editor)) = (&b.doc, b.editor()) {
                         doc.sync(&editor.read(cx).value());
                     }
                 }
+                let refresh = this.active.and_then(|ix| this.buffers.get(ix))
+                    .is_some_and(|b| this.sync_pending.0.contains(&b.id));
+                this.sync_pending.0.clear();
                 if this.tool == Some(Tool::Inspector) {
                     this.refresh_inspector(cx);
                 }
-                this.refresh_crumbs(cx);
+                if refresh { this.refresh_crumbs(cx); }
             });
         })
         .detach();
@@ -1397,6 +1526,17 @@ impl Workspace {
             return;
         }
         let language = b.language.clone();
+        if lsp::cached(&language).is_none() {
+            let lookup = cx.background_spawn(async move { lsp::resolve(&language) });
+            cx.spawn_in(window, async move |this, cx| {
+                if lookup.await.is_none() { return; }
+                let _ = this.update_in(cx, |this, window, cx| {
+                    // Recheck the root, path, editor and language after the lookup.
+                    this.attach_lsp(id, window, cx);
+                });
+            }).detach();
+            return;
+        }
         let Some((spec, bin)) = lsp::resolve(&language) else { return };
         let extra = if spec.name == "clangd" { self.unreal_clangd_args() } else { Vec::new() };
         match self.lsp.get_mut(spec.name) {
@@ -1404,7 +1544,9 @@ impl Workspace {
                 let client = client.clone();
                 self.open_document(id, client, window, cx);
             }
-            Some(LspEntry::Starting(waiting)) => waiting.push(id),
+            Some(LspEntry::Starting(waiting)) => {
+                if !waiting.contains(&id) { waiting.push(id); }
+            }
             Some(LspEntry::Failed) => {}
             None => {
                 if spec.name == "clangd" {
@@ -1472,9 +1614,10 @@ impl Workspace {
 
     fn open_document(&mut self, id: u64, client: Arc<lsp::LspClient>, window: &mut Window, cx: &mut Context<Self>) {
         let ws = cx.weak_entity();
+        self.unused_servers.retain(|name, _| !matches!(self.lsp.get(name), Some(LspEntry::Ready(c)) if Arc::ptr_eq(c, &client)));
         let Some(b) = self.buffers.iter_mut().find(|b| b.id == id) else { return };
         let (Some(path), Some(editor)) = (b.path.clone(), b.editor().cloned()) else { return };
-        let text = editor.read(cx).value().to_string();
+        let text = editor.read(cx).text().to_string();
         let doc = lsp::Document::open(client, &path, &lsp::language_id(&b.language, &path), &text);
         b.doc = Some(doc.clone());
         if let Some(diags) = self.diagnostics.get(&path) {
@@ -1519,6 +1662,7 @@ impl Workspace {
             cx.notify();
         });
         self.ext_set_completions(id, cx);
+        self.ext_cursor_changed(id, cx);
         if let Some(diags) = self.diagnostics.get(&path).cloned() {
             self.apply_diagnostics(&path, &diags, cx);
         }
@@ -1624,12 +1768,15 @@ impl Workspace {
         let tabs: Vec<PathBuf> = self
             .buffers
             .iter()
-            .filter(|b| matches!(b.kind, BufferKind::Text(_) | BufferKind::Image | BufferKind::Sleeping(_)))
+            .filter(|b| matches!(b.kind, BufferKind::Text(_) | BufferKind::Image | BufferKind::Sleeping(_) | BufferKind::Deferred))
             .filter_map(|b| b.path.clone())
             .filter(|p| p.starts_with(&root))
             .collect();
         let active = self.active_path();
         let mut session = self.session.borrow_mut();
+        if session.tabs.get(&key) == Some(&tabs) && session.active_tab.get(&key) == active.as_ref() {
+            return;
+        }
         session.tabs.insert(key.clone(), tabs);
         match active {
             Some(p) => {
@@ -1647,13 +1794,31 @@ impl Workspace {
         let key = root.to_string_lossy().to_string();
         let tabs = self.session.borrow().tabs.get(&key).cloned().unwrap_or_default();
         let active = self.session.borrow().active_tab.get(&key).cloned();
+        // Construct the tab strip in one pass. A hidden tab needs neither
+        // an editor nor a language-server document until it is displayed.
+        let mut seen = std::collections::HashSet::new();
         for p in tabs.into_iter().filter(|p| p.is_file()) {
-            self.open_path(p, window, cx);
+            let path = p.canon().unwrap_or(p);
+            if !seen.insert(path.clone()) { continue; }
+            let id = self.next_id;
+            self.next_id += 1;
+            self.buffers.push(Buffer {
+                id, pane: 0, language: self.language_of(&path), path: Some(path),
+                results: None, kind: BufferKind::Deferred, dirty: false, tab: TabSize::default(),
+                doc: None, mtime: None, last_shown: std::time::Instant::now(),
+                format: TextFormat::default(), _subscription: None,
+            });
         }
         self.restore_pinned(cx);
-        if let Some(active) = active {
-            if let Some(ix) = self.buffers.iter().position(|b| b.path.as_ref() == Some(&active)) {
+        let chosen = active.and_then(|p| {
+            let path = p.canon().unwrap_or(p);
+            self.buffers.iter().position(|b| b.path.as_ref() == Some(&path))
+        });
+        let candidates = chosen.into_iter().chain((0..self.buffers.len()).rev().filter(|i| Some(*i) != chosen));
+        for ix in candidates {
+            if self.ensure_loaded(ix, window, cx) {
                 self.activate(ix, window, cx);
+                break;
             }
         }
     }
@@ -1701,6 +1866,7 @@ impl Workspace {
         self.push_buffer(
             Buffer {
                 id,
+                results: None,
                 pane: 0,
                 path,
                 kind: BufferKind::Diff(state, title),
@@ -1862,7 +2028,7 @@ impl Workspace {
                 }
                 let Some(b) = this.buffers.iter().find(|b| b.id == id && b.dirty) else { return };
                 let (Some(path), Some(editor)) = (b.path.clone(), b.editor().cloned()) else { return };
-                let text = editor.read(cx).value().to_string();
+                let text = editor.read(cx).text().to_string();
                 this.write_file(id, &path, &text, window, cx);
             });
         })
@@ -1892,7 +2058,7 @@ impl Workspace {
     }
 
     pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let started = std::time::Instant::now();
+        let trace = crate::demand_start();
         let path = path.canon().unwrap_or(path);
         if path.is_dir() {
             self.set_root(Some(path), window, cx);
@@ -1902,13 +2068,18 @@ impl Workspace {
             self.activate(ix, window, cx);
             return;
         }
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
         let id = self.next_id;
         self.next_id += 1;
+        let Some(buffer) = self.load_buffer(id, path, window, cx) else { return };
+        let text = matches!(buffer.kind, BufferKind::Text(_));
+        self.push_buffer(buffer, window, cx);
+        self.finish_open(id, text, window, cx);
+        self.demand_frame = trace.map(|t| ("open-file", t));
+    }
+
+    fn load_buffer(&mut self, id: u64, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Option<Buffer> {
+        let started = std::time::Instant::now();
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
         let language = self.language_of(&path);
         let buffer = if let Some(kind) = crate::viewer::classify(&path) {
             let theme = cx.theme().clone();
@@ -1949,6 +2120,7 @@ impl Workspace {
             .detach();
             Buffer {
                 id,
+                results: None,
                 pane: 0,
                 path: Some(path),
                 kind: BufferKind::Doc(view, kind),
@@ -1965,6 +2137,7 @@ impl Workspace {
         } else if IMAGE_EXTS.contains(&ext.as_str()) {
             Buffer {
                 id,
+                results: None,
                 pane: 0,
                 path: Some(path),
                 kind: BufferKind::Image,
@@ -1986,16 +2159,17 @@ impl Workspace {
                         Notification::error(format!("Can't open {}: {err}", path.display())),
                         cx,
                     );
-                    return;
+                    return None;
                 }
             };
-            let decoded = crate::textfile::decode(&bytes);
-            if decoded.is_none() {
-                let total = bytes.len() as u64;
-                let mut head = bytes;
+            let total = bytes.len() as u64;
+            let decoded = crate::textfile::decode_owned(bytes);
+            if let Err(mut head) = decoded {
                 head.truncate(256 * 1024);
+                head.shrink_to_fit();
                 Buffer {
                     id,
+                    results: None,
                     pane: 0,
                     path: Some(path),
                     kind: BufferKind::Binary(Rc::new(head), total),
@@ -2014,10 +2188,11 @@ impl Workspace {
                 let new_files = crate::textfile::Eol::from_setting(&Settings::get(cx).eol);
                 let format = TextFormat { encoding, eol: crate::textfile::Eol::detect(&text, new_files) };
                 let tab = detect_indent(&text, Settings::get(cx).tab_size);
-                let editor = self.make_editor(text, &language, window, cx);
+                let editor = self.make_editor_with_tab(text, &language, tab, window, cx);
                 let sub = self.subscribe_editor(id, &editor, window, cx);
                 Buffer {
                     id,
+                    results: None,
                     pane: 0,
                     mtime: std::fs::metadata(&path).and_then(|m| m.modified()).ok(),
                     last_shown: std::time::Instant::now(),
@@ -2045,10 +2220,11 @@ impl Workspace {
             },
             started.elapsed().as_secs_f64() * 1000.0
         );
-        let is_text = matches!(buffer.kind, BufferKind::Text(_));
-        self.push_buffer(buffer, window, cx);
+        Some(buffer)
+    }
+
+    fn finish_open(&mut self, id: u64, is_text: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.attach_lsp(id, window, cx);
-        self.save_tabs(cx);
         if is_text {
             self.plugins_hook(id, "open", window, cx);
             self.collab_on_open(id, window, cx);
@@ -2063,6 +2239,7 @@ impl Workspace {
         self.push_buffer(
             Buffer {
                 id,
+                results: None,
                 pane: 0,
                 path: None,
                 kind: BufferKind::Text(editor),
@@ -2096,6 +2273,7 @@ impl Workspace {
         self.push_buffer(
             Buffer {
                 id,
+                results: None,
                 pane: 0,
                 path: Some(path),
                 kind: BufferKind::Text(editor),
@@ -2114,18 +2292,42 @@ impl Workspace {
         );
     }
 
-    pub(super) fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if ix >= self.buffers.len() {
-            return;
-        }
-        if matches!(self.buffers[ix].kind, BufferKind::Sleeping(_)) {
+    // A split can expose a tab without giving it keyboard focus.
+    fn ensure_loaded(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(b) = self.buffers.get(ix) else { return false };
+        if matches!(b.kind, BufferKind::Deferred) {
+            let (id, pane) = (b.id, b.pane);
+            let Some(path) = b.path.clone() else { return false };
+            let Some(mut buffer) = self.load_buffer(id, path, window, cx) else { return false };
+            buffer.pane = pane;
+            let text = matches!(buffer.kind, BufferKind::Text(_));
+            self.buffers[ix] = buffer;
+            self.finish_open(id, text, window, cx);
+        } else if matches!(b.kind, BufferKind::Sleeping(_)) {
             self.wake(ix, window, cx);
         }
+        true
+    }
+
+    pub(super) fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let trace = crate::demand_start().map(|t| {
+            let event = match self.buffers.get(ix).map(|b| &b.kind) {
+                Some(BufferKind::Sleeping(_)) => "wake-tab",
+                Some(BufferKind::Deferred) => "deferred-tab",
+                _ => "activate-tab",
+            };
+            (event, t)
+        });
+        if !self.ensure_loaded(ix, window, cx) { return; }
+        if let Some((_, start)) = trace { crate::demand_elapsed("load-tab", start); }
+        self.demand_frame = trace;
         if let Some(prev) = self.active.and_then(|a| self.buffers.get_mut(a)) {
             prev.last_shown = std::time::Instant::now();
         }
         self.buffers[ix].last_shown = std::time::Instant::now();
         self.active = Some(ix);
+        self.nb_start(window, cx);
+        self.ext_start(cx);
         self.vim_sync_caret(cx);
         let pane = if self.split { self.buffers[ix].pane } else { 0 };
         self.focused_pane = pane;
@@ -2150,6 +2352,7 @@ impl Workspace {
             self.refresh_inspector(cx);
         }
         self.refresh_crumbs(cx);
+        if let Some((_, start)) = trace { crate::demand_elapsed("prepare-tab", start); }
         cx.notify();
     }
 
@@ -2174,12 +2377,14 @@ impl Workspace {
         self.dbg_detach(removed_id, cx);
         self.ext_detach(removed_id);
         let removed = self.buffers.remove(ix);
+        // Keep the index valid even if a deferred neighbour cannot be read.
+        self.active = self.active.filter(|&a| a != ix).map(|a| if a > ix { a - 1 } else { a });
         if let Some(doc) = &removed.doc {
             doc.close();
         }
         self.prune_chrome();
         memory_glue::release_freed_memory_soon(cx);
-        if let (Some(p), BufferKind::Text(_)) = (&removed.path, &removed.kind) {
+        if let (Some(p), BufferKind::Text(_) | BufferKind::Deferred | BufferKind::Sleeping(_)) = (&removed.path, &removed.kind) {
             self.closed.retain(|c| c != p);
             self.closed.push(p.clone());
         }
@@ -2187,7 +2392,9 @@ impl Workspace {
         let pane = removed.pane;
         if self.pane_active[pane] == Some(removed_id) {
             let same: Vec<usize> = (0..self.buffers.len()).filter(|i| self.buffers[*i].pane == pane).collect();
-            let next = same.iter().copied().find(|i| *i >= ix).or(same.last().copied());
+            let next = same.iter().copied().filter(|i| *i >= ix)
+                .chain(same.iter().rev().copied().filter(|i| *i < ix))
+                .find(|&i| self.ensure_loaded(i, window, cx));
             self.pane_active[pane] = next.map(|i| self.buffers[i].id);
         }
         if self.split && !self.buffers.iter().any(|b| b.pane == pane) {
@@ -2253,8 +2460,12 @@ impl Workspace {
     /// Save buffer `ix`. Returns false if it needed a path and the user was
     /// prompted (the save then completes asynchronously).
     pub(super) fn save_buffer(&mut self, ix: usize, format: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let save_start = crate::demand_start();
         let Some(buffer) = self.buffers.get(ix) else { return false };
         let Some(editor) = buffer.editor().cloned() else { return true };
+        if buffer.results.is_some() {
+            return self.save_results(ix, window, cx);
+        }
         let id = buffer.id;
         let Some(path) = buffer.path.clone() else {
             let dir = self.root(cx).unwrap_or_else(|| dirs::home_dir().unwrap_or_default());
@@ -2271,6 +2482,7 @@ impl Workspace {
                             this.buffers[ix].path = Some(path.clone());
                             this.buffers[ix].language = language;
                             this.ext_setup(id, window, cx);
+                            this.refresh_crumbs(cx);
                             this.save_buffer(ix, false, window, cx);
                             this.explorer.update(cx, |e, cx| e.set_active_file(Some(path), cx));
                         }
@@ -2286,9 +2498,9 @@ impl Workspace {
             let s = Settings::get(cx);
             self.ext_save_options(id, s.trim_trailing_whitespace, s.insert_final_newline, cx)
         };
+        let mut text = editor.read(cx).text().to_string();
         if trim || final_nl {
-            let current = editor.read(cx).value().to_string();
-            let edits = editing::tidy_edits(&current, trim, final_nl);
+            let edits = editing::tidy_edits(&text, trim, final_nl);
             if !edits.is_empty() {
                 editor.update(cx, |e, cx| {
                     // Keep the cursor/selection where it was relative to the text.
@@ -2298,9 +2510,9 @@ impl Workspace {
                     let end = editing::shift_offset(sel.end, &edits);
                     e.set_selected_range(start..end, cx);
                 });
+                text = editor.read(cx).text().to_string();
             }
         }
-        let text = editor.read(cx).value().to_string();
         let format_on_save = Settings::get(cx).format_on_save;
         if (format || format_on_save) && formatter::can_format(&path) {
             let path2 = path.clone();
@@ -2327,7 +2539,7 @@ impl Workspace {
                                 );
                             }
                             this.format_error = Some(err);
-                            editor.read(cx).value().to_string()
+                            editor.read(cx).text().to_string()
                         }
                     };
                     if result_ok {
@@ -2339,14 +2551,16 @@ impl Workspace {
             .detach();
             return true;
         }
+        if let Some(start) = save_start { crate::demand_elapsed("prepare-save", start); }
         self.write_file(id, &path, &text, window, cx);
         true
     }
 
     fn write_file(&mut self, id: u64, path: &Path, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let write_start = crate::demand_start();
         // Written back in the file's own encoding and line endings.
         let format = self.buffers.iter().find(|b| b.id == id).map(|b| b.format).unwrap_or_default();
-        let bytes = match format.encoding.encode(&format.eol.apply(text)) {
+        let bytes = match format.encoding.save_bytes(format.eol, text) {
             Ok(bytes) => bytes,
             Err(ch) => {
                 window.push_notification(
@@ -2360,6 +2574,7 @@ impl Workspace {
         let before = self.history_before(path, format.encoding, cx);
         match std::fs::write(path, &bytes) {
             Ok(()) => {
+                if let Some(start) = write_start { crate::demand_elapsed("write-file", start); }
                 if let Some(b) = self.buffers.iter_mut().find(|b| b.id == id) {
                     b.dirty = false;
                     b.mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
@@ -2396,6 +2611,22 @@ impl Workspace {
 
     /// Release the editor of saved tabs that haven't been shown for a while.
     fn sleep_idle_tabs(&mut self, cx: &mut Context<Self>) {
+        // Keep servers warm across short tab switches. Only retire a client
+        // when this map holds the sole reference (no documents or requests).
+        let now = std::time::Instant::now();
+        self.unused_servers.retain(|name, _| self.lsp.contains_key(name));
+        self.lsp.retain(|name, entry| {
+            if matches!(entry, LspEntry::Ready(client) if Arc::strong_count(client) == 1) {
+                let since = self.unused_servers.entry(*name).or_insert(now);
+                if now.duration_since(*since).as_secs() >= 60 {
+                    self.unused_servers.remove(name);
+                    return false;
+                }
+            } else {
+                self.unused_servers.remove(name);
+            }
+            true
+        });
         let settings = Settings::get(cx);
         if !settings.sleep_inactive_tabs {
             return;
@@ -2509,6 +2740,7 @@ impl Workspace {
         self.push_buffer(
             Buffer {
                 id,
+                results: None,
                 pane: 0,
                 path: None,
                 kind: BufferKind::Settings(view),
@@ -2559,13 +2791,11 @@ impl Workspace {
         let b = &self.buffers[ix];
         let Some(editor) = b.editor() else { return EditorContext::default() };
         let state = editor.read(cx);
-        let content: String = state.value().to_string();
-        let content = if content.len() > 200_000 {
-            content.chars().take(200_000).collect()
-        } else {
-            content
-        };
+        let text = state.text();
+        let content: String = text.chars().take(200_000).collect();
         EditorContext {
+            result_id: b.results.as_ref().filter(|_| text.len() <= 200_000).map(|_| b.id),
+            propose: false,
             file_name: Some(b.title()),
             language: Some(b.language.clone()),
             content: Some(content),
@@ -2577,6 +2807,7 @@ impl Workspace {
 
     /// A new terminal; on an SSH host or in a dev container it opens a shell there.
     fn new_terminal(&mut self, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Entity<TerminalView> {
+        self.bottom_tab = BottomTab::Terminal;
         let t = self.spawn_terminal(cwd, true, window, cx);
         if let Some(line) = self.remote_shell_line() {
             t.update(cx, |t, _| t.run(&line, false));
@@ -2591,8 +2822,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<TerminalView> {
-        let cwd = cwd.or_else(|| self.root(cx));
-        let term = cx.new(|cx| TerminalView::new(cwd, window, cx));
+        self.spawn_local_terminal(cwd.or_else(|| self.root(cx)), focus, None, window, cx)
+    }
+
+    // Setup always runs locally and outside the open project, including in SSH windows.
+    fn spawn_local_terminal(&mut self, cwd: Option<PathBuf>, focus: bool, setup: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Entity<TerminalView> {
+        let term = cx.new(|cx| TerminalView::new(cwd, setup, window, cx));
         let sub = cx.subscribe_in(&term, window, |this, term, event, window, cx| match event {
             TerminalEvent::Exited => {
                 if let Some(ix) = this.terminals.iter().position(|t| t == term) {
@@ -2696,7 +2931,9 @@ impl Workspace {
             self.runner_terminal = None;
         }
         if self.terminals.is_empty() {
-            self.terminal_visible = false;
+            if self.bottom_tab == BottomTab::Terminal {
+                self.terminal_visible = false;
+            }
             self.active_terminal = 0;
             if let Some(editor) = self.active_editor() {
                 editor.update(cx, |e, cx| e.focus(window, cx));
@@ -2708,6 +2945,8 @@ impl Workspace {
     }
 
     fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.demand_frame = crate::demand_start().map(|t| (if self.terminals.is_empty() { "first-terminal" } else { "toggle-terminal" }, t));
+        self.bottom_tab = BottomTab::Terminal;
         if self.terminals.is_empty() {
             self.new_terminal(None, window, cx);
             return;
@@ -2742,71 +2981,169 @@ impl Workspace {
         }
         let settings = Settings::get(cx).clone();
         // On an SSH server or in a container the command is for its shell,
-        // with the file's path there.
+        // with the file's path there; here, for the project the file is in.
+        let root = self.root(cx).filter(|r| path.starts_with(r));
         let planned = match self.remote_run_path(&path) {
-            Some(there) => runner::plan_remote(&path, &there, &settings.runner_executor_map),
-            None => runner::plan(&path, &settings.runner_executor_map),
+            Some(there) => runner::plan_remote(&path, &there, &settings.runner_executor_map)
+                .map(|plan| runner::Planned { plan, dir: None, tool: None, prepare: None }),
+            None => runner::plan_here(&path, root.as_deref(), &settings.runner_executor_map),
         };
-        let command = match planned {
-            Some(runner::RunPlan::Live) => return self.start_live(Some(path), window, cx),
-            Some(runner::RunPlan::Preview) => {
+        let Some(planned) = planned else {
+            let what = if ext.is_empty() { "this file".to_string() } else { format!(".{ext} files") };
+            window.push_notification(
+                Notification::info(format!(
+                    "QStar doesn't know how to run {what} yet. Add a command under \"runner_executor_map\" in settings.json, or give the file a #! line."
+                ))
+                .title("Run")
+                .id::<RunNotice>(),
+                cx,
+            );
+            return;
+        };
+        let command = match planned.plan {
+            runner::RunPlan::Live => return self.start_live(Some(path), window, cx),
+            runner::RunPlan::Preview => {
                 if self.tool != Some(Tool::Preview) {
                     self.show_tool(Tool::Preview, window, cx);
                 }
                 return;
             }
-            Some(runner::RunPlan::OpenExternally) => {
+            runner::RunPlan::OpenExternally => {
                 let _ = open::that(&path);
                 return;
             }
-            Some(runner::RunPlan::Command(c)) => c,
-            None => {
-                let what = if ext.is_empty() { "this file".to_string() } else { format!(".{ext} files") };
-                window.push_notification(
-                    Notification::info(format!(
-                        "QStar doesn't know how to run {what} yet. Add a command under \"runner_executor_map\" in settings.json, or give the file a #! line."
-                    ))
-                    .title("Run")
-                    .id::<RunNotice>(),
-                    cx,
-                );
-                return;
-            }
+            runner::RunPlan::Command(c) => c,
         };
         if self.remote_run(&path, &command, window, cx) {
             return;
         }
-        if let Some(missing) = runner::missing_tool(&path, &settings.runner_executor_map, crate::formatter::find_tool) {
-            let install = missing.install;
-            let ws = cx.weak_entity();
-            let mut note = Notification::warning(if install.is_empty() {
-                format!("{} isn't installed.", missing.tool)
-            } else {
-                format!("{} isn't installed. Install it with: {install}", missing.tool)
-            })
-            .title("Can't run yet")
-            .id::<RunNotice>();
-            if !install.is_empty() {
-                note = note.action(move |_, _, _| {
-                    let ws = ws.clone();
-                    Button::new("run-install").small().primary().label("Install").on_click(move |_, window, cx| {
-                        if let Some(ws) = ws.upgrade() {
-                            ws.update(cx, |this, cx| {
-                                let t = this.new_terminal(None, window, cx);
-                                t.update(cx, |t, _| t.run(install, false));
-                            });
-                        }
-                    })
-                });
-            }
-            window.push_notification(note, cx);
-            return;
+        let cwd = planned.dir.or(root).or_else(|| path.parent().map(Path::to_path_buf));
+        let prepare = planned.prepare;
+        self.with_tool(planned.tool, path, window, cx, move |this, window, cx| match prepare {
+            Some(prepare) if !this.packages_skipped.contains(&prepare.command) => this.offer_packages(prepare, cwd, command, window, cx),
+            _ => this.run_in_runner_terminal(cwd, command, window, cx),
+        });
+    }
+
+    /// Do `then` if `tool` is installed, else say how to get it. `path` is
+    /// the file it's for. One that seems missing is looked for afresh first:
+    /// it may have been installed a moment ago.
+    pub(super) fn with_tool(
+        &mut self,
+        tool: Option<&'static str>,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let Some(tool) = tool else { return then(self, window, cx) };
+        if runner::missing_tool(tool, &path, crate::formatter::find_tool).is_none() {
+            return then(self, window, cx);
         }
-        let cwd = self
-            .root(cx)
-            .filter(|r| path.starts_with(r))
-            .or_else(|| path.parent().map(Path::to_path_buf));
-        self.run_in_runner_terminal(cwd, command, window, cx);
+        let look = cx.background_spawn(async move {
+            crate::util::forget_tools();
+            runner::missing_tool(tool, &path, crate::formatter::find_tool)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let missing = look.await;
+            let _ = this.update_in(cx, |this, window, cx| match missing {
+                Some(missing) => match crate::kits::for_tool(missing.tool).filter(|k| {
+                    // With npm there, pnpm and yarn are one small install.
+                    let npm = matches!(missing.tool, "pnpm" | "yarn") && crate::formatter::find_tool("npm").is_some() && (!crate::util::MAC || crate::formatter::find_tool("brew").is_some());
+                    !npm && !k.installed()
+                }) {
+                    Some(kit) => this.offer_kit(kit, Some(Box::new(then)), window, cx),
+                    None => this.tool_missing(missing, window, cx),
+                },
+                None => {
+                    this.tools_changed(window, cx);
+                    then(this, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Something was installed: open terminals don't know it, and language
+    /// servers that were missing or failed may start now.
+    pub(super) fn tools_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.runner_terminal = None;
+        self.lsp.retain(|_, entry| !matches!(entry, LspEntry::Failed));
+        let ids: Vec<u64> = self.buffers.iter().filter(|b| b.doc.is_none()).map(|b| b.id).collect();
+        for id in ids {
+            self.attach_lsp(id, window, cx);
+        }
+    }
+
+    fn tool_missing(&mut self, missing: runner::MissingTool, window: &mut Window, cx: &mut Context<Self>) {
+        let runner::MissingTool { tool, install } = missing;
+        // A Mac has no Homebrew until someone installs it.
+        let no_brew = install.starts_with("brew ") && crate::formatter::find_tool("brew").is_none();
+        let page = if no_brew { runner::download_page("brew") } else { runner::download_page(tool).filter(|_| install.is_empty()) };
+        let text = if no_brew {
+            format!("{tool} isn't installed. It comes with Homebrew ({install}), which isn't on this Mac yet.")
+        } else if install.is_empty() {
+            format!("{tool} isn't installed.")
+        } else {
+            format!("{tool} isn't installed. Install it with: {install}")
+        };
+        let ws = cx.weak_entity();
+        let mut note = Notification::warning(text).title("Can't run yet").id::<RunNotice>();
+        if let Some(page) = page {
+            let label = if no_brew { "Get Homebrew" } else { "Open Download Page" };
+            note = note.action(move |_, _, _| Button::new("run-install").small().primary().label(label).on_click(move |_, _, cx| cx.open_url(page)));
+        } else if !install.is_empty() {
+            note = note.action(move |_, _, _| {
+                let ws = ws.clone();
+                Button::new("run-install").small().primary().label("Install").on_click(move |_, window, cx| {
+                    let _ = ws.update(cx, |this, cx| {
+                        // The next Run opens a terminal that knows the new tool.
+                        this.runner_terminal = None;
+                        let t = this.new_terminal(None, window, cx);
+                        t.update(cx, |t, _| t.run(install, false));
+                    });
+                })
+            });
+        }
+        window.push_notification(note, cx);
+    }
+
+    /// The project lists packages that aren't there: get them and run, or
+    /// run without them.
+    fn offer_packages(&mut self, prepare: crate::project::Prepare, cwd: Option<PathBuf>, command: String, window: &mut Window, cx: &mut Context<Self>) {
+        let ws = cx.weak_entity();
+        let install_line = prepare.command.clone();
+        let run = move |line: String, window: &mut Window, cx: &mut App| {
+            window.close_dialog(cx);
+            let _ = ws.update(cx, |this, cx| {
+                if line != install_line {
+                    this.packages_skipped.insert(install_line.clone());
+                }
+                this.run_in_runner_terminal(cwd.clone(), line, window, cx)
+            });
+        };
+        let run = Rc::new(run);
+        window.open_alert_dialog(cx, move |dialog, _, _| {
+            let (enter, install, plain) = (run.clone(), run.clone(), run.clone());
+            let (line, line2, alone) = (prepare.command.clone(), prepare.command.clone(), command.clone());
+            dialog
+                .title("Install this project's packages?")
+                .description(format!("It needs {}, which aren't installed yet. They are downloaded from the internet into the project's own folder.", prepare.what))
+                .close_button(true)
+                .on_ok(move |_, window, cx| {
+                    enter(line.clone(), window, cx);
+                    false
+                })
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(Button::new("packages-skip").label("Run Without Them").on_click(move |_, window, cx| plain(alone.clone(), window, cx)))
+                        .child(div().flex_1())
+                        .child(Button::new("packages-cancel").label("Cancel").on_click(|_, window, cx| window.close_dialog(cx)))
+                        .child(Button::new("packages-install").primary().label("Install and Run").on_click(move |_, window, cx| install(line2.clone(), window, cx))),
+                )
+        });
     }
 
     /// Run `command` in `cwd` in Run's terminal (made if needed), keeping
@@ -2820,6 +3157,7 @@ impl Workspace {
             Some(tix) => {
                 self.active_terminal = tix;
                 self.terminal_visible = true;
+                self.bottom_tab = BottomTab::Terminal;
                 self.terminals[tix].clone()
             }
             None => {
@@ -2863,6 +3201,12 @@ impl Workspace {
                         let ws = cx.weak_entity();
                         let ai = cx.new(|cx| {
                             let mut panel = AiPanel::new(window, cx);
+                            let target = ws.clone();
+                            panel.set_stage(move |id, original, answer, window, cx| {
+                                if let Some(ws) = target.upgrade() {
+                                    ws.update(cx, |ws, cx| ws.stage_proposal(id, original, answer, window, cx));
+                                }
+                            });
                             panel.set_context_source(move |cx| {
                                 ws.upgrade()
                                     .map(|w| w.read(cx).editor_context(cx))
@@ -3037,6 +3381,9 @@ impl Workspace {
             ("Terminal: Toggle", Some("cmd-j"), Box::new(ToggleTerminal)),
             ("Terminal: New", Some("ctrl-shift-`"), Box::new(NewTerminal)),
             ("Terminal: Split Terminal", Some("cmd-\\"), Box::new(SplitTerminal)),
+            ("Search: Edit Results in One Tab", None, Box::new(EditSearchResults)),
+            ("Problems: Edit in One Tab", None, Box::new(EditProblems)),
+            ("Results: Jump to Source", Some("alt-enter"), Box::new(JumpToResultSource)),
             ("Find in Files", Some("cmd-shift-f"), Box::new(FindInFiles)),
             ("Go to Line", Some("ctrl-g"), Box::new(GoToLine)),
             ("Go to File", Some("cmd-p"), Box::new(QuickOpen)),
@@ -3080,6 +3427,8 @@ impl Workspace {
         }
         c.push(("AI: Set Up Assistant (Claude, ChatGPT, Gemini)", None, Box::new(SetupAi)));
         c.push(("New Window", Some("cmd-shift-n"), Box::new(NewWindow)));
+        c.push(("Setup: Set Up Languages…", None, Box::new(SetUpLanguages)));
+        c.push(("Setup: Review Development Tools", None, Box::new(ReviewDevelopmentTools)));
         c.push(("Shell Command: Install 'qstar' Command in PATH", None, Box::new(InstallShellCommand)));
         c.push(("Shell Command: Uninstall 'qstar' Command from PATH", None, Box::new(UninstallShellCommand)));
         c.extend(ext_glue::commands());
@@ -3124,14 +3473,18 @@ impl Workspace {
 
     fn open_palette(&mut self, initial: &str, window: &mut Window, cx: &mut Context<Self>) {
         let root = self.root(cx);
+        self.demand_frame = crate::demand_start().map(|t| ("palette", t));
         let files = self.files_index.clone();
         let aliases = self.folder_aliases(cx);
         let commands = self.commands(cx);
         let symbols = self
             .active
             .and_then(|ix| self.buffers.get(ix))
-            .and_then(|b| b.editor().map(|e| symbols::extract(&e.read(cx).value(), &b.language)))
-            .unwrap_or_default();
+            .and_then(|b| {
+                let snapshot = b.editor()?.read(cx).text().clone();
+                let language = b.language.clone();
+                Some(Box::new(move || symbols::extract(&snapshot.to_string(), &language)) as crate::palette::SymbolLoader)
+            });
         let pending = if initial == "!task" { self.prompt_items.take() } else { None };
         if pending.is_none() {
             self.prompt_answer = None;
@@ -3177,9 +3530,16 @@ impl Workspace {
                         return;
                     }
                     this.close_palette(window, cx);
-                    let t = this.new_terminal(None, window, cx);
-                    t.update(cx, |t, _| t.run(&command, false));
-                    this.bottom_tab = BottomTab::Terminal;
+                    // A task's first word is its program, unless it's more
+                    // than a plain name (a path, a `cd`, a quoted word).
+                    let tool = command.split(' ').next().map(crate::util::intern).filter(|t| runner::install_hint(t).is_some());
+                    let tool = tool.filter(|_| this.remote_shell_line().is_none());
+                    let path = this.root(cx).unwrap_or_default();
+                    this.with_tool(tool, path, window, cx, move |this, window, cx| {
+                        let t = this.new_terminal(None, window, cx);
+                        t.update(cx, |t, _| t.run(&command, false));
+                        this.bottom_tab = BottomTab::Terminal;
+                    });
                 }
                 PaletteEvent::Submit(text) => {
                     let text = text.clone();
@@ -3308,7 +3668,6 @@ impl Workspace {
             .active
             .and_then(|ix| self.buffers.get(ix))
             .is_some_and(|b| matches!(b.kind, BufferKind::Settings(_)));
-        let recent: Vec<PathBuf> = self.session.borrow().recent.iter().filter(|p| p.is_dir()).take(8).cloned().collect();
 
         let tool = |id: &'static str, icon: Lucide, active: bool, tip: &'static str| {
             Button::new(id).ghost().small().icon(icon).selected(active).tooltip(tip)
@@ -3356,7 +3715,11 @@ impl Workspace {
                                     )
                                     .child(gpui_kit::component::Icon::new(IconName::ChevronDown).size(px(11.)).text_color(theme.muted_foreground)),
                             )
-                            .dropdown_menu(move |mut menu, _, _| {
+                            .dropdown_menu(move |mut menu, _, cx| {
+                                // Looked up as the menu opens: a folder can be
+                                // on a disk that takes long to answer.
+                                let recent = ws.read(cx).session.borrow().recent.clone();
+                                let recent: Vec<PathBuf> = recent.into_iter().filter(|p| p.is_dir()).take(8).collect();
                                 for path in &recent {
                                     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                                     let p = path.clone();
@@ -3841,7 +4204,7 @@ impl Workspace {
             BufferKind::Text(_) => self.editor_pane(buffer.id, cx).into_any_element(),
 
             BufferKind::Settings(view) => view.clone().into_any_element(),
-            BufferKind::Sleeping(_) => div().into_any_element(),
+            BufferKind::Sleeping(_) | BufferKind::Deferred => div().into_any_element(),
             BufferKind::Doc(view, kind) => {
                 let kind = *kind;
                 let path = buffer.path.clone();
@@ -4042,8 +4405,11 @@ impl Workspace {
                     .h(px(32.))
                     .px_1p5()
                     .gap_1()
-                    .child(panel_tab("ptab-term", "Terminal", BottomTab::Terminal).on_click(cx.listener(|this, _, _, cx| {
+                    .child(panel_tab("ptab-term", "Terminal", BottomTab::Terminal).on_click(cx.listener(|this, _, window, cx| {
                         this.bottom_tab = BottomTab::Terminal;
+                        if this.terminals.is_empty() {
+                            this.new_terminal(None, window, cx);
+                        }
                         cx.notify();
                     })))
                     .child(
@@ -4186,7 +4552,7 @@ impl Workspace {
             .active
             .and_then(|ix| self.buffers.get(ix))
             .filter(|b| b.language == "markdown")
-            .and_then(|b| b.editor().map(|e| (b.id, SharedString::from(e.read(cx).value().to_string()))));
+            .and_then(|b| b.editor().map(|e| (b.id, e.read(cx).value())));
         cx.notify();
     }
 
@@ -4204,20 +4570,50 @@ impl Workspace {
 
     /// Recompute the breadcrumbs' symbols for the active file (on tab switch
     /// and after edits settle).
-    fn refresh_crumbs(&mut self, cx: &mut Context<Self>) {
-        let on = Settings::get(cx).breadcrumbs;
-        self.crumbs = self.active.and_then(|ix| self.buffers.get(ix)).filter(|_| on).and_then(|b| {
-            let text = b.editor()?.read(cx).value();
-            let syms = symbols::extract(&text, &b.language);
+    pub(super) fn refresh_crumbs(&mut self, cx: &mut Context<Self>) {
+        self.crumb_task = None;
+        let active = self.active.and_then(|ix| self.buffers.get(ix));
+        let Some((b, editor)) = active.filter(|_| Settings::get(cx).breadcrumbs)
+            .and_then(|b| Some((b, b.editor()?))) else {
+            self.crumbs = None;
+            return;
+        };
+        let (id, path, lang) = (b.id, b.path.clone(), b.language.clone());
+        // A Rope clone shares its backing storage. Flatten it off the UI
+        // thread for large files, and cancel the receiver on edits/switches.
+        let rope = editor.read(cx).text().clone();
+        let small = rope.len() < 32 * 1024;
+        let compute = move || {
+            let text = rope.to_string();
+            let syms = symbols::extract(&text, &lang);
             let ends = symbols::ends(&text, &syms);
-            let tests = b.path.as_deref().map(|p| crate::testing::find(&text, &b.language, p)).unwrap_or_default();
-            Some((b.id, syms, ends, tests))
-        });
+            let tests = path.as_deref().map(|p| crate::testing::find(&text, &lang, p)).unwrap_or_default();
+            (id, syms, ends, tests)
+        };
+        if small {
+            self.crumbs = Some(compute());
+            self.redraw_line_view(id, cx);
+            return;
+        }
+        if self.crumbs.as_ref().is_some_and(|c| c.0 != id) { self.crumbs = None; }
+        let scan = cx.background_spawn(async move { compute() });
+        self.crumb_task = Some(cx.spawn(async move |this, cx| {
+            let result = scan.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.active.and_then(|ix| this.buffers.get(ix)).is_some_and(|b| b.id == id)
+                    && Settings::get(cx).breadcrumbs && this.crumbs.as_ref() != Some(&result)
+                {
+                    // Keep the full index for later cursor moves.
+                    this.crumbs = Some(result);
+                    this.redraw_line_view(id, cx);
+                }
+            });
+        }));
     }
 
     /// Above the editor: the file's folders (each opens Go to File in that
     /// folder), its name and the symbols around the cursor (Go to Symbol).
-    pub(super) fn render_crumbs(&self, ix: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_crumbs(&self, ix: usize, workspace: &WeakEntity<Self>, cx: &App) -> Option<AnyElement> {
         if !Settings::get(cx).breadcrumbs {
             return None;
         }
@@ -4250,6 +4646,13 @@ impl Workspace {
             ),
             _ => (Vec::new(), None),
         };
+        type Click = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
+        let on_click = |click: Click| {
+            let workspace = workspace.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let _ = workspace.update(cx, |this, cx| click(this, window, cx));
+            }
+        };
         let sep = || gpui_kit::component::Icon::new(IconName::ChevronRight).size(px(11.)).text_color(theme.muted_foreground.opacity(0.5));
         let crumb = |id: SharedString, label: String, strong: bool| {
             div()
@@ -4275,13 +4678,14 @@ impl Workspace {
                 row = row.child(div().px_1().whitespace_nowrap().text_color(theme.muted_foreground).child(name.clone()));
             } else if i < dirs {
                 let folder = parts[..=i].join("/");
-                row = row.child(crumb(SharedString::from(format!("crumb-dir-{i}")), name.clone(), false).on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_palette(&format!("{folder}/"), window, cx)
-                })));
+                let workspace = workspace.clone();
+                row = row.child(crumb(SharedString::from(format!("crumb-dir-{i}")), name.clone(), false).on_click(move |_, window, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.open_palette(&format!("{folder}/"), window, cx));
+                }));
             } else {
                 row = row.child(
                     crumb("crumb-file".into(), name.clone(), around.is_empty())
-                        .on_click(cx.listener(|this, _, window, cx| this.open_palette("@", window, cx))),
+                        .on_click(on_click(|this, window, cx| this.open_palette("@", window, cx))),
                 );
             }
         }
@@ -4290,7 +4694,7 @@ impl Workspace {
             let name = s.name.trim_start_matches('#').trim().to_string();
             row = row.child(sep()).child(
                 crumb(SharedString::from(format!("crumb-sym-{i}")), name, i + 1 == last)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_palette("@", window, cx))),
+                    .on_click(on_click(|this, window, cx| this.open_palette("@", window, cx))),
             );
         }
         if let Some(name) = test {
@@ -4302,7 +4706,7 @@ impl Workspace {
                     .icon(Lucide::Play)
                     .label("Run test")
                     .tooltip(format!("Run {name}  {key}"))
-                    .on_click(cx.listener(|this, _, window, cx| this.run_tests(false, window, cx))),
+                    .on_click(on_click(|this, window, cx| this.run_tests(false, window, cx))),
             );
         }
         Some(row.into_any_element())
@@ -4497,11 +4901,17 @@ impl Workspace {
                 .p_3()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child(if servers.is_empty() {
-                    "No problems. Install a language server (rust-analyzer, pyright, typescript-language-server, gopls, clangd…) to see errors and warnings here.".to_string()
-                } else {
-                    format!("No problems detected ({})", servers.join(", "))
+                .child(match self.kit_to_offer() {
+                    Some(kit) => format!("QStar isn't checking this file: {} isn't set up on {}.", kit.name, crate::util::THIS_COMPUTER),
+                    None if servers.is_empty() => "Errors and warnings show here once a file with a language server is open.".to_string(),
+                    None => format!("No problems detected ({})", servers.join(", ")),
                 })
+                .children(self.kit_to_offer().map(|kit| {
+                    div().mt_2().child(
+                        Button::new("problems-kit").small().primary().label(format!("Set Up {}", kit.name))
+                            .on_click(cx.listener(move |this, _, window, cx| this.offer_kit(kit, None, window, cx))),
+                    )
+                }))
                 .into_any_element();
         }
         div()
@@ -4509,6 +4919,8 @@ impl Workspace {
             .size_full()
             .overflow_y_scroll()
             .py_1()
+            .child(Button::new("edit-problems").small().ghost().label("Edit in one tab")
+                .on_click(cx.listener(|this, _, window, cx| this.edit_problems(window, cx))))
             .children(problems.iter().map(|(path, diags)| {
                 let rel = root
                     .as_ref()
@@ -4624,6 +5036,18 @@ impl Workspace {
                     .into_any_element(),
             );
         }
+        if let Some((label, offer)) = self.kit_status() {
+            right.push(
+                item("sb-kit", label.clone())
+                    .child(gpui_kit::component::Icon::new(Lucide::Download).size(px(11.)))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, window, cx| match offer {
+                        Some(kit) => this.offer_kit(kit, None, window, cx),
+                        None => this.show_languages(window, cx),
+                    }))
+                    .into_any_element(),
+            );
+        }
         for (id, label, icon, action) in self.remote_status().into_iter().chain(self.collab_status()) {
             right.push(
                 item(id, if label.is_empty() { "Connection".to_string() } else { label.to_string() })
@@ -4684,7 +5108,7 @@ impl Workspace {
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(files_glue::ChangeLanguageMode), cx))
                         .into_any_element(),
                 );
-                if let Some((spec, _)) = lsp::resolve(&b.language).filter(|_| b.path.is_some()) {
+                if let Some((spec, _)) = lsp::cached(&b.language).flatten().filter(|_| b.path.is_some()) {
                     let state = match self.lsp.get(spec.name) {
                         Some(LspEntry::Ready(_)) if b.doc.is_some() => Some((spec.name.to_string(), theme.muted_foreground)),
                         Some(LspEntry::Starting(_)) => Some((format!("{} starting…", spec.name), theme.muted_foreground)),
@@ -4857,8 +5281,17 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::trace_startup("workspace drawing");
+        self.builds += 1;
         self.nav_track_stored();
         self.prune_editor_panes();
+        self.note_line_views();
+        if self.active.is_none() {
+            self.notebooks.stop_listening();
+            self.cursor_idle = None;
+        }
+        self.ext_sync_todos(cx);
+        let show_bottom = self.terminal_visible && (self.bottom_tab != BottomTab::Terminal || self.terminal_starting || !self.terminals.is_empty());
         let frame_started = std::time::Instant::now();
         self.sync_doc_views(cx);
         let theme = cx.theme().clone();
@@ -4888,8 +5321,8 @@ impl Render for Workspace {
                             resizable_panel()
                                 .size(px(260.))
                                 .size_range(px(80.)..px(1200.))
-                                .visible(self.terminal_visible && !self.terminals.is_empty())
-                                .child(self.render_terminal_panel(cx)),
+                                .visible(show_bottom)
+                                .when(show_bottom, |panel| panel.child(self.render_terminal_panel(cx))),
                         ),
                 ),
             )
@@ -4901,7 +5334,7 @@ impl Render for Workspace {
                     .size(px(260.))
                     .size_range(px(180.)..px(560.))
                     .visible(sidebar)
-                    .child(self.render_sidebar(cx)),
+                    .when(sidebar, |panel| panel.child(self.render_sidebar(cx))),
             )
             .child(
                 resizable_panel().size_range(px(240.)..Pixels::MAX).child(card),
@@ -4911,7 +5344,7 @@ impl Render for Workspace {
                     .size(px(480.))
                     .size_range(px(300.)..px(1600.))
                     .visible(tool_open)
-                    .child(self.render_tool_panel(cx)),
+                    .when(tool_open, |panel| panel.child(self.render_tool_panel(cx))),
             );
 
         let palette = self.palette.clone().map(|p| {
@@ -4927,6 +5360,11 @@ impl Render for Workspace {
             )
             .with_priority(10)
         });
+        // Report after building this view, on the next frame callback.
+        // This includes the draw boundary, not physical display scan-out.
+        if let Some((event, start)) = self.demand_frame.take() {
+            window.on_next_frame(move |_, _| crate::demand_elapsed(event, start));
+        }
         let built = frame_started.elapsed();
         if built.as_micros() > 4000 {
             log::warn!("slow frame build: {:.1}ms", built.as_secs_f64() * 1000.0);
@@ -4973,6 +5411,8 @@ impl Render for Workspace {
             .bg(tint)
             .text_color(theme.foreground)
             .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.open_folder_dialog(window, cx)))
+            .on_action(cx.listener(|this, _: &ReviewDevelopmentTools, window, cx| this.review_tools(false, window, cx)))
+            .on_action(cx.listener(|this, _: &SetUpLanguages, window, cx| this.show_languages(window, cx)))
             .on_action(cx.listener(|_, _: &InstallShellCommand, window, cx| {
                 // The admin prompt (if needed) blocks; run it off the UI thread.
                 let task = cx.background_spawn(async move { crate::cli::install() });
@@ -5021,7 +5461,7 @@ impl Render for Workspace {
                     .buffers
                     .iter()
                     .enumerate()
-                    .filter(|(_, b)| b.dirty && b.path.is_some())
+                    .filter(|(_, b)| b.dirty && (b.path.is_some() || b.results.is_some()))
                     .map(|(i, _)| i)
                     .collect();
                 for ix in dirty {
@@ -5057,6 +5497,11 @@ impl Render for Workspace {
                 this.sidebar_mode = SidebarMode::Files;
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &EditSearchResults, window, cx| this.edit_search_results(window, cx)))
+            .on_action(cx.listener(|this, _: &EditProblems, window, cx| this.edit_problems(window, cx)))
+            .on_action(cx.listener(|this, _: &JumpToResultSource, window, cx| {
+                if !this.jump_to_result(window, cx) { cx.propagate(); }
+            }))
             .on_action(cx.listener(|this, _: &FindInFiles, window, cx| {
                 this.sidebar_visible = true;
                 this.sidebar_mode = SidebarMode::Search;
@@ -5071,6 +5516,7 @@ impl Render for Workspace {
                     this.new_terminal(None, window, cx);
                 }
                 this.terminal_visible = true;
+                this.bottom_tab = BottomTab::Terminal;
                 let term = this.terminals[this.active_terminal].clone();
                 term.update(cx, |t, cx| t.open_find(window, cx));
                 cx.notify();
@@ -5100,6 +5546,8 @@ impl Render for Workspace {
                     let can = this.buffers[ix].path.as_ref().is_some_and(|p| formatter::can_format(p));
                     if can {
                         this.save_buffer(ix, true, window, cx);
+                    } else if let Some(kit) = crate::kits::for_language(&this.buffers[ix].language).filter(|k| k.formats() && !k.installed()) {
+                        this.offer_kit(kit, None, window, cx);
                     } else {
                         let hint = this.buffers[ix]
                             .path
@@ -5197,15 +5645,13 @@ impl Render for Workspace {
                 this.git.update(cx, |g, cx| g.refresh(cx));
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &ShowProblems, window, cx| {
-                if this.terminals.is_empty() {
-                    this.spawn_terminal(None, false, window, cx);
-                }
+            .on_action(cx.listener(|this, _: &ShowProblems, _, cx| {
                 this.terminal_visible = true;
                 this.bottom_tab = BottomTab::Problems;
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &RestartLanguageServers, window, cx| {
+                crate::lsp::forget_servers();
                 this.lsp.clear();
                 this.diagnostics.clear();
                 for b in this.buffers.iter_mut() {

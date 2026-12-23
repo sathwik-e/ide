@@ -11,10 +11,10 @@ use crate::{
     vim::{Act, Ctx, Mode, Outcome, Vim},
 };
 
-actions!(vim_mode, [ToggleVimMode]);
+actions!(vim_mode, [ToggleVimMode, ToggleHelixMode]);
 
 pub fn commands() -> Vec<(&'static str, Option<&'static str>, Box<dyn Action>)> {
-    vec![("Vim: Toggle Vim Mode", None, Box::new(ToggleVimMode))]
+    vec![("Vim: Toggle Vim Mode", None, Box::new(ToggleVimMode)), ("Helix: Toggle Selection Mode (Preview)", None, Box::new(ToggleHelixMode))]
 }
 
 #[derive(Default)]
@@ -23,6 +23,7 @@ pub struct VimState {
     sub: Option<Subscription>,
     /// The editor the block caret was last drawn in.
     shown_in: Option<u64>,
+    helix: bool,
 }
 
 struct VimNotice;
@@ -52,13 +53,19 @@ impl Workspace {
     pub(super) fn vim_actions(&self, root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         root.on_action(cx.listener(|this, _: &ToggleVimMode, window, cx| {
             let on = !Settings::get(cx).vim_mode;
-            Settings::update(cx, |s| s.vim_mode = on);
+            Settings::update(cx, |s| { s.vim_mode = on; s.helix_mode = false; });
             this.vim.vim.reset();
             this.vim_sync_caret(cx);
             window.push_notification(
                 Notification::info(if on { "Vim mode on: Esc for Normal mode, i to type" } else { "Vim mode off" }).id::<VimNotice>(),
                 cx,
             );
+        })).on_action(cx.listener(|this, _: &ToggleHelixMode, window, cx| {
+            let on = !Settings::get(cx).helix_mode;
+            Settings::update(cx, |s| { s.helix_mode = on; s.vim_mode = false; });
+            this.vim.vim.reset();
+            this.vim_sync_caret(cx);
+            window.push_notification(Notification::info(if on { "Helix preview on · w selects a word, d deletes, i inserts" } else { "Helix preview off" }).id::<VimNotice>(), cx);
         }))
     }
 
@@ -82,7 +89,12 @@ impl Workspace {
     /// Draw the block caret in Normal and Visual modes, the bar in Insert
     /// mode or with Vim off.
     pub(super) fn vim_sync_caret(&mut self, cx: &mut Context<Self>) {
-        let on = Settings::get(cx).vim_mode;
+        let helix = Settings::get(cx).helix_mode;
+        if helix != self.vim.helix {
+            self.vim.helix = helix;
+            self.vim.vim.reset();
+        }
+        let on = Settings::get(cx).vim_mode || helix;
         let block = on && self.vim.vim.mode != Mode::Insert;
         let active = self.active.and_then(|ix| self.buffers.get(ix)).map(|b| b.id);
         // The editor that had it, if another is in front now.
@@ -93,11 +105,8 @@ impl Workspace {
         }
         if !on {
             self.vim.vim.reset();
-            for b in &self.buffers {
-                if let Some(e) = b.editor() {
-                    e.update(cx, |e, cx| e.set_block_cursor(false, cx));
-                }
-            }
+            // Only the active and previously active editor can have a block caret.
+            self.vim.shown_in = None;
         }
         if let Some(b) = self.active.and_then(|ix| self.buffers.get(ix))
             && let Some(e) = b.editor().cloned()
@@ -118,15 +127,18 @@ impl Workspace {
 
     /// The status bar's mode label, when Vim mode is on.
     pub(super) fn vim_status(&self, cx: &App) -> Option<String> {
-        if !Settings::get(cx).vim_mode || self.active_editor().is_none() {
+        if !(Settings::get(cx).vim_mode || Settings::get(cx).helix_mode) || self.active_editor().is_none() {
             return None;
         }
         let pending = self.vim.vim.pending();
-        Some(if pending.is_empty() { self.vim.vim.mode.label().to_string() } else { format!("{}  {pending}", self.vim.vim.mode.label()) })
+        let prefix = if Settings::get(cx).helix_mode { "HX " } else { "" };
+        let label = self.vim.vim.mode.label();
+        Some(if pending.is_empty() { format!("{prefix}{label}") } else { format!("{prefix}{label}  {pending}") })
     }
 
     fn vim_key(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
-        if !Settings::get(cx).vim_mode {
+        let helix = Settings::get(cx).helix_mode;
+        if !Settings::get(cx).vim_mode && !helix {
             return;
         }
         let Some(editor) = self.active_editor() else { return };
@@ -156,14 +168,20 @@ impl Workspace {
             .unwrap_or_else(|| "    ".into());
         let ctx = Ctx {
             indent,
-            clipboard: cx.read_from_clipboard().and_then(|c| c.text()),
+            clipboard: if matches!(tok.as_str(), "p" | "P" | "R") {
+                cx.read_from_clipboard().and_then(|c| c.text())
+            } else { None },
             half_page: 15,
         };
-        let (text, cursor) = {
+        let (text, cursor, selection) = {
             let e = editor.read(cx);
-            (e.value().to_string(), e.cursor())
+            (e.text().to_string(), e.cursor(), e.selected_range())
         };
-        let out = self.vim.vim.key(&tok, &text, cursor, &ctx);
+        let out = if helix {
+            self.vim.vim.helix_key(&tok, &text, cursor, selection, &ctx)
+        } else {
+            self.vim.vim.key(&tok, &text, cursor, &ctx)
+        };
         if out.consumed {
             cx.stop_propagation();
         }
@@ -197,13 +215,13 @@ impl Workspace {
             // Show the selection with the caret on Vim's end of it.
             let c = self.vim.vim.visual_cursor();
             editor.update(cx, |e, cx| {
-                let len = e.value().len();
+                let len = e.text().len();
                 let (s, t) = (sel.start.min(len), sel.end.min(len));
-                if c < s + 1 && c <= sel.start { e.set_selected_range(t..s, cx) } else { e.set_selected_range(s..t, cx) }
+                e.set_selected_range_with_direction(s..t, c <= s, cx);
             });
         } else if let Some(c) = out.cursor {
             editor.update(cx, |e, cx| {
-                let c = c.min(e.value().len());
+                let c = c.min(e.text().len());
                 e.set_selected_range(c..c, cx);
             });
         }
@@ -302,9 +320,10 @@ impl Workspace {
         let dir = base.canon().unwrap();
         std::fs::write(dir.join("a.py"), SRC).unwrap();
         let was_on = Settings::get(cx).vim_mode;
+        let was_helix = Settings::get(cx).helix_mode;
         // The yank below goes to the system clipboard: put it back after.
         let clipboard = cx.read_from_clipboard();
-        Settings::update(cx, |s| s.vim_mode = true);
+        Settings::update(cx, |s| { s.vim_mode = true; s.helix_mode = false; });
         self.set_root(Some(dir.clone()), window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let mut report: Vec<(bool, String)> = Vec::new();
@@ -450,7 +469,7 @@ impl Workspace {
             out.push_str(&format!("{} passed, {failed} failed\n", report.len() - failed));
             let _ = std::fs::write(std::env::temp_dir().join("qstar-vim-report.txt"), out);
             let _ = this.update_in(cx, |w, _, cx| {
-                Settings::update(cx, |s| s.vim_mode = was_on);
+                Settings::update(cx, |s| { s.vim_mode = was_on; s.helix_mode = was_helix; });
                 if let Some(c) = clipboard {
                     cx.write_to_clipboard(c);
                 }

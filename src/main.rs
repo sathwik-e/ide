@@ -8,6 +8,7 @@ mod ai_inline;
 mod assets;
 mod browser;
 mod carry;
+mod multibuffer;
 mod cli;
 mod dap;
 mod debug;
@@ -16,6 +17,7 @@ mod compare;
 mod editing;
 mod emmet;
 mod keybindings;
+mod kits;
 mod vim;
 mod minimap;
 mod notebook;
@@ -26,6 +28,10 @@ mod history;
 mod i18n;
 mod explorer;
 mod ext;
+#[cfg(test)]
+mod fold_scan_tests;
+#[cfg(all(test, unix))]
+mod kits_real_tests;
 mod find;
 mod formatter;
 mod git;
@@ -41,6 +47,8 @@ mod opener;
 mod package;
 mod palette;
 mod plugins;
+mod project;
+mod gallery;
 mod remote;
 mod devcontainer;
 mod collab;
@@ -62,6 +70,7 @@ mod term_links;
 mod textfile;
 mod testing;
 mod themes;
+mod tool_setup;
 mod tour;
 mod util;
 mod viewer;
@@ -95,8 +104,8 @@ fn parse_hex(hex: &str) -> Option<Hsla> {
 
 /// Apply the theme, accent and editor font from settings.
 pub fn apply_theme(settings: &Settings, cx: &mut App) {
-    themes::register_all(settings, cx);
-    let registry = ThemeRegistry::global(cx).themes().clone();
+    themes::register_selected(settings, cx);
+    let registry = ThemeRegistry::global(cx).themes();
     let config = registry
         .get(&SharedString::from(settings.theme.clone()))
         .or_else(|| registry.get(&SharedString::from("Orion")))
@@ -138,7 +147,32 @@ pub fn apply_theme(settings: &Settings, cx: &mut App) {
 /// When `main()` started (for `qstar --bench`).
 pub static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
+/// `QSTAR_TRACE_STARTUP=1`: print the time (seconds since 1970) at each
+/// step of starting, to find what makes a launch slow.
+pub(crate) fn trace_startup(step: &str) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("QSTAR_TRACE_STARTUP").is_some()) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        eprintln!("{:.4} startup: {step}", now.as_secs_f64());
+        if let Some(start) = STARTED.get() {
+            log::info!("startup {step} {:.3} ms", start.elapsed().as_secs_f64() * 1000.);
+        }
+    }
+}
+
+/// Opt-in measurements, without file names or buffer contents.
+pub(crate) fn demand_start() -> Option<std::time::Instant> {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    ENABLED.get_or_init(|| std::env::var_os("QSTAR_TRACE_DEMAND").is_some()).then(std::time::Instant::now)
+}
+
+pub(crate) fn demand_elapsed(event: &'static str, start: std::time::Instant) {
+    let elapsed = start.elapsed();
+    log::info!("demand {event} {:.3} ms under_100={}", elapsed.as_secs_f64() * 1000., elapsed < std::time::Duration::from_millis(100));
+}
+
 fn main() {
+    trace_startup("main");
     let _ = STARTED.set(std::time::Instant::now());
     // `QStar --version` (the `qstar -v` command and the updater ask).
     if std::env::args().nth(1).as_deref() == Some("--version") {
@@ -192,6 +226,14 @@ fn main() {
     }
     logger.init();
 
+    // Overlap settings I/O with platform, font and GPUI initialisation.
+    // Join before applying any settings so the first frame uses the right
+    // palette, type size, locale and user preferences.
+    // Load the tab/window manifest on the same worker. Neither file depends
+    // on the graphics context, and keeping one worker bounds startup I/O.
+    let read_profile = || (Settings::load(), settings::Session::load());
+    let preferences = std::thread::Builder::new().name("settings".into()).spawn(read_profile);
+
     // Files macOS asks us to open (Finder, Dock, `open -a`) arrive here,
     // possibly before the window exists; they're queued and delivered.
     let incoming = opener::Incoming::default();
@@ -203,9 +245,11 @@ fn main() {
         }
         if !testing {
             let wake = wake_tx.clone();
-            instance::listen(&Settings::dir(), incoming.clone(), move || {
+            if let Err(error) = instance::listen(&Settings::dir(), incoming.clone(), move || {
                 let _ = wake.try_send(());
-            });
+            }) {
+                log::warn!("instance handoff unavailable: {error}");
+            }
         }
     }
     #[cfg(windows)]
@@ -234,8 +278,11 @@ fn main() {
             opener::deliver(cx);
         }
     });
+    trace_startup("app created");
     app.run(move |cx| {
+            trace_startup("app running");
             gpui_kit::init(cx);
+            trace_startup("gpui-kit ready");
             #[cfg(target_os = "macos")]
             set_dock_icon_if_unbundled();
             cx.set_global(incoming.clone());
@@ -256,8 +303,17 @@ fn main() {
                 log::warn!("failed to load bundled fonts: {err}");
             }
 
-            let settings = Settings::load();
+            trace_startup("fonts added");
+            let (settings, session) = match preferences {
+                Ok(worker) => worker.join().unwrap_or_else(|error| std::panic::resume_unwind(error)),
+                Err(_) => read_profile(),
+            };
+            if !cx.has_global::<settings::SharedSession>() {
+                cx.set_global(settings::SharedSession(std::rc::Rc::new(std::cell::RefCell::new(session))));
+            }
+            trace_startup("settings loaded");
             apply_theme(&settings, cx);
+            trace_startup("settings and theme");
             i18n::set(&settings.language);
             cx.set_global(settings);
             // A new interface language redraws the menus and every window.
@@ -304,8 +360,10 @@ fn main() {
                 async {}
             })
             .detach();
+            trace_startup("keys and menus");
             crate::util::activate_app(cx);
             restore_windows(cx);
+            trace_startup("windows opened");
             if std::env::args().any(|a| a == "--selftest-restore") {
                 selftest_restore(cx);
             }
@@ -428,8 +486,10 @@ fn open_window_at(start: workspace::Start, saved_bounds: Option<WindowBounds>, c
         options.icon = linux_window_icon();
     }
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
+        trace_startup("window created");
         window.set_window_title(APP_NAME);
         let ws = cx.new(|cx| Workspace::new(start, window, cx));
+        trace_startup("workspace created");
         let focus = ws.focus_handle(cx);
         window.defer(cx, move |window, cx| focus.focus(window, cx));
         ws

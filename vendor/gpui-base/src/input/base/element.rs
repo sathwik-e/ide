@@ -3207,6 +3207,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 .flatten();
         };
 
+        let mut next_range = None;
         let mut styles = Vec::with_capacity(visible_buffer_lines.len());
         // Byte ranges of the flushed line groups; the composed styles are
         // clipped to these at the end so the resulting runs cover exactly the
@@ -3270,6 +3271,26 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             flush_range(start_line, line, false, &mut styles);
         }
 
+        // QStar patch: paging or scrolling evenly, so the lines of the next
+        // frame are known. Match them once this one is on screen.
+        if let [first, .., last] = *visible_buffer_lines {
+            let (before, step) = state.paging.get();
+            let moved = first as isize - before as isize;
+            if moved != 0 {
+                state.paging.set((first, moved));
+                let next = (first as isize + moved, last as isize + moved);
+                let whole = last - first + 1 == visible_buffer_lines.len();
+                if moved == step && whole && next.0 >= 0 && (next.1 as usize) < text.lines_len()
+                    && let LayoutMode::CodeEditor { highlighter, .. } = &state.mode
+                {
+                    let range = text.line_start_offset(next.0 as usize)
+                        ..text.line_start_offset(next.1 as usize + 1);
+                    let highlighter = Rc::downgrade(highlighter);
+                    next_range = Some((highlighter, range));
+                }
+            }
+        }
+
         let diagnostic_styles: Vec<_> = diagnostics
             .range(visible_byte_range.clone())
             .map(|entry| {
@@ -3315,6 +3336,18 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         // shift every later run boundary (see `layout_lines`). Clip the
         // composed styles back to the groups.
         styles = clip_styles_to_ranges(styles, &group_ranges);
+
+        if let Some((highlighter, range)) = next_range {
+            cx.spawn(async move |_| {
+                if let Some(highlighter) = highlighter.upgrade()
+                    && let Ok(highlighter) = highlighter.try_borrow()
+                    && let Some(highlighter) = highlighter.as_ref()
+                {
+                    highlighter.prepare(&range);
+                }
+            })
+            .detach();
+        }
 
         Some(styles)
     }
@@ -4236,6 +4269,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 });
             state.last_layout = Some(last_layout.clone());
             state.last_bounds = Some(bounds);
+            M::laid_out(state, window, cx);
             state.last_cursor = Some(state.cursor());
             state.set_input_bounds(input_bounds, cx);
             state.last_selected_range = Some(selected_range);

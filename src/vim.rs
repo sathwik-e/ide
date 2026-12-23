@@ -8,6 +8,9 @@
 
 use std::ops::Range;
 
+#[path = "helix.rs"]
+mod helix;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Normal,

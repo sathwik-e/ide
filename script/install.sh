@@ -167,3 +167,8 @@ case ":$PATH:" in
   *":$BIN:"*) ;;
   *) say "The qstar command works in new terminals after you log out and back in (~/.local/bin isn't on PATH yet)." ;;
 esac
+
+# The review is also shown on first launch for headless or unattended installs.
+if [ -t 1 ] && [ -z "${CI:-}" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  "$DEST/qstar" --review-tools </dev/null >/dev/null 2>&1 &
+fi

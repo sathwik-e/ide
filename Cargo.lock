@@ -5,8 +5,6 @@ version = 4
 [[package]]
 name = "accesskit"
 version = "0.24.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3b7f7f85a7e5f68090000ed7622545829afd484d210358702ae4cb97dd0c320"
 dependencies = [
  "enumn",
  "uuid",
@@ -2772,6 +2770,7 @@ dependencies = [
  "instant",
  "itertools 0.13.0",
  "jiff",
+ "log",
  "lsp-types",
  "markdown",
  "markup5ever_rcdom",
@@ -2967,8 +2966,6 @@ dependencies = [
 [[package]]
 name = "gpui-fast-apple"
 version = "0.1.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3688b6fbeaf1c0d06f7f1aad62a9f8014d65f83e9f88f47ff5fbd3d08a2657a2"
 dependencies = [
  "anyhow",
  "async-task",
@@ -3052,8 +3049,6 @@ dependencies = [
 [[package]]
 name = "gpui-fast-macos"
 version = "0.1.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fdd942d0efb252055a70d7ee8117e28e4327a58997b41899c8fac6ce46e757e4"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -6684,14 +6679,17 @@ dependencies = [
  "quick-xml",
  "regex",
  "ring",
+ "ropey",
  "rust-embed",
  "serde",
  "serde_json",
  "similar",
  "smol",
  "sys-locale",
+ "tempfile",
  "tiny_http",
  "trash",
+ "tree-sitter",
  "ureq",
  "yrs",
  "zip",

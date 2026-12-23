@@ -81,6 +81,9 @@ impl Workspace {
     /// Back up tabs edited since last time; drop backups of tabs that are
     /// saved or closed now.
     pub(super) fn recovery_tick(&mut self, cx: &mut Context<Self>) {
+        if self.recovery.changed.is_empty() && self.recovery.written.is_empty() {
+            return;
+        }
         let root = self.root(cx);
         let dirty: HashSet<u64> = self.buffers.iter().filter(|b| b.dirty && b.editor().is_some()).map(|b| b.id).collect();
         let window = self.recovery.window;
@@ -96,7 +99,7 @@ impl Workspace {
             }
             let Some(b) = self.buffers.iter().find(|b| b.id == id) else { continue };
             let Some(editor) = b.editor() else { continue };
-            let text = editor.read(cx).value();
+            let text = editor.read(cx).text();
             if text.len() > recovery::MAX_BYTES {
                 continue;
             }

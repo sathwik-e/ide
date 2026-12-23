@@ -72,7 +72,7 @@ Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\QStar\command"; 
 [Run]
 ; The `qstar` command (qstar.cmd in WindowsApps, which is on PATH).
 Filename: "{app}\QStar.exe"; Parameters: "--install-shell-command"; Flags: runhidden waituntilterminated
-Filename: "{app}\QStar.exe"; Description: "Open QStar"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\QStar.exe"; Parameters: "--review-tools"; Description: "Open QStar and review development tools"; Flags: postinstall nowait skipifsilent
 
 [UninstallDelete]
 Type: files; Name: "{localappdata}\Microsoft\WindowsApps\qstar.cmd"

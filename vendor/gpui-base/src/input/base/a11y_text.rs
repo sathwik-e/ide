@@ -13,7 +13,69 @@
 //! never described with another text's geometry; the next frame brings them. A multi-line
 //! editor gets one run per line (a line keeps its line break), without character positions:
 //! its layout covers only the visible, possibly wrapped, lines.
+#[path = "line_runs.rs"]
+mod line_runs;
 use super::{InputBaseState, kind::InputModeKind};
+use gpui::SharedString;
+use std::rc::Rc;
+
+#[derive(Clone)]
+pub(super) struct LineCache {
+    source: ropey::Rope,
+    text: SharedString,
+    index: Rc<line_runs::Lines>,
+}
+
+impl LineCache {
+    // Ropey guarantees different contents never have the same instance.
+    // Misses only cost a fresh flatten, even after undo or replacement.
+    pub(super) fn snapshot(&self, source: &ropey::Rope) -> Option<SharedString> {
+        ropey::extra::esoterica::ropes_are_instances(&self.source, source)
+            .then(|| self.text.clone())
+    }
+}
+
+pub(super) enum EditorRuns {
+    General(A11yTextRuns),
+    Lines(LineCache, (usize, usize)),
+}
+
+fn trace_start(len: usize) -> Option<std::time::Instant> {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    (len >= 65536 && *ENABLED.get_or_init(|| std::env::var_os("QSTAR_TRACE_DEMAND").is_some()))
+        .then(std::time::Instant::now)
+}
+
+fn trace_end(event: &str, start: Option<std::time::Instant>) {
+    if let Some(start) = start {
+        log::info!("demand {event} {:.3} ms", start.elapsed().as_secs_f64() * 1000.);
+    }
+}
+
+impl EditorRuns {
+    pub(super) fn push(self, builder: &mut gpui::A11ySubtreeBuilder) {
+        let Self::Lines(cache, (anchor, focus)) = self else {
+            if let Self::General(runs) = self { runs.push(builder); }
+            return;
+        };
+        let timer = trace_start(cache.text.len());
+        let lines = cache.index;
+        // Keep the same IDs, roles, text, words and selection as the general path.
+        let position = |byte| {
+            let (row, character_index) = lines.position(byte);
+            accesskit::TextPosition {
+                node: builder.synthetic_node_id(("text-run", row)),
+                character_index,
+            }
+        };
+        let selection = accesskit::TextSelection { anchor: position(anchor), focus: position(focus) };
+        for row in 0..lines.len() {
+            builder.push_child(builder.synthetic_node_id(("text-run", row)), lines.node(row).clone());
+        }
+        builder.parent_node().set_text_selection(selection);
+        trace_end("access-children", timer);
+    }
+}
 use gpui::{Bounds, Pixels, Window, accesskit};
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -23,10 +85,11 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// `text` is the field's text already copied for its value, so a large document is
     /// copied once per frame, not once for the value and again for the runs.
     pub(super) fn accessibility_text_runs(
-        &self,
-        text: Option<&str>,
+        &mut self,
+        text: Option<&SharedString>,
         window: &Window,
-    ) -> Option<A11yTextRuns> {
+    ) -> Option<EditorRuns> {
+        let old = self.accessible_lines.take();
         let accessibility = self.accessibility.as_ref()?;
         if !window.is_a11y_active() || !accessibility.value_exposed() || self.masked {
             return None;
@@ -38,6 +101,25 @@ impl<M: InputModeKind> InputBaseState<M> {
         } else {
             (range.start, range.end)
         };
+        // Keep one bounded snapshot per active editor. Never retain hidden or
+        // masked text. Geometry for single-line inputs stays on the original path.
+        if self.is_multi_line() && text.len() >= 4096 {
+            let timer = trace_start(text.len());
+            let index = if let Some(previous) = old.as_ref().filter(|p| p.text == *text) {
+                Some(previous.index.clone())
+            } else {
+                let prior = old.as_ref().map(|p| (p.text.as_ref(), &*p.index));
+                line_runs::Lines::build(text, prior).map(Rc::new)
+            };
+            trace_end("access-index", timer);
+            if let Some(index) = index {
+                let cache = LineCache { source: self.text().clone(), text: text.clone(), index };
+                if text.len() <= 1024 * 1024 && cache.index.len() <= 32768 {
+                    self.accessible_lines = Some(cache.clone());
+                }
+                return Some(EditorRuns::Lines(cache, selection));
+            }
+        }
         // The previous frame's layout describes this text only while its one line has
         // exactly this text's length.
         let has_layout = !self.is_multi_line()
@@ -48,7 +130,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             });
         A11yTextRuns::capture(text, Some(selection), window.scale_factor(), |bytes| {
             has_layout.then(|| self.range_to_bounds(&bytes)).flatten()
-        })
+        }).map(EditorRuns::General)
     }
 }
 
@@ -314,6 +396,28 @@ mod tests {
         let ids: Vec<_> = (0..runs.runs.len() as u64).map(accesskit::NodeId).collect();
         let p = position(&runs.runs, &ids, index);
         (p.node.0 as usize, p.character_index)
+    }
+
+    #[test]
+    fn an_unchanged_rope_reuses_the_value_but_an_edit_invalidates_it() {
+        // Match the multi-line cache threshold. Short SharedStrings
+        // store their bytes inline and have no backing allocation to share.
+        let input = "a\n🏎️\n".repeat(512);
+        assert!(input.len() >= 4096);
+        let mut rope = ropey::Rope::from(input.as_str());
+        let text = SharedString::new(rope.to_string());
+        let cache = LineCache {
+            source: rope.clone(),
+            index: Rc::new(line_runs::Lines::build(&text, None).unwrap()),
+            text: text.clone(),
+        };
+        let again = cache.snapshot(&rope).unwrap();
+        assert_eq!(again.as_ptr(), text.as_ptr());
+        rope.remove(..1);
+        rope.insert(0, "b");
+        assert_eq!(rope.len(), text.len());
+        assert!(cache.snapshot(&rope).is_none());
+        assert!(cache.snapshot(&ropey::Rope::from("c\n🏎️\n")).is_none());
     }
 
     #[test]

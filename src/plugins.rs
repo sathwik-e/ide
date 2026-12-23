@@ -265,6 +265,9 @@ pub fn parse_output(stdout: &str) -> Result<Vec<Action>, String> {
 
 /// Run one shell line with `request` on stdin. Blocking: call it off the UI thread.
 pub fn invoke(plugin: &Plugin, run: &str, request: &Request) -> Result<Vec<Action>, String> {
+    if let Some(tool) = run.strip_prefix("qstar-local:") {
+        return crate::gallery::run(tool, request);
+    }
     invoke_with(plugin, run, request, TIMEOUT)
 }
 

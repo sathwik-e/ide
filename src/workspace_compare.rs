@@ -197,6 +197,9 @@ impl Workspace {
         if !Settings::get(cx).local_history {
             return;
         }
+        // The history writer rejects oversized versions. Preserve a smaller
+        // pre-save version when this edit crosses the retention limit.
+        if before.is_none() && text.len() > history::MAX_FILE_SIZE { return; }
         history::record_later(history::root(), path.to_path_buf(), before, text.to_string(), "Saved");
     }
 

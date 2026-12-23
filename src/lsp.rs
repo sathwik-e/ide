@@ -51,8 +51,10 @@ fn candidates(language: &str) -> &'static [ServerSpec] {
         spec("jedi", "jedi-language-server", &[]),
     ];
     const TS: &[ServerSpec] = &[
-        spec("typescript", "typescript-language-server", &["--stdio"]),
+        // It brings the TypeScript it was made for; typescript-language-server
+        // needs one with tsserver, which TypeScript 7 no longer has.
         spec("vtsls", "vtsls", &["--stdio"]),
+        spec("typescript", "typescript-language-server", &["--stdio"]),
     ];
     const GO: &[ServerSpec] = &[spec("gopls", "gopls", &[])];
     const C: &[ServerSpec] = &[spec("clangd", "clangd", &[])];
@@ -116,7 +118,8 @@ pub fn language_id(language: &str, path: &Path) -> String {
 
 fn find_on_path(bin: &str) -> Option<PathBuf> {
     for candidate in crate::util::path_candidates(bin) {
-        if candidate.is_file() {
+        // A kit's servers run on the kit's own runtime: see `kits::server`.
+        if candidate.is_file() && !crate::util::is_apple_stand_in(&candidate) && !candidate.starts_with(crate::kits::root()) {
             // rustup installs a rust-analyzer proxy even when the component
             // isn't installed; make sure it actually runs.
             if bin == "rust-analyzer" {
@@ -136,7 +139,7 @@ fn find_on_path(bin: &str) -> Option<PathBuf> {
         }
     }
     // Xcode ships clangd and sourcekit-lsp.
-    if matches!(bin, "clangd" | "sourcekit-lsp") {
+    if matches!(bin, "clangd" | "sourcekit-lsp") && crate::util::MAC && crate::util::apple_tools() {
         let out = crate::util::cmd("/usr/bin/xcrun").args(["--find", bin]).output().ok()?;
         if out.status.success() {
             let p = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
@@ -148,20 +151,33 @@ fn find_on_path(bin: &str) -> Option<PathBuf> {
     None
 }
 
-/// The first installed server for `language`, with its resolved binary.
-pub fn resolve(language: &str) -> Option<(&'static ServerSpec, PathBuf)> {
-    // Cached: the status line asks every frame, and finding a server means
-    // scanning PATH (and, for rust-analyzer, running it). A stale answer is
-    // still given at once and refreshed on a background thread, so the UI
-    // never waits on that more than the first time.
-    struct Entry {
-        at: std::time::Instant,
-        found: Option<(&'static ServerSpec, PathBuf)>,
-        refreshing: bool,
+type Resolved = (&'static ServerSpec, PathBuf);
+struct Entry {
+    at: std::time::Instant,
+    found: Option<Resolved>,
+    refreshing: bool,
+}
+static CACHE: std::sync::OnceLock<Mutex<HashMap<String, Entry>>> = std::sync::OnceLock::new();
+
+/// A cache miss and a known missing server are different. Never run a
+/// command or access PATH while drawing the status bar.
+pub fn cached(language: &str) -> Option<Option<Resolved>> {
+    if candidates(language).is_empty() {
+        return Some(None);
     }
-    static CACHE: std::sync::OnceLock<Mutex<HashMap<String, Entry>>> = std::sync::OnceLock::new();
+    CACHE.get()?.lock().ok()?.get(language).map(|e| e.found.clone())
+}
+
+/// The first installed server for this language. Cold calls may run a
+/// toolchain executable, so workspace attachment calls this on a worker.
+pub fn resolve(language: &str) -> Option<Resolved> {
     fn look(language: &str) -> Option<(&'static ServerSpec, PathBuf)> {
-        candidates(language).iter().find_map(|s| find_on_path(s.command).map(|p| (s, p)))
+        let yours = candidates(language).iter().find_map(|s| find_on_path(s.command).map(|p| (s, p)));
+        yours.or_else(|| candidates(language).iter().find_map(|s| crate::kits::server(s.name).map(|(p, _)| (s, p)))).or_else(|| {
+            // The Java debugger's language server also completes.
+            let java = crate::java_debug::launcher().and_then(|_| crate::java_debug::find_java(crate::java_debug::MIN_JAVA));
+            java.filter(|_| language == "java").map(|java| (&candidates(language)[0], java))
+        })
     }
     let cache = CACHE.get_or_init(Default::default);
     if let Ok(mut map) = cache.lock()
@@ -184,6 +200,13 @@ pub fn resolve(language: &str) -> Option<(&'static ServerSpec, PathBuf)> {
         map.insert(language.to_string(), Entry { at: std::time::Instant::now(), found: found.clone(), refreshing: false });
     }
     found
+}
+
+/// See [`crate::util::forget_tools`].
+pub fn forget_servers() {
+    if let Some(mut map) = CACHE.get().and_then(|c| c.lock().ok()) {
+        map.clear();
+    }
 }
 
 pub fn path_to_uri(path: &Path) -> String {
@@ -255,6 +278,9 @@ pub enum ServerEvent {
     /// The server asked QStar to change files (`workspace/applyEdit`),
     /// usually while running a quick fix's command.
     ApplyEdit(WorkspaceEdit),
+    /// The server would give other colors (`colors`) or type hints now, say
+    /// because it finished loading the project or another file changed.
+    Refresh { client: std::sync::Weak<LspClient>, colors: bool },
 }
 
 type Pending = Arc<Mutex<HashMap<u64, smol::channel::Sender<Result<Value, String>>>>>;
@@ -268,6 +294,9 @@ pub struct LspClient {
     child: Mutex<Child>,
     /// What the server said it can do, in its initialize answer.
     pub caps: std::sync::OnceLock<Value>,
+    /// The server says it is still loading the project (rust-analyzer's
+    /// `serverStatus`): until then "nothing" may only mean "not yet".
+    pub loading: std::sync::atomic::AtomicBool,
 }
 
 impl Drop for LspClient {
@@ -285,11 +314,29 @@ fn write_message(w: &mut impl Write, value: &Value) -> std::io::Result<()> {
     w.flush()
 }
 
+/// What a server gets when it asks for the settings in `section`. QStar has
+/// none, which is `null`; but the CSS and HTML servers read on inside it, and
+/// then report no errors at all.
+fn setting(server: &str, section: &str) -> Value {
+    match (server, section) {
+        ("html", "js/ts") => json!({ "implicitProjectConfig": {} }),
+        ("css" | "html", _) => json!({}),
+        _ => Value::Null,
+    }
+}
+
 /// Largest message a language server may send (diagnostics and semantic
 /// tokens for huge files stay far below this).
 const MAX_MESSAGE: usize = 128 * 1024 * 1024;
 
 impl LspClient {
+    /// The server takes changes as edits to ranges (`TextDocumentSyncKind`
+    /// 2) rather than the whole text each time.
+    pub fn incremental_sync(&self) -> bool {
+        let Some(sync) = self.caps.get().and_then(|c| c.get("textDocumentSync")) else { return false };
+        sync.as_u64().or_else(|| sync.get("change").and_then(Value::as_u64)) == Some(2)
+    }
+
     /// Start a server and complete the initialize handshake. Blocking: run
     /// it on a background thread. `extra_args` follow the spec's own (an
     /// Unreal project's clangd flags, say).
@@ -312,14 +359,32 @@ impl LspClient {
         init_options: Value,
         events: smol::channel::Sender<ServerEvent>,
     ) -> Result<Arc<Self>> {
-        let mut child = crate::util::cmd(bin)
+        let mut command = crate::util::cmd(bin);
+        // A kit's server is a script for its runtime.
+        let lead = if spec.name == "jdtls" && bin.file_stem().is_some_and(|n| n == "java") {
+            crate::java_debug::launcher().map(|l| crate::java_debug::server_args(&l, root, "-editor")).unwrap_or_default()
+        } else {
+            crate::kits::server(spec.name).filter(|(program, _)| program == bin).map(|(_, args)| args).unwrap_or_default()
+        };
+        command
+            .args(lead)
             .args(spec.args)
             .args(extra_args)
             .current_dir(root)
             .env("PATH", crate::util::login_path())
+            .envs(crate::kits::env())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        // macOS's allocator can favor memory over a little time, as it does on
+        // iPhones. rust-analyzer then needs half the memory (180 MB instead of
+        // 360 MB with a 12,000-line file open) for 3% more processor time.
+        // Only for language servers, and never over the user's own setting.
+        #[cfg(target_os = "macos")]
+        if std::env::var_os("MallocSpaceEfficient").is_none() {
+            command.env("MallocSpaceEfficient", "1");
+        }
+        let mut child = command
             .spawn()
             .map_err(|e| anyhow!("{}: {e}", spec.command))?;
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;
@@ -333,6 +398,7 @@ impl LspClient {
             pending: pending.clone(),
             child: Mutex::new(child),
             caps: std::sync::OnceLock::new(),
+            loading: Default::default(),
         });
 
         // Reader: route responses to waiters, answer server requests,
@@ -401,8 +467,8 @@ impl LspClient {
                             // Server → client request: reply so it doesn't stall.
                             let result = match method {
                                 "workspace/configuration" => {
-                                    let n = msg.pointer("/params/items").and_then(|i| i.as_array()).map_or(1, |a| a.len());
-                                    Value::Array(vec![Value::Null; n])
+                                    let items = msg.pointer("/params/items").and_then(Value::as_array);
+                                    items.map_or(json!([null]), |i| i.iter().map(|i| setting(spec.name, i["section"].as_str().unwrap_or_default())).collect())
                                 }
                                 "workspace/applyEdit" => {
                                     let edit = msg
@@ -412,12 +478,22 @@ impl LspClient {
                                     let sent = edit.is_some_and(|e| events.try_send(ServerEvent::ApplyEdit(e)).is_ok());
                                     json!({ "applied": sent })
                                 }
+                                "workspace/semanticTokens/refresh" | "workspace/inlayHint/refresh" => {
+                                    let colors = method == "workspace/semanticTokens/refresh";
+                                    let _ = events.try_send(ServerEvent::Refresh { client: weak.clone(), colors });
+                                    Value::Null
+                                }
                                 _ => Value::Null,
                             };
                             if let Some(client) = weak.upgrade() {
                                 if let Ok(mut w) = client.stdin.lock() {
                                     let _ = write_message(&mut *w, &json!({"jsonrpc": "2.0", "id": id, "result": result}));
                                 }
+                            }
+                        }
+                        (Some("experimental/serverStatus"), None) => {
+                            if let (Some(client), Some(ready)) = (weak.upgrade(), msg.pointer("/params/quiescent").and_then(Value::as_bool)) {
+                                client.loading.store(!ready, Ordering::Relaxed);
                             }
                         }
                         (Some("textDocument/publishDiagnostics"), None) => {
@@ -444,6 +520,7 @@ impl LspClient {
                 "workspaceFolders": [{ "uri": root_uri, "name": root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() }],
                 "clientInfo": { "name": "QStar", "version": env!("CARGO_PKG_VERSION") },
                 "capabilities": {
+                    "experimental": { "serverStatusNotification": true },
                     "general": { "positionEncodings": ["utf-16"] },
                     "workspace": {
                         "configuration": true,
@@ -451,7 +528,8 @@ impl LspClient {
                         "applyEdit": true,
                         "workspaceEdit": { "documentChanges": true },
                         "symbol": {},
-                        "inlayHint": { "refreshSupport": false },
+                        "inlayHint": { "refreshSupport": true },
+                        "semanticTokens": { "refreshSupport": true },
                         "fileOperations": { "willRename": true, "didRename": true }
                     },
                     "textDocument": {
@@ -524,17 +602,17 @@ impl LspClient {
         Ok(())
     }
 
-    fn send_request(&self, method: &str, params: Value) -> Result<smol::channel::Receiver<Result<Value, String>>> {
+    fn send_request(&self, method: &str, params: Value) -> Result<(u64, smol::channel::Receiver<Result<Value, String>>)> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = smol::channel::bounded(1);
         self.pending.lock().map_err(|_| anyhow!("poisoned"))?.insert(id, tx);
         let mut w = self.stdin.lock().map_err(|_| anyhow!("poisoned"))?;
         write_message(&mut *w, &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
-        Ok(rx)
+        Ok((id, rx))
     }
 
     pub fn request_blocking(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
-        let rx = self.send_request(method, params)?;
+        let (_, rx) = self.send_request(method, params)?;
         smol::block_on(async {
             smol::future::or(
                 async { rx.recv().await.map_err(|e| anyhow!("{e}"))?.map_err(|e| anyhow!(e)) },
@@ -548,7 +626,10 @@ impl LspClient {
     }
 
     pub async fn request(self: Arc<Self>, method: &'static str, params: Value) -> Result<Value> {
-        let rx = self.send_request(method, params)?;
+        let (id, rx) = self.send_request(method, params)?;
+        // An edit or another request often drops this one before the answer:
+        // tell the server, or it works the whole answer out for nobody.
+        let _cancel = CancelOnDrop { client: self.clone(), id };
         smol::future::or(
             async { rx.recv().await.map_err(|e| anyhow!("{e}"))?.map_err(|e| anyhow!(e)) },
             async {
@@ -557,6 +638,22 @@ impl LspClient {
             },
         )
         .await
+    }
+}
+
+/// Tells the server to stop working on a request once nobody waits for it.
+struct CancelOnDrop {
+    client: Arc<LspClient>,
+    id: u64,
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        // Answered requests are no longer pending.
+        let waiting = self.client.pending.lock().is_ok_and(|mut p| p.remove(&self.id).is_some());
+        if waiting {
+            let _ = self.client.notify("$/cancelRequest", json!({"id": self.id}));
+        }
     }
 }
 
@@ -587,7 +684,10 @@ impl Document {
         })
     }
 
-    /// Send the full text if it changed since the last sync.
+    /// Tell the server about the text if it changed since the last sync:
+    /// only the changed part when the server takes incremental changes (most
+    /// do), so a keystroke in a long file doesn't send, and have the server
+    /// re-read, the whole file.
     pub fn sync(&self, text: &str) {
         let mut last = match self.last_synced.lock() {
             Ok(l) => l,
@@ -596,11 +696,21 @@ impl Document {
         if *last == text {
             return;
         }
-        *last = text.to_string();
+        let change = if self.client.incremental_sync() {
+            let (old, new) = changed_span(&last, text);
+            let start = to_position(&last, old.start);
+            let end = if old.is_empty() { start } else { to_position(&last, old.end) };
+            let inserted = &text[new];
+            last.replace_range(old, inserted);
+            json!({ "range": { "start": start, "end": end }, "text": inserted })
+        } else {
+            last.replace_range(.., text);
+            json!({ "text": text })
+        };
         let version = self.version.fetch_add(1, Ordering::SeqCst) + 1;
         let _ = self.client.notify(
             "textDocument/didChange",
-            json!({"textDocument": {"uri": self.uri, "version": version}, "contentChanges": [{"text": text}]}),
+            json!({"textDocument": {"uri": self.uri, "version": version}, "contentChanges": [change]}),
         );
     }
 
@@ -696,6 +806,10 @@ impl SemanticTokens {
 }
 
 impl DocumentRangeSemanticTokensProvider for SemanticTokens {
+    fn answers_parts(&self) -> bool {
+        self.range
+    }
+
     fn legend(&self) -> lsp_types::SemanticTokensLegend {
         self.legend.clone()
     }
@@ -833,6 +947,35 @@ impl DefinitionProvider for Provider {
             })
         })
     }
+}
+
+/// The part of `old` that differs from `new`, and what replaces it in `new`:
+/// what's left between their common start and common end. Both ends are on
+/// character boundaries and never between a `\r` and its `\n`, so they make
+/// valid LSP positions.
+pub fn changed_span(old: &str, new: &str) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+    let (o, n) = (old.as_bytes(), new.as_bytes());
+    // Slice equality skips long runs in blocks, leaving at most one
+    // partial block to examine byte by byte on either side of the edit.
+    const BLOCK: usize = 256;
+    let blocks = o.chunks_exact(BLOCK).zip(n.chunks_exact(BLOCK)).take_while(|(a,b)| a == b).count();
+    let mut start = blocks * BLOCK;
+    start += o[start..].iter().zip(&n[start..]).take_while(|(a,b)| a == b).count();
+    while start > 0 && (!old.is_char_boundary(start) || !new.is_char_boundary(start) || o[start - 1] == b'\r') {
+        start -= 1;
+    }
+    let room = o.len().min(n.len()) - start;
+    let blocks = o.rchunks_exact(BLOCK).zip(n.rchunks_exact(BLOCK)).take(room / BLOCK).take_while(|(a,b)| a == b).count();
+    let mut end = blocks * BLOCK;
+    end += o[..o.len()-end].iter().rev().zip(n[..n.len()-end].iter().rev()).take(room-end).take_while(|(a,b)| a == b).count();
+    while end > 0
+        && (!old.is_char_boundary(o.len() - end)
+            || !new.is_char_boundary(n.len() - end)
+            || (o[o.len() - end] == b'\n' && o.len() - end > 0 && o[o.len() - end - 1] == b'\r'))
+    {
+        end -= 1;
+    }
+    (start..o.len() - end, start..n.len() - end)
 }
 
 /// The LSP position of byte `offset` in `text`. Columns count UTF-16 code
@@ -1155,6 +1298,15 @@ fn parse_uri(s: &str) -> Option<lsp_types::Uri> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn css_and_html_servers_get_settings_they_can_read() {
+        // On `null` both stop checking, and show no errors: see `setting`.
+        assert_eq!(super::setting("css", "css"), serde_json::json!({}));
+        assert_eq!(super::setting("html", "css"), serde_json::json!({}));
+        assert!(super::setting("html", "js/ts")["implicitProjectConfig"].is_object());
+        assert!(super::setting("basedpyright", "python").is_null());
+    }
+
+    #[test]
     fn web_addresses_under_the_cursor() {
         let rope = super::Rope::from("fn a() {}\n// see https://example.com/docs/a_(b). and more\n");
         let text = rope.to_string();
@@ -1224,8 +1376,11 @@ mod tests {
         let got = smol::block_on(async {
             smol::future::or(
                 async {
-                    while let Ok(ServerEvent::Diagnostics { uri, diagnostics }) = rx.recv().await {
-                        if uri.ends_with("main.c") && !diagnostics.is_empty() {
+                    while let Ok(event) = rx.recv().await {
+                        if let ServerEvent::Diagnostics { uri, diagnostics } = event
+                            && uri.ends_with("main.c")
+                            && !diagnostics.is_empty()
+                        {
                             return Some(diagnostics);
                         }
                     }
@@ -1270,8 +1425,11 @@ mod tests {
         let diagnostics = smol::block_on(async {
             smol::future::or(
                 async {
-                    while let Ok(ServerEvent::Diagnostics { uri, diagnostics }) = rx.recv().await {
-                        if uri.ends_with("app.py") && !diagnostics.is_empty() {
+                    while let Ok(event) = rx.recv().await {
+                        if let ServerEvent::Diagnostics { uri, diagnostics } = event
+                            && uri.ends_with("app.py")
+                            && !diagnostics.is_empty()
+                        {
                             return Some(diagnostics);
                         }
                     }
@@ -1295,6 +1453,64 @@ mod tests {
         .expect("hover response");
         assert!(hover.to_string().contains("greet"), "{hover}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Replays the change `sync` would send onto `old` the way a server
+    /// does (positions to offsets), checking it gives `new`.
+    fn apply_sync(old: &str, new: &str) -> String {
+        let (o, n) = changed_span(old, new);
+        let (start, end) = (to_position(old, o.start), to_position(old, o.end));
+        let (a, b) = (to_offset(old, start), to_offset(old, end));
+        format!("{}{}{}", &old[..a], &new[n], &old[b..])
+    }
+
+    #[test]
+    fn incremental_changes_rebuild_the_new_text() {
+        let cases = [
+            ("let x = 1;\nlet y = 2;\n", "let x = 1;\nlet yy = 2;\n"),
+            ("abc", "abcd"),
+            ("abcd", "abc"),
+            ("", "hello\n"),
+            ("hello\n", ""),
+            ("aaaa", "aaaaaa"),
+            ("é😀a\n", "é😀😀a\n"),
+            ("x = \"中文\";\n", "x = \"中文字\";\n"),
+            ("a\r\nb\r\n", "a\r\nc\r\nb\r\n"),
+            ("a\r\nb", "ab"),
+            ("a\nb", "a\r\nb"),
+            ("😀", "😁"),
+        ];
+        for (old, new) in cases {
+            assert_eq!(apply_sync(old, new), new, "{old:?} -> {new:?}");
+        }
+        for size in [255, 256, 257, 511, 512, 513, 600_000] {
+            let prefix = "x".repeat(size);
+            let suffix = "y".repeat(size);
+            let a = format!("{prefix}😀\r\n{suffix}");
+            let b = format!("{prefix}😁中\r\n{suffix}");
+            assert_eq!(apply_sync(&a, &b), b);
+            assert_eq!(apply_sync(&b, &a), a);
+        }
+        // Random edits on a text with multibyte characters and CRLF lines.
+        let mut seed = 7u64;
+        let mut next = |m: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % m as u64) as usize
+        };
+        // (No lone `\r`: QStar's positions, like most editors', break lines
+        // only at `\n`.)
+        let pieces = ["a", "é", "😀", "\n", "\r\n", " ", "中"];
+        for _ in 0..2000 {
+            let old: String = (0..next(12)).map(|_| pieces[next(pieces.len())]).collect();
+            let mut new = old.clone();
+            let cut: Vec<usize> = (0..=new.len()).filter(|&i| new.is_char_boundary(i)).collect();
+            let (x, y) = (cut[next(cut.len())], cut[next(cut.len())]);
+            let insert: String = (0..next(4)).map(|_| pieces[next(pieces.len())]).collect();
+            new.replace_range(x.min(y)..x.max(y), &insert);
+            assert_eq!(apply_sync(&old, &new), new, "{old:?} -> {new:?}");
+        }
     }
 
     #[test]

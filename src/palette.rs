@@ -121,14 +121,17 @@ enum Item {
     Typed,
 }
 
+pub type SymbolLoader = Box<dyn FnOnce() -> Vec<Symbol>>;
+
 pub struct Palette {
     input: Entity<InputState>,
     root: Option<PathBuf>,
-    files: Vec<String>,
+    files: std::rc::Rc<Vec<String>>,
     commands: Vec<CommandEntry>,
     /// Each command's name in the interface language.
     names: Vec<SharedString>,
     symbols: Vec<Symbol>,
+    load_symbols: Option<SymbolLoader>,
     tasks: Option<Vec<ProjectTask>>,
     prompt: Option<Prompt>,
     items: Vec<Item>,
@@ -144,9 +147,9 @@ impl Palette {
     pub fn new(
         initial: &str,
         root: Option<PathBuf>,
-        files: Vec<String>,
+        files: std::rc::Rc<Vec<String>>,
         commands: Vec<CommandEntry>,
-        symbols: Vec<Symbol>,
+        load_symbols: Option<SymbolLoader>,
         tasks: Option<Vec<ProjectTask>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -176,7 +179,8 @@ impl Palette {
             files,
             names: commands.iter().map(|c| SharedString::from(crate::i18n::tr(&c.label).to_string())).collect(),
             commands,
-            symbols,
+            symbols: Vec::new(),
+            load_symbols,
             tasks,
             prompt: None,
             items: Vec::new(),
@@ -290,6 +294,9 @@ impl Palette {
                 self.items.push(Item::Typed);
             }
         } else if let Some(rest) = query.strip_prefix('@') {
+            if let Some(load) = self.load_symbols.take() {
+                self.symbols = load();
+            }
             let q = rest.trim();
             let pattern = Pattern::parse(q, CaseMatching::Smart, Normalization::Smart);
             let labels: Vec<Labeled> = self.symbols.iter().enumerate().map(|(i, s)| Labeled(i, s.name.clone())).collect();

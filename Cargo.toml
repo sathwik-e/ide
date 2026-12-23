@@ -17,6 +17,7 @@ path = "src/main.rs"
 frame-stats = ["gpui-kit/test-support"]
 
 [dependencies]
+ropey = { version = "=2.0.0-beta.1", features = ["metric_lines_lf"] }
 # "profiler": GPUI times every frame, for `qstar --bench`.
 gpui-kit = { version = "0.11.0", features = ["tree-sitter-languages", "syntect", "gpui-fast", "profiler"] }
 hdrhistogram = { version = "7", default-features = false }
@@ -26,6 +27,7 @@ rust-embed = "8"
 
 alacritty_terminal = "0.26"
 anyhow = "1"
+tempfile = "3"
 dirs = "6"
 encoding_rs = "0.8.44"
 ignore = "0.4"
@@ -70,11 +72,21 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSData"] }
 objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSResponder"] }
 
+[dev-dependencies]
+# To check the vendored fold scan (src/fold_scan_tests.rs).
+tree-sitter = "0.26"
+
 [patch.crates-io]
+accesskit = { path = "vendor/accesskit" }
 gpui-base = { path = "vendor/gpui-base" }
 gpui-component = { path = "vendor/gpui-component" }
 # Software renderers draw through OpenGL first (see sort_adapters).
 gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
+# Lines shaped from cached words, and idle window surfaces given back (see
+# vendor/gpui-fast-apple/src/fast/word_shaping.rs and resting_surfaces.rs).
+gpui-fast-apple = { path = "vendor/gpui-fast-apple" }
+# Its windows draw a key at once (see vendor/gpui-fast-apple/src/display_link.rs).
+gpui-fast-macos = { path = "vendor/gpui-fast-macos" }
 
 [profile.dev]
 opt-level = 1
@@ -83,8 +95,11 @@ opt-level = 1
 opt-level = 2
 
 [profile.release]
-lto = "thin"
-codegen-units = 4
+# The slowest to build and the fastest to run: about 4% less time per frame than
+# thin LTO, and 7 MB smaller. While working on it, build with
+# CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4.
+lto = "fat"
+codegen-units = 1
 strip = true
 
 [lints.rust]

@@ -104,6 +104,7 @@ pub enum TerminalEvent {
 }
 
 pub struct TerminalView {
+    first_wakeup: Option<std::time::Instant>,
     term: Arc<FairMutex<Term<Listener>>>,
     notifier: Notifier,
     focus_handle: FocusHandle,
@@ -125,9 +126,48 @@ pub struct TerminalView {
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
 
+/// Carries the PATH past the shell's start-up files.
+#[cfg(unix)]
+pub(crate) const KIT_PATH: &str = "QSTAR_TOOLS_PATH";
+
+/// How to start `shell` so that it finds the languages QStar set up, with
+/// all your start-up files read as always: PATH is put right after them.
+/// None when there are none, or for a shell this isn't known to work with.
+#[cfg(unix)]
+pub(crate) fn with_kits(shell: &str) -> Option<(Vec<String>, String)> {
+    if crate::kits::folders().is_empty() {
+        return None;
+    }
+    let quoted = crate::runner::shell_quote(shell);
+    let through_login = |script: String| vec!["-l".to_string(), "-c".to_string(), script];
+    let args = match std::path::Path::new(shell).file_name()?.to_str()? {
+        // A login shell that becomes the interactive one, which reads .zshrc.
+        "zsh" => through_login(format!("export PATH=\"${KIT_PATH}\"; unset {KIT_PATH}; exec {quoted} -i")),
+        "fish" => through_login(format!("set -gx PATH (string split : -- ${KIT_PATH}); set -e {KIT_PATH}; exec {quoted} -i")),
+        // Bash reads .bash_profile only as a login shell and .bashrc only as
+        // another one: this file stands for the login's.
+        "bash" => {
+            let file = crate::kits::root().join("bashrc");
+            let text = format!(
+                "[ -r /etc/profile ] && . /etc/profile\nfor f in ~/.bash_profile ~/.bash_login ~/.profile; do\n  if [ -r \"$f\" ]; then . \"$f\"; break; fi\ndone\nunset f\nexport PATH=\"${KIT_PATH}\"\nunset {KIT_PATH}\n"
+            );
+            if std::fs::read_to_string(&file).is_ok_and(|t| t == text) || std::fs::write(&file, text).is_ok() {
+                vec!["--rcfile".to_string(), file.to_string_lossy().to_string(), "-i".to_string()]
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    Some((args, crate::util::login_path()))
+}
+
 
 impl TerminalView {
-    pub fn new(cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(cwd: Option<PathBuf>, setup: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let first_wakeup = crate::demand_start();
+        #[cfg(unix)]
+        let setup_path = setup.as_ref().map(|_| crate::util::login_path());
         let (tx, rx) = smol::channel::unbounded();
         let listener = Listener(tx);
         let size = GridSize { cols: 100, rows: 24 };
@@ -136,10 +176,37 @@ impl TerminalView {
 
         #[cfg(unix)]
         let (shell, shell_args) = (std::env::var("SHELL").unwrap_or_else(|_| crate::util::default_shell().into()), vec!["-l".to_string()]);
-        // Windows: PowerShell, without its logo banner.
+        // The languages QStar set up are for its own programs only, and a
+        // shell's start-up files set PATH anew: put them back after those.
+        #[cfg(unix)]
+        let (shell_args, kit_path) = match with_kits(&shell) {
+            Some((args, path)) if setup.is_none() => (args, Some(path)),
+            _ => (shell_args, None),
+        };
+        // Windows: PowerShell, without its logo banner. Its default policy
+        // blocks the npm.ps1 and npx.ps1 that Node installs; this one, for
+        // this terminal only, runs scripts that are local or signed.
         #[cfg(windows)]
-        let (shell, shell_args) = ("powershell.exe".to_string(), vec!["-NoLogo".to_string()]);
+        let (shell, shell_args) = ("powershell.exe".to_string(), ["-NoLogo", "-ExecutionPolicy", "RemoteSigned"].map(str::to_string).to_vec());
+        // Pass a fixed script directly to the local shell. Never paste a
+        // multi-line install into the user's interactive or remote session.
+        #[cfg(unix)]
+        let (shell, shell_args) = if let Some(script) = setup {
+            ("/bin/bash".to_string(), vec!["-c".to_string(), script])
+        } else { (shell, shell_args) };
+        #[cfg(windows)]
+        let (shell, shell_args) = if let Some(script) = setup {
+            (shell, vec!["-NoProfile".to_string(), "-NoExit".into(), "-Command".into(), script])
+        } else { (shell, shell_args) };
         let mut env = HashMap::new();
+        #[cfg(unix)]
+        if let Some(path) = setup_path { env.insert("PATH".to_string(), path); }
+        #[cfg(unix)]
+        if let Some(path) = kit_path { env.insert(KIT_PATH.to_string(), path); }
+        // What was installed since QStar started works in a new terminal.
+        #[cfg(windows)]
+        env.insert("PATH".to_string(), crate::util::login_path());
+        env.extend(crate::kits::env().into_iter().map(|(name, value)| (name.to_string(), value.to_string_lossy().to_string())));
         env.insert("TERM".to_string(), "xterm-256color".to_string());
         env.insert("COLORTERM".to_string(), "truecolor".to_string());
         env.insert("TERM_PROGRAM".to_string(), "qstar".to_string());
@@ -185,6 +252,7 @@ impl TerminalView {
             .unwrap_or_else(|| "shell".into());
 
         Self {
+            first_wakeup,
             term,
             notifier,
             focus_handle: cx.focus_handle(),
@@ -207,6 +275,9 @@ impl TerminalView {
     fn handle_event(&mut self, event: TermEvent, cx: &mut Context<Self>) {
         match event {
             TermEvent::Wakeup => {
+                if let Some(t) = self.first_wakeup.take() {
+                    crate::demand_elapsed("terminal-first-wakeup", t);
+                }
                 if let Some(find) = self.find.as_mut() {
                     find.stale = true;
                 }

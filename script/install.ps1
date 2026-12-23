@@ -52,5 +52,8 @@
 
   $exe = Join-Path $env:LOCALAPPDATA 'Programs\QStar\QStar.exe'
   if (-not (Test-Path $exe)) { throw "qstar install: QStar.exe isn't at $exe after installing" }
+  if ([Environment]::UserInteractive -and -not $env:CI -and -not [Console]::IsInputRedirected) {
+    Start-Process -FilePath $exe -ArgumentList '--review-tools'
+  }
   Write-Host "QStar $($release.tag_name.TrimStart('v')) is installed. Open it from the Start menu, or type qstar in a new terminal."
 }

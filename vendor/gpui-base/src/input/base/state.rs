@@ -564,6 +564,9 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) scrollbar_placement: ScrollbarPlacement,
     /// The widest measured unwrapped line width and what it was measured for.
     pub(super) longest_line_width: Cell<Option<(LongestLineKey, Pixels)>>,
+    /// QStar patch: the first line of the last frame, and how many lines it was
+    /// from the frame before that. Two equal steps in a row announce a third.
+    pub(super) paging: Cell<(usize, isize)>,
     pub(super) editor_paddings: Edges<Pixels>,
     /// The style this state paints with: what was projected onto it, with
     /// every colour left unset resolved from the palette that is current. It
@@ -578,6 +581,7 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) fold_placeholder_renderer: Option<FoldPlaceholderRenderer>,
     pub(super) fold_background: Option<Hsla>,
     pub(super) accessibility: Option<InputAccessibility>,
+    pub(super) accessible_lines: Option<super::a11y_text::LineCache>,
     /// What paints in place of Base's editor scrollbar, when a consumer
     /// supplies its own.
     pub(super) scrollbar_renderer: Option<crate::input::EditorScrollbarRenderer>,
@@ -1072,6 +1076,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             overview_ruler_rows: Default::default(),
             scrollbar_placement: ScrollbarPlacement::default(),
             longest_line_width: Cell::new(None),
+            paging: Cell::default(),
             editor_paddings: Edges::default(),
             deferred_scroll_offset: None,
             placeholder: SharedString::default(),
@@ -1082,6 +1087,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             fold_placeholder_renderer: None,
             fold_background: None,
             accessibility: None,
+            accessible_lines: None,
             scrollbar_renderer: None,
             diagnostic_popover: None,
             context_menu_handler: None,
@@ -1711,7 +1717,9 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// The string is materialized on each call. See [`Self::text`] for the
     /// [`Rope`] the state owns, which is borrowed and costs nothing to read.
     pub fn value(&self) -> SharedString {
-        SharedString::new(self.text.to_string())
+        self.accessible_lines.as_ref()
+            .and_then(|cache| cache.snapshot(&self.text))
+            .unwrap_or_else(|| SharedString::new(self.text.to_string()))
     }
 
     /// Return the portion of the value within the input field that
@@ -3778,6 +3786,18 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.last_layout.as_ref().map(|l| l.visible_range.clone())
     }
 
+    /// The rows on screen that aren't folded away, `None` before first layout.
+    pub(crate) fn shown_rows(&self) -> Option<&[usize]> {
+        self.last_layout.as_ref().map(|l| &l.visible_buffer_lines[..])
+    }
+
+    /// Whether any of `part` (bytes) was on screen in the last layout.
+    pub(crate) fn is_shown(&self, part: &std::ops::Range<usize>) -> bool {
+        self.last_layout
+            .as_ref()
+            .is_some_and(|l| l.visible_range_offset.start <= part.end && part.start <= l.visible_range_offset.end)
+    }
+
     /// Current scroll offset of the editor viewport.
     pub fn scroll_offset(&self) -> gpui::Point<gpui::Pixels> {
         let mut offset = self.scroll_handle.offset();
@@ -5606,8 +5626,8 @@ impl<M: InputModeKind> InputBaseState<M> {
                     && !self.masked
                     && (window.is_a11y_active() || cfg!(feature = "test-support"))
             })
-            .then(|| self.text.to_string());
-        let text_runs = self.accessibility_text_runs(exposed_text.as_deref(), window);
+            .then(|| self.value());
+        let text_runs = self.accessibility_text_runs(exposed_text.as_ref(), window);
         if self._pending_update {
             self.mode.update_highlighter::<M>(
                 super::mode::HighlighterUpdate {
@@ -9906,6 +9926,80 @@ mod tests {
             *updates.borrow(),
             vec![vec!["aaa bbb Y".to_string(), "X bbb Y".to_string()]]
         );
+    }
+
+    /// QStar patch: what an offset sits in comes from the highlighter where it
+    /// knows, and only then from the provider, which parses the whole text.
+    #[gpui::test]
+    fn test_highlighter_answers_for_the_syntax_first(cx: &mut TestAppContext) {
+        use crate::input::{
+            FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, SyntaxContext,
+        };
+        use gpui::HighlightStyle;
+        use std::cell::Cell;
+
+        struct Knows(Rc<Cell<Option<SyntaxContext>>>);
+        impl InputHighlighter for Knows {
+            fn language(&self) -> SharedString {
+                "knows".into()
+            }
+            fn update(
+                &mut self,
+                _: Option<InputEdit>,
+                _: &Rope,
+                _: bool,
+                _: &mut Window,
+                _: &mut Context<EditorState>,
+            ) {
+            }
+            fn styles(
+                &self,
+                range: &Range<usize>,
+                _: &dyn HighlightStyleResolver,
+            ) -> Vec<(Range<usize>, HighlightStyle)> {
+                vec![(range.clone(), HighlightStyle::default())]
+            }
+            fn context_at(&self, _: &Rope, _: usize) -> Option<SyntaxContext> {
+                self.0.get()
+            }
+            fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {
+                Vec::new()
+            }
+        }
+        struct Asked(Rc<Cell<usize>>);
+        impl crate::input::SyntaxContextProvider for Asked {
+            fn context_at(&self, _: &Rope, _: usize) -> SyntaxContext {
+                self.0.set(self.0.get() + 1);
+                SyntaxContext::String
+            }
+        }
+
+        let known = Rc::new(Cell::new(None));
+        let asked = Rc::new(Cell::new(0));
+        let input_view = InputView::new(cx);
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        cx.update(|window, cx| {
+            input_view.input.update(cx, |s, cx| {
+                set_test_syntax_provider(Rc::new(Asked(asked.clone())), cx);
+                let answers = known.clone();
+                s.set_highlighter_factory(
+                    Rc::new(move |_: &str| {
+                        Some(Box::new(Knows(answers.clone())) as Box<dyn InputHighlighter>)
+                    }),
+                    cx,
+                );
+                s.set_value("let x", window, cx);
+                s.replace_text_in_ranges(&[(5..5, " =".to_string())], window, cx);
+                for context in [SyntaxContext::Comment, SyntaxContext::Code] {
+                    known.set(Some(context));
+                    assert_eq!(s.syntax_context_at(3), context);
+                }
+                assert_eq!(asked.get(), 0);
+                known.set(None);
+                assert_eq!(s.syntax_context_at(3), SyntaxContext::String);
+                assert_eq!(asked.get(), 1);
+            });
+        });
     }
 
     /// One keypress records a single edit with the text right after it.

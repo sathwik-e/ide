@@ -27,7 +27,7 @@ pub fn jdk_hint() -> &'static str {
     } else if cfg!(target_os = "linux") {
         "Debugging Java needs JDK 25 or newer to run the Java language server. Install it (sudo apt install openjdk-25-jdk) or from adoptium.net."
     } else {
-        "Debugging Java needs JDK 25 or newer to run the Java language server. Install it: brew install openjdk"
+        "Debugging Java needs JDK 25 or newer to run the Java language server. Install it: brew install --cask temurin"
     }
 }
 
@@ -83,6 +83,7 @@ fn jdk_candidates() -> Vec<PathBuf> {
     if let Some(h) = std::env::var_os("JAVA_HOME") {
         homes.push(PathBuf::from(h));
     }
+    homes.extend(crate::kits::java_home());
     let mut parents: Vec<PathBuf> = Vec::new();
     let home = dirs_home();
     if cfg!(target_os = "macos") {
@@ -175,9 +176,16 @@ fn sha256_hex(bytes: &[u8]) -> String {
     ring::digest::digest(&ring::digest::SHA256, bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn download(agent: &ureq::Agent, url: &str, sha256: &str, limit: u64) -> Result<Vec<u8>, String> {
-    let mut body = agent.get(url).header("User-Agent", "QStar").call().map_err(|e| format!("download failed: {e}"))?.into_body();
-    let bytes = body.with_config().limit(limit).read_to_vec().map_err(|e| e.to_string())?;
+fn download(agent: &ureq::Agent, url: &str, sha256: &str, limit: u64, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, String> {
+    let mut body = agent.get(url).header("User-Agent", "QStar").call().map_err(|e| format!("download failed: {e}"))?.into_body().into_reader();
+    let mut body = std::io::Read::take(&mut body, limit);
+    let mut bytes = Vec::new();
+    // A piece at a time, so it can be cancelled in between.
+    while std::io::Read::read_to_end(&mut std::io::Read::take(&mut body, 256 * 1024), &mut bytes).map_err(|e| format!("the download stopped: {e}"))? > 0 {
+        if cancelled() {
+            return Err("Cancelled.".into());
+        }
+    }
     if sha256_hex(&bytes) != sha256 {
         return Err(format!("The download from {url} didn't match its checksum; nothing was installed."));
     }
@@ -185,20 +193,25 @@ fn download(agent: &ureq::Agent, url: &str, sha256: &str, limit: u64) -> Result<
 }
 
 /// Download jdtls and the java-debug plugin into QStar's own folder.
-pub fn install(log: &smol::channel::Sender<String>) -> Result<(), String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(600))).build().into();
+pub fn install(log: &smol::channel::Sender<String>, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_per_read(Some(Duration::from_secs(20)))
+        .timeout_recv_body(Some(Duration::from_secs(6 * 3600)))
+        .build()
+        .into();
     let dir = adapters_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
     let _ = log.try_send("Downloading the Java debugger plugin…".into());
-    let jar = download(&agent, DEBUG_URL, DEBUG_SHA256, 20 * 1024 * 1024)?;
+    let jar = download(&agent, DEBUG_URL, DEBUG_SHA256, 20 * 1024 * 1024, cancelled)?;
     let jar_dir = dir.join("java-debug");
     std::fs::create_dir_all(&jar_dir).map_err(|e| e.to_string())?;
     let tmp = jar_dir.join("plugin.jar.new");
     std::fs::write(&tmp, &jar).map_err(|e| e.to_string())?;
 
     let _ = log.try_send("Downloading the Java language server (about 50 MB)…".into());
-    let tgz = download(&agent, JDTLS_URL, JDTLS_SHA256, 200 * 1024 * 1024)?;
+    let tgz = download(&agent, JDTLS_URL, JDTLS_SHA256, 200 * 1024 * 1024, cancelled)?;
     let archive = dir.join("jdtls-download.tar.gz");
     std::fs::write(&archive, &tgz).map_err(|e| e.to_string())?;
     let staging = dir.join("jdtls.new");
@@ -245,13 +258,12 @@ pub fn pick_main(entries: &[Value], file: &Path) -> Option<Value> {
         .cloned()
 }
 
-/// Start jdtls on `project`, build it, and open a debug session for
-/// `file`'s main class. Blocking.
-pub fn start(java: &Path, project: &Path, file: &Path, log: &smol::channel::Sender<String>) -> Result<JavaSession, String> {
-    let launcher = launcher().ok_or("The Java language server isn't installed.")?;
-    let data = data_dir(project);
+/// jdtls's command line for `project`, after `java`. Two at once on one
+/// project need an index each: `kind` tells them apart.
+pub fn server_args(launcher: &Path, project: &Path, kind: &str) -> Vec<String> {
+    let data = PathBuf::from(format!("{}{kind}", data_dir(project).display()));
     let _ = std::fs::create_dir_all(&data);
-    let args: Vec<String> = [
+    [
         "-Declipse.application=org.eclipse.jdt.ls.core.id1",
         "-Dosgi.bundles.defaultStartLevel=4",
         "-Declipse.product=org.eclipse.jdt.ls.core.product",
@@ -272,7 +284,14 @@ pub fn start(java: &Path, project: &Path, file: &Path, log: &smol::channel::Send
         "-data".into(),
         data.to_string_lossy().to_string(),
     ])
-    .collect();
+    .collect()
+}
+
+/// Start jdtls on `project`, build it, and open a debug session for
+/// `file`'s main class. Blocking.
+pub fn start(java: &Path, project: &Path, file: &Path, log: &smol::channel::Sender<String>) -> Result<JavaSession, String> {
+    let launcher = launcher().ok_or("The Java language server isn't installed.")?;
+    let args = server_args(&launcher, project, "");
     let (tx, rx) = smol::channel::unbounded();
     let options = json!({ "bundles": [plugin_jar()], "settings": { "java": {} } });
     let _ = log.try_send("Starting the Java language server…".into());

@@ -3,3 +3,5 @@
 *.profraw
 dist/
 site/
+site/.vercel/
+site/.env*

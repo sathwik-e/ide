@@ -17,7 +17,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::{formatter::find_tool, settings::Settings};
+use crate::{formatter::find_tool, project::{csproj, project_venv, venv_python}, settings::Settings};
 
 /// How to reach the adapter.
 #[derive(Clone, Debug, PartialEq)]
@@ -100,6 +100,22 @@ impl Missing {
         }
     }
 
+    /// The language QStar can set up to get the tool.
+    pub fn kit(&self) -> Option<&'static crate::kits::Kit> {
+        let Missing::Tool(tool, _) = self else { return None };
+        let tool = match *tool {
+            "Node.js" => "node",
+            "Python 3" => "python3",
+            "Go" => "go",
+            ".NET SDK" => "dotnet",
+            "cargo" | "rustc" => "cargo",
+            "clang" | "lldb-dap" => "cc",
+            t if t.starts_with("JDK") => "java",
+            _ => return None,
+        };
+        crate::kits::for_tool(tool).filter(|k| !k.installed())
+    }
+
     pub fn installable(&self) -> bool {
         matches!(self, Missing::Debugpy | Missing::JsDebug | Missing::Delve | Missing::Netcoredbg | Missing::Jdtls)
     }
@@ -141,27 +157,6 @@ fn netcoredbg() -> Option<PathBuf> {
     if own.is_file() { Some(own) } else { find_tool("netcoredbg") }
 }
 
-/// The nearest folder at or above `file` with a C# project, and the project.
-fn find_csproj(file: &Path, stop: Option<&Path>) -> Option<PathBuf> {
-    let mut dir = file.parent();
-    while let Some(d) = dir {
-        if crate::util::owned_by_me(d)
-            && let Ok(entries) = std::fs::read_dir(d)
-        {
-            let mut projects: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "csproj") && p.is_file()).collect();
-            projects.sort();
-            if let Some(p) = projects.into_iter().next() {
-                return Some(p);
-            }
-        }
-        if Some(d) == stop {
-            break;
-        }
-        dir = d.parent();
-    }
-    None
-}
-
 /// The assembly `dotnet build` reports (`  App -> /path/bin/Debug/net8.0/App.dll`).
 pub fn dotnet_output(stdout: &str) -> Option<PathBuf> {
     stdout
@@ -180,12 +175,13 @@ fn js_debug_server() -> PathBuf {
 /// it after their version (`lldb-dap-18`), and before LLVM 18 it was
 /// `lldb-vscode` (same protocol).
 fn lldb_dap() -> Option<PathBuf> {
-    static FOUND: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    FOUND
-        .get_or_init(|| {
-            if !cfg!(target_os = "macos") {
-                return find_tool("lldb-dap").or_else(linux_lldb_dap);
-            }
+    // Only a found one is remembered: it may be installed while QStar runs.
+    static FOUND: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    if found.as_ref().is_none_or(|p| !p.is_file()) {
+        *found = if !cfg!(target_os = "macos") {
+            find_tool("lldb-dap").or_else(linux_lldb_dap).or_else(windows_lldb_dap)
+        } else if crate::util::apple_tools() {
             crate::util::cmd("xcrun")
                 .args(["-f", "lldb-dap"])
                 .stderr(Stdio::null())
@@ -195,8 +191,26 @@ fn lldb_dap() -> Option<PathBuf> {
                 .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
                 .filter(|p| p.is_file())
                 .or_else(|| find_tool("lldb-dap"))
-        })
-        .clone()
+        } else {
+            find_tool("lldb-dap")
+        };
+    }
+    found.clone()
+}
+
+/// LLVM's Windows installer doesn't add itself to PATH unless told to.
+fn windows_lldb_dap() -> Option<PathBuf> {
+    let p = PathBuf::from(std::env::var_os("ProgramFiles")?).join("LLVM").join("bin").join("lldb-dap.exe");
+    (cfg!(windows) && p.is_file()).then_some(p)
+}
+
+/// A C or C++ compiler for debugging: clang, else what the system has.
+fn c_compiler(cpp: bool) -> Option<PathBuf> {
+    let names: &[&str] = if cpp { &["clang++", "g++", "c++"] } else { &["clang", "gcc", "cc"] };
+    names.iter().find_map(|n| find_tool(n)).or_else(|| {
+        let p = PathBuf::from(std::env::var_os("ProgramFiles")?).join("LLVM").join("bin").join(exe(names[0]));
+        (cfg!(windows) && p.is_file()).then_some(p)
+    })
 }
 
 /// The newest LLDB adapter that Debian, Ubuntu or Mint packages installed:
@@ -225,18 +239,9 @@ const NATIVE_TOOLS_HINT: &str = if cfg!(windows) {
     "Install the Xcode Command Line Tools: xcode-select --install"
 };
 
-/// A virtualenv's interpreter: `bin/python`, or `Scripts\python.exe` on Windows.
-fn venv_python(venv: &Path) -> PathBuf {
-    if cfg!(windows) {
-        venv.join("Scripts").join("python.exe")
-    } else {
-        venv.join("bin").join("python")
-    }
-}
-
 /// Python 3 on PATH. Windows installs it as `python`; its `python3` (and an
 /// uninstalled `python`) is usually only the Microsoft Store stand-in.
-fn system_python() -> Option<PathBuf> {
+pub fn system_python() -> Option<PathBuf> {
     if !cfg!(windows) {
         return find_tool("python3");
     }
@@ -245,17 +250,6 @@ fn system_python() -> Option<PathBuf> {
             .into_iter()
             .find(|p| p.is_file() && !crate::runner::is_store_python_stub(p))
     })
-}
-
-/// The Python that runs the program: the project's virtualenv, else Python 3 on PATH.
-fn project_python(root: &Path) -> Option<PathBuf> {
-    for venv in [".venv", "venv", "env"] {
-        let p = venv_python(&root.join(venv));
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    system_python()
 }
 
 fn python_has_debugpy(python: &Path) -> bool {
@@ -306,6 +300,30 @@ fn rust_init_commands() -> Vec<String> {
 }
 
 /// Cargo flags that build the target `file` belongs to.
+/// The name of the program in `src/main.rs`, when the package has others
+/// too and cargo would ask which one.
+fn main_program(package: &Path) -> Option<String> {
+    let manifest = std::fs::read_to_string(package.join("Cargo.toml")).ok()?;
+    // Each table's header with its plain `key = "text"` lines.
+    let mut tables: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            tables.push((line.split('#').next().unwrap_or("").trim(), Vec::new()));
+        } else if let (Some((_, keys)), Some((key, value))) = (tables.last_mut(), line.split_once('='))
+            && let Some(text) = value.trim().strip_prefix(['"', '\'']).and_then(|v| v.split(['"', '\'']).next())
+        {
+            keys.push((key.trim(), text));
+        }
+    }
+    let get = |keys: &[(&str, &str)], name: &str| keys.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string());
+    let bins: Vec<_> = tables.iter().filter(|(t, _)| *t == "[[bin]]").collect();
+    if bins.is_empty() && !package.join("src/bin").is_dir() {
+        return None;
+    }
+    let named = bins.iter().find(|(_, keys)| get(keys, "path").as_deref() == Some("src/main.rs")).and_then(|(_, keys)| get(keys, "name"));
+    named.or_else(|| tables.iter().find(|(t, _)| *t == "[package]").and_then(|(_, keys)| get(keys, "name")))
+}
+
 pub fn cargo_target_args(package: &Path, file: &Path) -> Vec<String> {
     let Ok(rel) = file.strip_prefix(package) else { return Vec::new() };
     let parts: Vec<String> = rel.iter().map(|p| p.to_string_lossy().to_string()).collect();
@@ -313,8 +331,10 @@ pub fn cargo_target_args(package: &Path, file: &Path) -> Vec<String> {
     match parts.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["src", "bin", name] => vec!["--bin".into(), stem(name)],
         ["src", "bin", dir, "main.rs"] => vec!["--bin".into(), dir.to_string()],
+        ["src", "bin", dir, _, ..] if package.join("src/bin").join(dir).join("main.rs").is_file() => vec!["--bin".into(), dir.to_string()],
         ["examples", name] => vec!["--example".into(), stem(name)],
         ["examples", dir, "main.rs"] => vec!["--example".into(), dir.to_string()],
+        ["src", ..] if package.join("src/main.rs").is_file() => main_program(package).map_or_else(Vec::new, |name| vec!["--bin".into(), name]),
         _ => Vec::new(),
     }
 }
@@ -348,16 +368,18 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
     match language {
         "python" => {
             let hint = if cfg!(windows) {
-                "Install it from python.org or with winget install -e --id Python.Python.3.13."
+                "Install it from python.org or with winget install -e --id Python.Python.3.14."
             } else if cfg!(target_os = "linux") {
                 "Install it with: sudo apt install python3 python3-venv"
             } else {
                 "Install it from python.org or with Homebrew."
             };
-            let python = project_python(&cwd).ok_or(Missing::Tool("Python 3", hint))?;
+            let python = project_venv(file, root).or_else(system_python).ok_or(Missing::Tool("Python 3", hint))?;
             let qstar_python = venv_python(&debugpy_venv());
             let adapter_python = if python_has_debugpy(&qstar_python) {
                 qstar_python
+            } else if let Some(ours) = crate::kits::python_tool("python") {
+                ours
             } else if python_has_debugpy(&python) {
                 python.clone()
             } else {
@@ -453,13 +475,20 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
                     }
                 }
             } else {
-                let compiler = if language == "c" { "clang" } else { "clang++" };
-                let cc = find_tool(compiler).ok_or(Missing::Tool("clang", NATIVE_TOOLS_HINT))?;
+                // The program's other files and their folders, as Run finds them.
+                let parts = crate::project::c_parts(file);
+                let cpp = language == "cpp" || parts.sources.iter().any(|s| s.extension().is_none_or(|e| e != "c"));
+                let cc = c_compiler(cpp).ok_or(Missing::Tool("clang", NATIVE_TOOLS_HINT))?;
                 let mut args = vec!["-g".into(), "-O0".into()];
-                if language == "cpp" {
+                if cpp {
                     args.push("-std=c++20".into());
                 }
+                args.extend(parts.include.iter().flat_map(|i| ["-I".to_string(), i.to_string_lossy().to_string()]));
                 args.extend(["-o".into(), output.to_string_lossy().to_string(), path.clone()]);
+                args.extend(parts.sources.iter().map(|s| s.to_string_lossy().to_string()));
+                if cfg!(target_os = "linux") {
+                    args.push("-lm".into());
+                }
                 (Build { program: cc, args, cwd: dir.clone(), kind: BuildKind::Single { output: output.clone() } }, cwd, Vec::new())
             };
             Ok(Plan {
@@ -491,6 +520,10 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
                 "Install it from go.dev or with Homebrew (brew install go)."
             };
             find_tool("go").ok_or(Missing::Tool("Go", go_hint))?;
+            if cfg!(target_os = "macos") && !crate::util::apple_tools() {
+                // Delve starts programs through Apple's debugserver.
+                return Err(Missing::Tool("clang", "Debugging Go on a Mac needs Apple's command line tools (xcode-select --install)."));
+            }
             let dlv = dlv().ok_or(Missing::Delve)?;
             // In a module, debug the file's package; otherwise the file alone.
             let module = find_up(file, "go.mod", None);
@@ -499,7 +532,7 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
             Ok(Plan {
                 name: "Delve",
                 adapter_id: "go",
-                adapter: Adapter::Server { program: dlv, args: vec!["dap".into(), "--listen=127.0.0.1:{port}".into()] },
+                adapter: Adapter::Server { program: dlv, args: vec!["dap".into(), "--check-go-version=false".into(), "--listen=127.0.0.1:{port}".into()] },
                 config: json!({
                     "name": "QStar: Go",
                     "type": "go",
@@ -517,14 +550,14 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
         }
         "csharp" => {
             let dotnet_hint = if cfg!(windows) {
-                "Install the .NET SDK: winget install -e --id Microsoft.DotNet.SDK.8"
+                "Install the .NET SDK: winget install -e --id Microsoft.DotNet.SDK.10"
             } else if cfg!(target_os = "linux") {
-                "Install the .NET SDK: sudo apt install dotnet-sdk-8.0"
+                "Install the .NET SDK: sudo apt install dotnet-sdk-10.0"
             } else {
                 "Install the .NET SDK from dot.net or with Homebrew (brew install --cask dotnet-sdk)."
             };
             let dotnet = find_tool("dotnet").ok_or(Missing::Tool(".NET SDK", dotnet_hint))?;
-            let project = find_csproj(file, root).ok_or(Missing::Tool("a C# project", "Debugging C# needs a .csproj in the file's folder or above it (dotnet new console makes one)."))?;
+            let project = csproj(file, root).ok_or(Missing::Tool("a C# project", "Debugging C# needs a .csproj in the file's folder or above it (dotnet new console makes one)."))?;
             let netcoredbg = netcoredbg().ok_or(Missing::Netcoredbg)?;
             let project_dir = project.parent().map(Path::to_path_buf).unwrap_or(dir.clone());
             let args = vec!["build".into(), project.to_string_lossy().to_string(), "-c".into(), "Debug".into(), "-nologo".into(), "-v:m".into()];
@@ -798,6 +831,7 @@ pub fn run_build(build: &Build, log: &smol::channel::Sender<String>) -> Result<P
         .args(&build.args)
         .current_dir(&build.cwd)
         .env("PATH", crate::util::login_path())
+        .envs(crate::kits::env())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -923,7 +957,8 @@ pub fn install_js_debug(log: &smol::channel::Sender<String>) -> Result<(), Strin
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
     let _ = log.try_send("Unpacking…".into());
-    let status = crate::util::cmd("/usr/bin/tar")
+    let tar = if cfg!(windows) { "tar" } else { "/usr/bin/tar" };
+    let status = crate::util::cmd(tar)
         .arg("-xzf")
         .arg(&archive)
         .arg("-C")
@@ -1039,7 +1074,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>").unwrap();
         let file = dir.join("src").join("Program.cs");
-        assert_eq!(find_csproj(&file, Some(&dir)), Some(dir.join("App.csproj")));
+        assert_eq!(csproj(&file, Some(&dir)), Some(dir.join("App.csproj")));
         match plan(&file, "csharp", Some(&dir)) {
             Ok(p) => {
                 assert_eq!(p.adapter_id, "coreclr");
@@ -1068,7 +1103,7 @@ mod tests {
         let ok = crate::util::cmd(&python).args(["-m", "venv"]).arg(&venv).status().unwrap().success();
         assert!(ok);
         assert!(venv_python(&venv).is_file());
-        assert_eq!(project_python(&dir), Some(venv_python(&venv)));
+        assert_eq!(project_venv(&dir.join("a.py"), Some(&dir)), Some(venv_python(&venv)));
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -131,6 +131,29 @@ jobs:
           $open = (Get-ItemProperty 'HKCU:\Software\Classes\Directory\shell\QStar\command').'(default)'
           if ($open -ne "`"$exe`" `"%1`"") { throw "Open with QStar runs '$open'" }
           if (-not (Test-Path -LiteralPath 'HKCU:\Software\Classes\*\shell\QStar\command')) { throw 'no Open with QStar for files' }
+          # First-run review must open without borrowing the CI machine's
+          # Python, Visual Studio, Git or Rust installations. Restrict only
+          # the test child's PATH and leave package installation unapproved.
+          $clean = Join-Path $env:RUNNER_TEMP 'qstar-first-profile'
+          New-Item -ItemType Directory -Force $clean | Out-Null
+          $start = [Diagnostics.ProcessStartInfo]::new($exe, '--review-tools')
+          $start.UseShellExecute = $false
+          $start.Environment['Path'] = "$env:SystemRoot\System32;$env:SystemRoot"
+          $start.Environment['QSTAR_CONFIG_DIR'] = $clean
+          $probe = [Diagnostics.Process]::Start($start)
+          try {
+            for ($i=0; $i -lt 45; $i++) {
+              $probe.Refresh()
+              if ($probe.HasExited) { throw "Clean startup exited with $($probe.ExitCode)" }
+              if ($probe.MainWindowHandle -ne [IntPtr]::Zero) { break }
+              Start-Sleep -Seconds 1
+            }
+            if ($probe.MainWindowHandle -eq [IntPtr]::Zero) { throw 'No window with the minimal PATH' }
+            Start-Sleep -Seconds 3
+            if ($probe.HasExited) { throw 'Clean startup failed after window creation' }
+          } finally {
+            if (-not $probe.HasExited) { $probe.Kill(); $probe.WaitForExit() }
+          }
           # It starts and keeps running from where Setup put it.
           $app = Start-Process -FilePath $exe -PassThru
           Start-Sleep -Seconds 20

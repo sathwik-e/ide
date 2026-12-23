@@ -619,7 +619,7 @@ impl Workspace {
             let (found, engine, commands, tasks) = this
                 .update(cx, |this, cx| {
                     let commands: Vec<String> = this.commands(cx).iter().map(|c| c.label.to_string()).filter(|l| l.starts_with("Unreal:") || l.starts_with("Debug: Attach")).collect();
-                    let tasks: Vec<String> = crate::tasks::detect(&dir).into_iter().map(|t| t.label).filter(|l| l.starts_with("Unreal:")).collect();
+                    let tasks: Vec<String> = crate::tasks::detect(&dir, true).into_iter().map(|t| t.label).filter(|l| l.starts_with("Unreal:")).collect();
                     (this.unreal.project.as_ref().map(|p| p.name.clone()), this.unreal.engine.as_ref().map(|e| e.label()), commands, tasks)
                 })
                 .unwrap();

@@ -179,7 +179,13 @@ impl Workspace {
                     Some(LspEntry::Starting(_)) => format!("{} is still starting. Try again in a moment.", spec.name),
                     _ => format!("{} isn't running for this file.", spec.name),
                 },
-                None => format!("{what} needs a language server for this kind of file, and none is installed."),
+                None => {
+                    if let Some(kit) = crate::kits::for_language(&b.language) {
+                        cx.defer_in(window, move |this, window, cx| this.offer_kit(kit, None, window, cx));
+                        return None;
+                    }
+                    format!("{what} needs a language server for this kind of file, and none is installed.")
+                }
             };
             window.push_notification(Notification::info(message).title(what.to_string()).id::<CodeNotice>(), cx);
             return None;
@@ -242,6 +248,7 @@ impl Workspace {
         places.dedup();
         let mut texts: HashMap<PathBuf, Option<String>> = HashMap::new();
         let mut items = Vec::new();
+        let hits: Vec<_> = places.iter().map(|(p, pos)| (p.clone(), pos.line as usize)).collect();
         for (path, pos) in places {
             let text = texts.entry(path.clone()).or_insert_with(|| self.current_text(&path, cx));
             let (code, col) = match text {
@@ -273,11 +280,18 @@ impl Workspace {
             icon: Some(Lucide::Search),
             ..Default::default()
         };
+        // Preserve first/last navigation in the references picker.
+        if !items.is_empty() {
+            items.insert(1, ("Edit references in one tab".into(), String::new()));
+        }
         self.ask_with(
             prompt,
             items,
-            |this, answer, window, cx| {
+            move |this, answer, window, cx| {
                 let Answer::Picked(value) = answer else { return };
+                if value.is_empty() {
+                    return this.open_results("References", hits, window, cx);
+                }
                 let mut parts = value.split('\n');
                 let (Some(path), Some(line), Some(col)) = (parts.next(), parts.next(), parts.next()) else { return };
                 let (Ok(line), Ok(col)) = (line.parse(), col.parse()) else { return };

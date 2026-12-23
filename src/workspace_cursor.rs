@@ -5,11 +5,14 @@
 //!
 //! - the status bar's "Ln, Col" is its own small view, [`CursorStatus`], which
 //!   is all that draws again as the caret moves;
+//! - so are the breadcrumbs above each editor, [`Crumbs`];
 //! - an observer on each editor keeps [`Workspace::cursors`] (line and offset)
-//!   current, and tells the workspace to draw again only when a shown editor's
-//!   caret changes line (the breadcrumbs and outline follow the line).
+//!   current. As a shown editor's caret moves to another function it has the
+//!   breadcrumbs draw again, and the workspace only when the outline is open
+//!   and highlights another item.
 
 use super::*;
+use gpui_kit::component::RopeExt as _;
 
 impl Workspace {
     /// Keep tab `id`'s caret in [`Workspace::cursors`], and the Go Back history,
@@ -17,10 +20,14 @@ impl Workspace {
     pub(super) fn observe_cursor(&mut self, id: u64, editor: &Entity<EditorState>, window: &mut Window, cx: &mut Context<Self>) -> Subscription {
         self.note_cursor(id, editor, cx);
         cx.observe_in(editor, window, move |this, editor, _, cx| {
+            let moved = this.cursor_offset(id) != editor.read(cx).cursor();
             if this.note_cursor(id, &editor, cx) && this.is_showing(id) {
-                cx.notify();
+                this.redraw_line_view(id, cx);
             }
             if this.active.and_then(|ix| this.buffers.get(ix)).is_some_and(|b| b.id == id) {
+                if moved {
+                    this.ext_cursor_changed(id, cx);
+                }
                 this.nav_track(cx);
             }
         })
@@ -31,6 +38,47 @@ impl Workspace {
         let e = editor.read(cx);
         let now = (e.cursor_position().line, e.cursor());
         self.cursors.insert(id, now).is_none_or(|was| was.0 != now.0)
+    }
+
+    /// What tab `id`'s caret line decides on screen.
+    pub(super) fn line_view(&self, id: u64) -> LineView {
+        let line = self.cursor_line(id) + 1;
+        let (crumbs, test) = match &self.crumbs {
+            Some((crumb_id, syms, ends, tests)) if *crumb_id == id => (
+                crate::symbols::path_at(syms, ends, line).into_iter().map(|s| (s.line, s.name.clone())).collect(),
+                crate::testing::at(tests, line).map(|t| t.name.clone()),
+            ),
+            _ => (Vec::new(), None),
+        };
+        let active = self.active.and_then(|ix| self.buffers.get(ix)).is_some_and(|b| b.id == id);
+        let outline = (active && self.sidebar_visible && self.sidebar_mode == SidebarMode::Outline)
+            .then(|| super::outline_glue::current(self.outline_items_now(), line))
+            .flatten();
+        LineView { crumbs, test, outline }
+    }
+
+    /// Draw again whatever tab `id`'s caret line decides, if it changed.
+    pub(super) fn redraw_line_view(&mut self, id: u64, cx: &mut Context<Self>) {
+        let now = self.line_view(id);
+        let Some(was) = self.line_views.get(&id) else { return cx.notify() };
+        if was.outline != now.outline {
+            cx.notify();
+        } else if *was != now {
+            if let Some(crumbs) = self.crumb_views.borrow().get(&id) {
+                crumbs.update(cx, |_, cx| cx.notify());
+            }
+        }
+        self.line_views.insert(id, now);
+    }
+
+    /// As the workspace draws: what each shown tab's caret line decides.
+    pub(super) fn note_line_views(&mut self) {
+        let shown: Vec<u64> = [self.pane_active[0], if self.split { self.pane_active[1] } else { None }].into_iter().flatten().collect();
+        self.line_views.retain(|id, _| shown.contains(id));
+        for id in shown {
+            let view = self.line_view(id);
+            self.line_views.insert(id, view);
+        }
     }
 
     /// Tab `id`'s caret line (0-based), from what the observer stored.
@@ -44,6 +92,15 @@ impl Workspace {
     }
 }
 
+/// The breadcrumbs' symbols (line, name) and test, and the outline item
+/// highlighted, for a caret line.
+#[derive(Clone, PartialEq, Default)]
+pub(super) struct LineView {
+    crumbs: Vec<(u32, String)>,
+    test: Option<String>,
+    outline: Option<usize>,
+}
+
 /// The status bar's caret position, a view of its own so that only it draws
 /// again as the caret moves.
 pub(super) struct CursorStatus {
@@ -54,7 +111,14 @@ impl Render for CursorStatus {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let editor = self.workspace.upgrade().and_then(|w| w.read(cx).active_editor());
         let Some(editor) = editor else { return div().into_any_element() };
-        let pos = editor.read(cx).cursor_position();
+        let e = editor.read(cx);
+        let pos = e.cursor_position();
+        let (line, col) = (pos.line + 1, pos.character + 1);
+        // Room for any line of the file, so that moving the caret doesn't push
+        // the rest of the status bar around: besides the jitter, a view that
+        // changes size has the window around it built again.
+        let zeros = |n: usize, least: usize| "0".repeat(n.to_string().len().max(least));
+        let widest = format!("Ln {}, Col {}", zeros(e.text().lines_len().max(line as usize), 2), zeros(col as usize, 2));
         let theme = cx.theme();
         let workspace = self.workspace.clone();
         h_flex()
@@ -67,7 +131,13 @@ impl Render for CursorStatus {
             .rounded(px(5.))
             .cursor_pointer()
             .hover(|d| d.bg(theme.list_hover).text_color(theme.foreground))
-            .child(format!("Ln {}, Col {}", pos.line + 1, pos.character + 1))
+            .font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
+            .child(
+                div()
+                    .relative()
+                    .child(div().invisible().child(widest))
+                    .child(h_flex().absolute().inset_0().justify_end().whitespace_nowrap().child(format!("Ln {line}, Col {col}"))),
+            )
             .on_click(move |_, window, cx| {
                 let _ = workspace.update(cx, |this, cx| this.open_palette(":", window, cx));
             })
@@ -89,12 +159,45 @@ impl Workspace {
         view
     }
 
-    /// Forget the editor views of tabs that are gone or no longer text.
+    /// The breadcrumbs above text tab `ix`'s editor, unless they are off or
+    /// the tab has no file.
+    pub(super) fn crumbs_pane(&self, ix: usize, cx: &mut Context<Self>) -> Option<Entity<Crumbs>> {
+        let buffer = self.buffers.get(ix).filter(|b| b.path.is_some() && b.editor().is_some() && Settings::get(cx).breadcrumbs)?;
+        let id = buffer.id;
+        if let Some(view) = self.crumb_views.borrow().get(&id) {
+            return Some(view.clone());
+        }
+        let workspace = cx.entity().downgrade();
+        let view = cx.new(|_| Crumbs { workspace, id });
+        self.crumb_views.borrow_mut().insert(id, view.clone());
+        Some(view)
+    }
+
+    /// Forget the views of tabs that are gone or no longer text.
     pub(super) fn prune_editor_panes(&mut self) {
         let buffers = &self.buffers;
-        self.editor_views
-            .get_mut()
-            .retain(|id, _| buffers.iter().any(|b| b.id == *id && matches!(b.kind, BufferKind::Text(_))));
+        let text = |id: &u64| buffers.iter().any(|b| b.id == *id && matches!(b.kind, BufferKind::Text(_)));
+        self.editor_views.get_mut().retain(|id, _| text(id));
+        self.crumb_views.get_mut().retain(|id, _| text(id));
+    }
+}
+
+/// The breadcrumbs above a text tab's editor, as a view of their own, so that
+/// moving into another function draws them again and not the whole window.
+pub(super) struct Crumbs {
+    workspace: WeakEntity<Workspace>,
+    id: u64,
+}
+
+impl Render for Crumbs {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Only read: an update while drawing would have the whole window drawn
+        // again at the next frame.
+        let shown = self.workspace.upgrade().and_then(|workspace| {
+            let ws = workspace.read(cx);
+            ws.render_crumbs(ws.buffers.iter().position(|b| b.id == self.id)?, &self.workspace, cx)
+        });
+        shown.unwrap_or_else(|| div().into_any_element())
     }
 }
 

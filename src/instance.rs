@@ -111,20 +111,18 @@ fn secret() -> String {
 
 /// Accept paths from later copies: each delivery is queued in `incoming`,
 /// then `wake` is called. Runs on its own thread for the life of the app.
-pub fn listen(dir: &Path, incoming: Incoming, wake: impl Fn() + Send + 'static) {
+pub fn listen(dir: &Path, incoming: Incoming, wake: impl Fn() + Send + 'static) -> std::io::Result<()> {
     let secret = secret();
     if secret.is_empty() {
-        return;
+        return Err(std::io::Error::other("could not initialise the instance secret"));
     }
-    let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) else { return };
-    let Ok(addr) = listener.local_addr() else { return };
-    let _ = std::fs::create_dir_all(dir);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let addr = listener.local_addr()?;
+    std::fs::create_dir_all(dir)?;
     // Readable only by this user: the secret is what lets a program hand
     // QStar files to open.
-    if crate::settings::write_private(&address_file(dir), format!("{} {secret}\n", addr.port()).as_bytes()).is_err() {
-        return;
-    }
-    std::thread::spawn(move || {
+    crate::settings::write_private(&address_file(dir), format!("{} {secret}\n", addr.port()).as_bytes())?;
+    std::thread::Builder::new().name("instance-listener".into()).spawn(move || {
         for stream in listener.incoming().flatten() {
             let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
             let Ok(mut writer) = stream.try_clone() else { continue };
@@ -151,7 +149,8 @@ pub fn listen(dir: &Path, incoming: Incoming, wake: impl Fn() + Send + 'static) 
             let _ = writer.write_all(b"ok\n");
             wake();
         }
-    });
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -179,6 +178,15 @@ mod tests {
     }
 
     #[test]
+    fn handoff_round_trips_paths_and_positions_without_a_socket() {
+        let items = vec![Item::NewWindow, Item::Goto(12, 5), Item::Path(PathBuf::from("dir x/ä.py"))];
+        assert_eq!(encode(&items).lines().map(decode).collect::<Option<Vec<_>>>(), Some(items));
+        for bad in ["", "p ", "g 1", "g 1 x", "end"] {
+            assert!(decode(bad).is_none());
+        }
+    }
+
+    #[test]
     fn later_copies_hand_their_paths_over() {
         let dir = std::env::temp_dir().join(format!("qstar-instance-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -190,7 +198,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         listen(&dir, incoming.clone(), move || {
             let _ = tx.send(());
-        });
+        }).expect("start the loopback listener for instance handoff");
         assert!(forward(&dir, &items));
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(incoming.take(), items);

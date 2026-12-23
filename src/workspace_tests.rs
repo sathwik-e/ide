@@ -37,7 +37,9 @@ impl Workspace {
         let tests = testing::find(&text, &language, &path);
         let test = if all { None } else { testing::at(&tests, line).cloned() };
         if !all && test.is_none() {
-            let text = if tests.is_empty() {
+            let text = if !testing::supported(&language, &path) {
+                "QStar can't find tests in this kind of file yet. If the project has a test task, Run Task lists it.".to_string()
+            } else if tests.is_empty() {
                 "There are no tests in this file.".to_string()
             } else {
                 format!("Put the cursor in a test, or use Run Tests in File ({} here).", tests.len())
@@ -47,7 +49,7 @@ impl Workspace {
         let root = self.root(cx).filter(|r| path.starts_with(r)).or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
         let remote = self.remote_run_path(&path).is_some();
         let shell = if remote { Shell::Posix } else { Shell::LOCAL };
-        let plan = match testing::plan(&path, &root, &text, &language, test.as_ref(), shell) {
+        let plan = match testing::plan(&path, &root, &text, &language, test.as_ref(), shell, !remote) {
             Ok(plan) => plan,
             Err(err) => return note(format!("{err}."), window, cx),
         };
@@ -63,7 +65,7 @@ impl Workspace {
                 return;
             }
         }
-        self.run_in_runner_terminal(Some(plan.dir), plan.command, window, cx);
+        self.with_tool(plan.tool, path, window, cx, move |this, window, cx| this.run_in_runner_terminal(Some(plan.dir), plan.command, window, cx));
     }
 }
 

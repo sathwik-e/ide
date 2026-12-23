@@ -33,15 +33,20 @@ pub(super) fn resolve_default_font(cx: &mut App) {
     if cx.global::<super::Theme>().font_family != SYSTEM_UI_FONT {
         return;
     }
-    let installed = installed_font_names(cx);
-    if installed.is_empty() {
+    // AppKit provides the system UI font. Other backends (especially web)
+    // can start with no fonts and must check before calling resolve_font.
+    #[cfg(not(target_os = "macos"))]
+    if installed_font_names(cx).is_empty() {
         return;
     }
     let text_system = cx.text_system();
     let resolved = text_system
         .get_font_for_id(text_system.resolve_font(&font(SYSTEM_UI_FONT)))
         .map(|font| font.family);
-    let Some(family) = substitute(SYSTEM_UI_FONT, resolved.as_deref(), installed) else {
+    if resolved.as_deref().is_none_or(|name| name == SYSTEM_UI_FONT) {
+        return;
+    }
+    let Some(family) = substitute(SYSTEM_UI_FONT, resolved.as_deref(), installed_font_names(cx)) else {
         return;
     };
     tracing::info!("UI font {SYSTEM_UI_FONT:?} resolves to {family:?}, naming it on the theme.");

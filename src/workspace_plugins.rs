@@ -33,6 +33,7 @@ actions!(
     [
         CreateExtension,
         InstallExtension,
+        BrowseExtensions,
         ReloadExtensions,
         OpenExtensionsFolder,
         UninstallExtension,
@@ -44,6 +45,7 @@ actions!(
 pub fn commands() -> Vec<(&'static str, Option<&'static str>, Box<dyn gpui_kit::Action>)> {
     vec![
         ("Extensions: Create New Extension…", None, Box::new(CreateExtension)),
+        ("Extensions: Browse Gallery…", None, Box::new(BrowseExtensions)),
         ("Extensions: Install from Git URL…", None, Box::new(InstallExtension)),
         ("Extensions: Run Extension Command…", None, Box::new(RunExtensionCommand)),
         ("Extensions: Enable / Disable…", None, Box::new(ToggleExtension)),
@@ -389,6 +391,29 @@ impl Workspace {
         );
     }
 
+    fn browse_gallery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let items = crate::gallery::catalogue().into_iter().map(|e| {
+            let installed = self.plugins.list.iter().any(|p| p.id() == e.name);
+            let action = if installed { "Installed" } else { "Install" };
+            (format!("{action}  ·  {}  —  {}", e.display_name, e.description), e.name)
+        }).collect();
+        self.ask("QStar Gallery  ·  Search offline tools and press Enter to install", "No matching tool", items, false,
+            |this, answer, window, cx| {
+                let Answer::Picked(id) = answer else { return };
+                if this.plugins.list.iter().any(|p| p.id() == id) {
+                    return this.pick_extension_command(window, cx);
+                }
+                let note = match crate::gallery::install(&plugins::dir(), &id) {
+                    Ok(label) => {
+                        this.plugins_reload(false, cx);
+                        Notification::success(format!("Installed {label}. Find its commands in the palette."))
+                    }
+                    Err(e) => Notification::error(e),
+                };
+                window.push_notification(note.id::<PluginNotice>(), cx);
+            }, window, cx);
+    }
+
     fn install_extension(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ask_text(
             "Git URL of the extension, e.g. https://github.com/you/qstar-word-count",
@@ -515,6 +540,7 @@ impl Workspace {
             this.run_plugin(&a.plugin, &a.command, window, cx)
         }))
         .on_action(cx.listener(|this, _: &CreateExtension, window, cx| this.create_extension(window, cx)))
+        .on_action(cx.listener(|this, _: &BrowseExtensions, window, cx| this.browse_gallery(window, cx)))
         .on_action(cx.listener(|this, _: &InstallExtension, window, cx| this.install_extension(window, cx)))
         .on_action(cx.listener(|this, _: &RunExtensionCommand, window, cx| this.pick_extension_command(window, cx)))
         .on_action(cx.listener(|this, _: &ToggleExtension, window, cx| this.toggle_extension(window, cx)))

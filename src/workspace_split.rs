@@ -77,6 +77,7 @@ impl Workspace {
             return;
         }
         let Some(from) = self.buffers.iter().position(|b| b.id == id) else { return };
+        if !self.ensure_loaded(from, window, cx) { return; }
         let old_pane = self.buffers[from].pane;
         // Dropping on the only side's own bar or content changes nothing.
         if !self.split && pane == 0 && before.is_none() {
@@ -97,7 +98,9 @@ impl Workspace {
         self.buffers.insert(at, tab);
         if old_pane != pane && self.pane_active[old_pane] == Some(id) {
             let left: Vec<usize> = (0..self.buffers.len()).filter(|i| self.buffers[*i].pane == old_pane).collect();
-            let next = left.iter().copied().find(|i| *i >= from.min(self.buffers.len())).or(left.last().copied());
+            let next = left.iter().copied().filter(|i| *i >= from)
+                .chain(left.iter().rev().copied().filter(|i| *i < from))
+                .find(|&i| self.ensure_loaded(i, window, cx));
             self.pane_active[old_pane] = next.map(|i| self.buffers[i].id);
         }
         if self.split && !self.buffers.iter().any(|b| b.pane == old_pane) {
@@ -249,7 +252,7 @@ impl Workspace {
                 cx.listener(move |this, _, window, cx| this.focus_pane(pane, window, cx)),
             )
             .child(self.render_tabs(pane, cx))
-            .children(shown.and_then(|ix| self.render_crumbs(ix, cx)))
+            .children(shown.and_then(|ix| self.crumbs_pane(ix, cx)))
             .child(
                 div()
                     .flex_1()

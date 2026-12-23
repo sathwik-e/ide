@@ -51,6 +51,7 @@ pub struct Settings {
     pub soft_wrap: bool,
     /// Vim keys in the code editor (Normal, Insert and Visual modes).
     pub vim_mode: bool,
+    pub helix_mode: bool,
     /// The whole file in miniature beside the editor.
     pub minimap: bool,
     /// The lines that open the scopes around the top of the view, pinned there.
@@ -66,6 +67,8 @@ pub struct Settings {
     pub trim_trailing_whitespace: bool,
     /// Free the memory of saved tabs you haven't looked at for a while.
     pub sleep_inactive_tabs: bool,
+    /// Open the docked terminal with each window; off: on first use.
+    pub terminal_on_startup: bool,
     /// Minutes before an unused, saved tab goes to sleep.
     pub sleep_after_minutes: f32,
     pub insert_final_newline: bool,
@@ -228,6 +231,7 @@ impl Default for Settings {
             tab_size: 4,
             soft_wrap: false,
             vim_mode: false,
+            helix_mode: false,
             minimap: true,
             sticky_scroll: true,
             preview_tabs: true,
@@ -240,6 +244,7 @@ impl Default for Settings {
             local_history: true,
             trim_trailing_whitespace: true,
             sleep_inactive_tabs: true,
+            terminal_on_startup: true,
             sleep_after_minutes: 5.0,
             insert_final_newline: true,
             rainbow_indent: true,
@@ -298,6 +303,11 @@ impl Global for Settings {}
 
 impl Settings {
     pub fn dir() -> PathBuf {
+        // A separate, explicit profile for reproducible launches on macOS,
+        // where Launch Services may override HOME for a bundled app.
+        if let Some(dir) = std::env::var_os("QSTAR_CONFIG_DIR").map(PathBuf::from).filter(|p| p.is_absolute()) {
+            return dir;
+        }
         let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
         let dir = base.join("qstar");
         // One-time migration from the app's earlier names, which were only
@@ -321,6 +331,7 @@ impl Settings {
         let path = Self::path();
         match std::fs::read_to_string(&path) {
             Ok(text) => {
+                crate::trace_startup("settings read");
                 let (settings, problems) = Self::parse(&text);
                 if !problems.is_empty() {
                     keep_broken_copy(&path, &text, &problems);
@@ -346,6 +357,7 @@ impl Settings {
         if let Some(name) = crate::themes::renamed_theme(&s.theme) {
             s.theme = name.into();
         }
+        if s.helix_mode { s.vim_mode = false; }
         (s, problems)
     }
 
@@ -724,4 +736,19 @@ pub fn glass_supported() -> bool {
             .any(|k| std::env::var(k).is_ok_and(|d| d.to_ascii_uppercase().contains("KDE")));
         wayland && kde
     })
+}
+
+#[cfg(test)]
+mod startup_preferences {
+    use super::Settings;
+
+    #[test]
+    fn visual_defaults_and_docked_terminal_stay_on() {
+        let (s, errors) = Settings::parse("{}");
+        assert!(errors.is_empty());
+        assert!(s.terminal_on_startup && s.minimap && s.sticky_scroll && s.semantic_highlighting && s.glass);
+        assert!(!s.helix_mode && !s.vim_mode);
+        let (s, _) = Settings::parse(r#"{"vim_mode":true,"helix_mode":true,"terminal_on_startup":false}"#);
+        assert!(s.helix_mode && !s.vim_mode && !s.terminal_on_startup);
+    }
 }

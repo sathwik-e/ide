@@ -47,7 +47,7 @@ const STEPS: &[(&str, &str)] = &[
     ("Welcome to QStar", if crate::util::MAC { "A fast, native code editor for the Mac. This takes about two minutes." } else { "A fast, native code editor. This takes about two minutes." }),
     ("Pick a look", "Choose a theme. It applies right away, and you can change it whenever you like."),
     ("Make the code yours", "How code looks in the editor."),
-    ("Write code faster", "Smart features come from the language servers already on your machine. Nothing to set up."),
+    ("Write code faster", "Open a file in any common language. If its tools aren't on your computer, QStar offers to set them up in one step."),
     ("Run, debug and preview", "From a one-line script to a whole website, without leaving the editor."),
     ("Git, teamwork and remote", "Version control and working with others are built in."),
     ("Find your way around", "Get anywhere in a project with a few keys."),

@@ -176,6 +176,9 @@ package = "gpui-pre-sum-tree"
 [dependencies.sys-locale]
 version = "0.3"
 
+[dependencies.log]
+version = "0.4"
+
 [dependencies.tracing]
 version = "0.1.41"
 

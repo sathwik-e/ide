@@ -771,10 +771,18 @@ impl<T: TrackedDecoration> DecorationCollections<T> {
         id
     }
 
-    fn set(&mut self, id: DecorationCollectionId, decorations: Vec<T>) -> bool {
+    fn set(&mut self, id: DecorationCollectionId, decorations: Vec<T>) -> bool
+    where
+        T: PartialEq,
+    {
         let Some(current) = self.entries.get_mut(&id) else {
             return false;
         };
+        // Background scans often find the same ranges (including no matches).
+        // Preserve the interval index and avoid a redundant editor frame.
+        if current.decorations == decorations {
+            return false;
+        }
         *current = DecorationEntries::new(decorations);
         self.revision += 1;
         true
@@ -784,6 +792,9 @@ impl<T: TrackedDecoration> DecorationCollections<T> {
         let Some(current) = self.entries.get_mut(&id) else {
             return false;
         };
+        if decorations.is_empty() {
+            return false;
+        }
         current.decorations.extend(decorations);
         current.reindex();
         self.revision += 1;
@@ -1294,6 +1305,21 @@ mod tests {
                 .collect();
             assert_eq!(queried, scanned, "{range:?}");
         }
+    }
+
+    #[test]
+    fn unchanged_decorations_leave_the_index_and_frame_alone() {
+        let mut sets = DecorationCollections::<RangeDecoration>::default();
+        let id = sets.create(Vec::new());
+        let revision = sets.revision();
+        assert!(!sets.set(id, Vec::new()));
+        assert!(!sets.append(id, Vec::new()));
+        assert_eq!(sets.revision(), revision);
+        assert!(sets.set(id, vec![RangeDecoration::new(0..4)]));
+        assert!(!sets.set(id, vec![RangeDecoration::new(0..4)]));
+        assert!(sets.set(id, vec![RangeDecoration::new(1..4)]));
+        assert!(sets.set(id, Vec::new()));
+        assert_eq!(sets.revision(), revision + 3);
     }
 
     #[test]

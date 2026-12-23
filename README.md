@@ -45,6 +45,26 @@ Run it yourself on a Mac (it stops only the processes it started, and doesn't to
 cargo build --release && script/bench.sh results.md
 ```
 
+## One-click language setup
+
+Press Run in any project. If the language isn't on your computer, QStar asks once, then downloads it from its publisher, checks it, and runs your code. Completions, errors and the debugger come with it. It all goes in QStar's own folder and needs no administrator password, except for the C tools on macOS and Linux, which come from the system. **Setup: Set Up Languages…** lists the languages, their size, and a button to remove each. How it works and what is still untested: [docs/language-setup.md](docs/language-setup.md).
+
+## Development tool setup
+
+On first launch, **Development tools** checks which commands are available on your PATH. Read the list, then choose **Install or update all** or continue to the welcome tour. To check again, open **Setup: Review Development Tools** in the command palette.
+
+The button opens a local terminal in your home directory. It asks the package managers for their latest available versions of the named packages, including those already installed. Package channels can fix a major or minor version. This can change shared tools, download several GB, require administrator approval or affect other projects. The review does not start installations on its own. The editor and file operations work independently of external compilers.
+
+| System | Main packages | Requirements |
+|---|---|---|
+| Windows | Python and WinLibs GCC/G++ | WinGet from Microsoft App Installer |
+| macOS | Python and Apple Command Line Tools | Homebrew for formulae and casks, Apple installer for compilers |
+| Linux | Python 3 and build-essential | APT and sudo on Ubuntu or Linux Mint |
+
+Language utilities also use npm, Cargo, Go, RubyGems, .NET or pip where listed. Some tools have no managed package for the platform. Those appear as **Separate setup**. Operating system entries stay under OS management. Check terminal messages for missing managers, repository errors or a requested restart. Restart QStar and review again after any PATH changes. A command found on PATH does not guarantee that it is configured for your project.
+
+The full command list lives in [tool_catalog.tsv](src/tool_catalog.tsv). A dot means the entry is omitted on that platform. A dash means separate setup. The catalogue does not install project dependencies, extensions, credentials or services.
+
 ## In pictures
 
 Made from the running app by [`script/screenshots.sh`](script/screenshots.sh), which drives QStar through each scene and captures its window.
@@ -66,7 +86,7 @@ Made from the running app by [`script/screenshots.sh`](script/screenshots.sh), w
 | **File badges** | Small colored type tags (`RS`, `PY`, `TS`…) in the explorer, tabs and quick open, or classic file-icon artwork (Settings → File badges). |
 | **Inspector** | `⌥⌘I`. File details (language, lines, size, indentation, git status), a clickable outline and the file's problems. |
 | **Integrated terminal** | `⌘J`. A real terminal (Alacritty's emulator core) with 256-color and true color, selection, scrollback and multiple tabs. **Split Terminal** (`⌘\` in a terminal, the columns button in the panel, or the palette) opens a second shell beside the one in front, with a draggable divider. **Find** (`⌘F`; Linux and Windows `Ctrl+Shift+F`) searches the output and scrollback with every match highlighted, `Enter` / `⇧Enter` to step. ⌘-click (Ctrl-click) a web address to open it, or a `file:line:col` (also `file(line,col)` and Python tracebacks) to open the file there. |
-| **Code Runner** | `⌘R` or `⌃⌥N`, or **Run** in the action bar. Runs the current file in the terminal (so programs can read input): about 80 languages by extension, scripts with a `#!` shebang, executables, and project files (Makefile, Dockerfile, package.json, Cargo.toml, go.mod, Package.swift, Gradle, Maven, mix, Deno, Gemfile, requirements.txt). HTML goes to Live Server, Markdown to the preview. If a toolchain is missing you get a notification with an **Install** button that runs the right command. Override any language in settings. |
+| **Code Runner** | `⌘R` or `⌃⌥N`, or **Run** in the action bar. Runs the current file in the terminal (so programs can read input): about 80 languages by extension, scripts with a `#!` shebang, executables, and project files (Makefile, Dockerfile, package.json, Cargo.toml, go.mod, Package.swift, Gradle, Maven, mix, Deno, Gemfile, requirements.txt). HTML goes to Live Server, Markdown to the preview. A file that belongs to a project runs through the project's own build (CMake, Make, Cargo, Go, .NET, Maven, Gradle, npm, a Python environment). If a toolchain is missing, QStar offers to set it up, or shows the install command. Override any language in settings. |
 | **Run tests** | `⌥⌘T` (Linux and Windows: `Ctrl+Alt+Shift+T`) runs the test at the cursor; **Run → Run Tests in File** runs every test in the file. `⌘.` inside a test offers both, and the breadcrumbs show a **Run test** button while the cursor is in one. Finds pytest and unittest tests, Rust `#[test]` functions (`cargo test`, module path included), Go `TestXxx` functions and Vitest, Jest or `node --test` cases, and runs them in the terminal from the right folder (the one with `pyproject.toml`, `Cargo.toml`, `package.json`…). On an SSH server or in a container they run there. |
 | **Prettier** | `⇧⌥F`. Uses a project-local Prettier, then global, then `npx`. Native formatters for Rust, Python (ruff/black), Go, C/C++, Swift, Zig, Lua and more. Optional format-on-save. |
 | **Live Server** | **Go Live** in the status bar (or `⌥L`, the title-bar button, right-click an HTML file → *Open with Live Server*, ⌘R on an HTML file, or `qstar --live page.html`). Serves the folder on port 5500 (next free port if taken), opens in the built-in browser or your default browser (Settings → Live Server). Saving HTML/JS reloads the page; saving CSS swaps stylesheets in place without a reload. The status bar shows **Port 5500** while running; click it to stop. |

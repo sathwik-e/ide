@@ -155,11 +155,13 @@ impl Render for Minimap {
         let cursor_line = e.cursor_position().line as usize;
         let max_chars = ((WIDTH - 10.) / CHAR) as usize;
         // (x, y, width, comment)
-        let mut bars: Vec<(f32, f32, f32, bool)> = Vec::new();
-        for i in first..lines.min(first + count) {
-            // Drawn on every keystroke: borrow the line where the rope holds
-            // it in one piece rather than copying each of a few hundred lines.
-            let slice = e.text().slice_line(i);
+        // Seek once, then walk only the visible LF lines. The iterator
+        // includes line endings, which indent and trim already handle.
+        let first = first.min(lines);
+        let count = count.min(lines - first);
+        let mut bars = Vec::with_capacity(count);
+        for (row, slice) in e.text().lines_at(first, ropey::LineType::LF).take(count).enumerate() {
+            let i = first + row;
             let owned;
             let text: &str = match slice.as_str() {
                 Some(text) => text,
@@ -169,9 +171,8 @@ impl Render for Minimap {
                 }
             };
             let Some(ind) = indent(text) else { continue };
-            let len = text.trim().chars().count();
-            let ind = ind.min(max_chars);
-            let len = len.min(max_chars - ind);
+            if ind >= max_chars { continue }
+            let len = text.trim().chars().take(max_chars - ind).count();
             let t = text.trim_start();
             let comment = t.starts_with("//") || t.starts_with('#') && !t.starts_with("#[") || t.starts_with("/*") || t.starts_with('*');
             bars.push((ind as f32 * CHAR, i as f32 * PITCH - offset, len as f32 * CHAR, comment));
@@ -201,15 +202,19 @@ impl Render for Minimap {
                     move |b, _, window, _| {
                         let o = b.origin;
                         let w = b.size.width;
-                        window.paint_quad(fill(Bounds::new(point(o.x, o.y + px(lens_rect.0)), size(w, px(lens_rect.1))), lens));
-                        for (x, y, len, comment) in &bars {
-                            if *len <= 0. {
-                                continue;
+                        // One layer: painted in this order, and placed among the
+                        // window's shapes once instead of once per line.
+                        window.paint_layer(b, |window| {
+                            window.paint_quad(fill(Bounds::new(point(o.x, o.y + px(lens_rect.0)), size(w, px(lens_rect.1))), lens));
+                            for (x, y, len, comment) in &bars {
+                                if *len <= 0. {
+                                    continue;
+                                }
+                                let r = Bounds::new(point(o.x + px(6. + x), o.y + px(*y)), size(px(*len), px(PITCH * 0.75)));
+                                window.paint_quad(fill(r, if *comment { faint } else { ink }));
                             }
-                            let r = Bounds::new(point(o.x + px(6. + x), o.y + px(*y)), size(px(*len), px(PITCH * 0.75)));
-                            window.paint_quad(fill(r, if *comment { faint } else { ink }));
-                        }
-                        window.paint_quad(fill(Bounds::new(point(o.x, o.y + px(caret_y)), size(w, px(PITCH))), caret));
+                            window.paint_quad(fill(Bounds::new(point(o.x, o.y + px(caret_y)), size(w, px(PITCH))), caret));
+                        });
                     },
                 )
                 .absolute()
@@ -280,6 +285,9 @@ impl Render for StickyScroll {
             // The same face and size as the code under it.
             .font_family(theme.mono_font_family.clone())
             .text_size(px(font_size))
+            // Lines as high as their rows. Text sticking out of the first one
+            // would have the whole window laid out again whenever it shows.
+            .line_height(lh)
             .absolute()
             .top_0()
             .left_0()

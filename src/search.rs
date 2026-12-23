@@ -21,6 +21,7 @@ use crate::{
 };
 
 pub enum SearchEvent {
+    EditResults,
     Open(PathBuf, u32),
     ReplaceAll(ReplaceRequest),
 }
@@ -116,6 +117,11 @@ impl SearchPanel {
         self.results.clear();
         self.total = 0;
         cx.notify();
+    }
+
+    pub fn result_lines(&self) -> Vec<(PathBuf, usize)> {
+        if self.searching || self.error.is_some() { return Vec::new(); }
+        self.results.iter().flat_map(|f| f.lines.iter().map(|h| (f.path.clone(), h.line.saturating_sub(1) as usize))).collect()
     }
 
     /// Paths of the files with results, as shown.
@@ -370,6 +376,10 @@ impl Render for SearchPanel {
                                     })),
                             ),
                     )
+                    .when(self.total > 0 && !self.searching && self.error.is_none(), |d| {
+                        d.child(Button::new("edit-results").small().ghost().label("Edit in one tab")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SearchEvent::EditResults))))
+                    })
                     .when(self.show_filters, |d| {
                         d.child(div().pl(px(20.)).child(Input::new(&self.include).small().cleanable(true)))
                             .child(div().pl(px(20.)).child(Input::new(&self.exclude).small().cleanable(true)))

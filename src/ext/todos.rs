@@ -126,10 +126,10 @@ pub struct ProjectTodo {
 pub const MAX_PROJECT_TODOS: usize = 5000;
 
 /// Walk a project (respecting .gitignore) and collect its TODOs.
-pub fn scan_project(root: &Path) -> Vec<ProjectTodo> {
+pub fn scan_project(root: &Path, cancelled: impl Fn() -> bool) -> Vec<ProjectTodo> {
     let mut out = Vec::new();
     for entry in ignore::WalkBuilder::new(root).hidden(true).build().flatten() {
-        if out.len() >= MAX_PROJECT_TODOS {
+        if cancelled() || out.len() >= MAX_PROJECT_TODOS {
             break;
         }
         if !entry.file_type().is_some_and(|t| t.is_file()) {
@@ -223,7 +223,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.py"), "x = 1\n    # TODO: first\n# HACK second\n").unwrap();
-        let todos = scan_project(&dir);
+        assert!(scan_project(&dir, || true).is_empty());
+        let todos = scan_project(&dir, || false);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(todos.len(), 2);
         assert_eq!((todos[0].line, todos[0].column, todos[0].text.as_str()), (2, 7, "first"));

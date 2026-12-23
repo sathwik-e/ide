@@ -104,6 +104,7 @@ pub fn extract(text: &str, language: &str) -> Vec<Symbol> {
 /// a `)` or `]` there still belongs to a multi-line signature. Markdown
 /// headings run until the next heading of the same or a higher level.
 pub fn ends(text: &str, symbols: &[Symbol]) -> Vec<u32> {
+    if symbols.is_empty() { return Vec::new(); }
     let lines: Vec<&str> = text.lines().take(20_000).collect();
     let indent = |l: &str| l.chars().take_while(|c| *c == ' ' || *c == '\t').map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>();
     let last = lines.len() as u32;

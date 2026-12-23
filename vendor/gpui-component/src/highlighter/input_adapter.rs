@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     ops::Range,
     rc::Rc,
     sync::{
@@ -12,7 +12,7 @@ use std::{
 use gpui::{HighlightStyle, SharedString, Task};
 use gpui_base::input::{
     EditorState, FoldRange, HighlightStyleResolver, InputEdit as BaseInputEdit, InputHighlighter,
-    InputHighlighterFactory,
+    InputHighlighterFactory, SyntaxContext,
 };
 use ropey::Rope;
 use tree_sitter::{InputEdit, ParseOptions, Point};
@@ -37,6 +37,9 @@ const PARSE_DEBOUNCE: Duration = Duration::from_millis(150);
 struct TreeSitterInputHighlighter {
     inner: Rc<RefCell<SyntaxHighlighter>>,
     parse_task: Rc<RefCell<Option<Task<()>>>>,
+    /// QStar patch: the tree is that of the text as it is now, not an earlier
+    /// one with the places of its nodes moved along.
+    parsed: Rc<Cell<bool>>,
 }
 
 impl TreeSitterInputHighlighter {
@@ -44,6 +47,7 @@ impl TreeSitterInputHighlighter {
         Self {
             inner: Rc::new(RefCell::new(SyntaxHighlighter::new(language))),
             parse_task: Rc::new(RefCell::new(None)),
+            parsed: Rc::default(),
         }
     }
 
@@ -57,6 +61,7 @@ impl TreeSitterInputHighlighter {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<EditorState>,
     ) {
+        self.parsed.set(completed);
         if completed {
             self.parse_task.borrow_mut().take();
             return;
@@ -64,6 +69,7 @@ impl TreeSitterInputHighlighter {
 
         let highlighter = self.inner.clone();
         let parse_task = self.parse_task.clone();
+        let parsed = self.parsed.clone();
         let language = highlighter.borrow().language().clone();
         let old_tree = highlighter.borrow().tree().cloned();
         let injection_data = highlighter.borrow().injection_parse_data();
@@ -124,9 +130,11 @@ impl TreeSitterInputHighlighter {
                 .await;
 
             if let Some((tree, injections, folds)) = result {
+                // An edit since then would have replaced this task.
                 highlighter
                     .borrow_mut()
                     .apply_background_tree(tree, &text_for_apply, injections);
+                parsed.set(true);
                 let _ = entity.update(cx, |state, cx| {
                     state.apply_highlighter_fold_candidates(folds, cx);
                 });
@@ -208,6 +216,30 @@ impl InputHighlighter for TreeSitterInputHighlighter {
     ) -> Vec<(Range<usize>, HighlightStyle)> {
         self.inner.borrow().styles(range, resolver)
     }
+
+    fn prepare(&self, range: &Range<usize>) {
+        self.inner.borrow().prepare(range);
+    }
+
+    /// A file too large to parse on each key was also too large to parse for
+    /// this: it took 5 ms at every Return and then counted as code throughout,
+    /// comments and strings included. Its tree a moment ago knows better.
+    fn context_at(&self, text: &Rope, offset: usize) -> Option<SyntaxContext> {
+        if !self.parsed.get() && text.len() <= SYNC_PARSE_MAX_BYTES {
+            return None;
+        }
+        let highlighter = self.inner.borrow();
+        let tree = highlighter.tree()?;
+        if tree.root_node().end_byte() > text.len() {
+            return None;
+        }
+        Some(crate::input::syntax_context::context_in(
+            tree,
+            text,
+            offset.min(text.len()),
+        ))
+    }
+
     fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {
         self.inner
             .borrow()
@@ -244,29 +276,8 @@ fn extract_fold_ranges_in_range(
     tree: &tree_sitter::Tree,
     byte_range: Range<usize>,
 ) -> Vec<FoldRange> {
-    fn collect(node: tree_sitter::Node, bytes: &Range<usize>, ranges: &mut Vec<FoldRange>) {
-        if node.end_byte() <= bytes.start || node.start_byte() >= bytes.end {
-            return;
-        }
-        let start = node.start_position().row;
-        let end = node.end_position().row;
-        if end.saturating_sub(start) < 2 {
-            return;
-        }
-        ranges.push(FoldRange::new(start, end));
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            collect(child, bytes, ranges);
-        }
-    }
-
-    let root = tree.root_node();
-    let mut ranges = Vec::new();
-    let mut cursor = root.walk();
-    for child in root.named_children(&mut cursor) {
-        collect(child, &byte_range, &mut ranges);
-    }
-    ranges.sort_by_key(|range| range.start_line);
-    ranges.dedup_by_key(|range| range.start_line);
-    ranges
+    super::fold_scan::fold_lines(tree, byte_range)
+        .into_iter()
+        .map(|(start, end)| FoldRange::new(start, end))
+        .collect()
 }

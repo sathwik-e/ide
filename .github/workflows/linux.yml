@@ -121,6 +121,19 @@ jobs:
           grep -q "window opened" ~/.config/qstar/qstar.log
           if grep -iE 'panicked|wgpu error|failed to open window' ~/.config/qstar/qstar.log qstar.out; then exit 1; fi
           kill $APP
+          wait "$APP" || true
+          # A fresh profile on the installed build with no build tools on
+          # PATH. The ordinary desktop test above still runs independently.
+          CLEAN=$(mktemp -d)
+          mkdir "$CLEAN/bin"
+          PATH="$CLEAN/bin" SHELL=/bin/sh QSTAR_CONFIG_DIR="$CLEAN/config" \
+            "$HOME/.local/share/qstar/qstar" --review-tools > "$CLEAN/start.log" 2>&1 &
+          PROBE=$!
+          sleep 15
+          kill -0 "$PROBE" || { cat "$CLEAN/start.log"; exit 1; }
+          grep -q "window opened" "$CLEAN/config/qstar.log"
+          kill "$PROBE"
+          wait "$PROBE" || true
           test -z "${BLANK:-}"
       - name: Uninstall
         env:

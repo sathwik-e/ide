@@ -168,6 +168,8 @@ pub enum Msg {
     Sync { path: String, state: String },
     /// An edit (base64 Yjs update); `from` is the sender (0 = host).
     Update { path: String, update: String, from: u32 },
+    /// Optional presence, sent only by users who choose to share their line.
+    Cursor { path: String, row: u32, from: u32, name: String },
     /// A guest saved; the host writes the file.
     Save { path: String },
     /// Something couldn't be shared (e.g. a binary file).
@@ -353,6 +355,7 @@ pub enum Event {
     OpenRequest { peer: u32, path: String },
     Synced { path: String, state: Vec<u8> },
     Remote { path: String, update: Vec<u8> },
+    Cursor { path: String, row: u32, from: u32, name: String },
     SaveRequest { path: String },
     ShareError { path: String, message: String },
     Peers(Vec<String>),
@@ -449,6 +452,10 @@ pub struct Host {
 }
 
 impl Host {
+    pub fn shares(&self, path: &str) -> bool {
+        self.files.lock().is_ok_and(|files| files.set.contains(path))
+    }
+
     /// Listen on `port` (or any free port when it's taken).
     pub fn start(port: u16, name: String, files: Vec<String>) -> Result<(Host, Events), String> {
         let listener = TcpListener::bind(("0.0.0.0", port))
@@ -638,6 +645,7 @@ fn serve_guest(
     let _ = etx.send_blocking(Event::Joined(name.clone()));
     let _ = etx.send_blocking(Event::Peers(names(&peers)));
 
+    let mut last_cursor: Option<std::time::Instant> = None;
     // Only the files the host lists can be opened, edited or saved.
     let shared = |path: &str| -> Option<String> {
         let path = safe_rel(path)?;
@@ -655,6 +663,14 @@ fn serve_guest(
                 if let Some(path) = shared(&path) {
                     let _ = etx.send_blocking(Event::OpenRequest { peer: id, path });
                 }
+            }
+            Msg::Cursor { path, row, .. } => {
+                if last_cursor.is_some_and(|last| last.elapsed().as_millis() < 75) { continue; }
+                let Some(path) = shared(&path) else { continue };
+                last_cursor = Some(std::time::Instant::now());
+                // Bind identity to the connection, never to guest-supplied fields.
+                broadcast(&peers, &Msg::Cursor { path: path.clone(), row, from: id, name: name.clone() }, Some(id));
+                let _ = etx.send_blocking(Event::Cursor { path, row, from: id, name: name.clone() });
             }
             Msg::Update { path, update, .. } => {
                 let Some(path) = shared(&path) else { continue };
@@ -750,6 +766,9 @@ impl Guest {
                 let event = match msg {
                     Msg::Sync { path, state } => safe_rel(&path).zip(unb64(&state).ok()).map(|(path, state)| Event::Synced { path, state }),
                     Msg::Update { path, update, .. } => safe_rel(&path).zip(unb64(&update).ok()).map(|(path, update)| Event::Remote { path, update }),
+                    Msg::Cursor { path, row, from, name } => safe_rel(&path).map(|path| Event::Cursor {
+                        path, row, from, name: name.chars().filter(|c| !c.is_control()).take(40).collect(),
+                    }),
                     Msg::Peers { names } => Some(Event::Peers(names)),
                     Msg::Error { path, message } => safe_rel(&path).map(|path| Event::ShareError { path, message }),
                     _ => None,

@@ -50,6 +50,15 @@ fn installed_default_mono_font_family(cx: &App) -> SharedString {
     RESOLVED
         .get_or_init(|| {
             let default = default_mono_font_family();
+            // On macOS, avoid enumerating every family on the first frame.
+            // Core Text can substitute another face, so require an exact family
+            // match. Keep the complete original fallback for missing fonts.
+            #[cfg(target_os = "macos")]
+            if core_text::font::new_from_name(default.as_ref(), 13.0)
+                .is_ok_and(|face| face.family_name() == default.as_ref())
+            {
+                return default;
+            }
             let family = first_installed(&default, MONO_FONT_ALTERNATES, installed_font_names(cx));
             if family != default {
                 tracing::warn!(

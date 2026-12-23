@@ -89,12 +89,61 @@ impl Encoding {
     }
 }
 
+impl Encoding {
+    /// Most buffers already have the exact required disk representation.
+    pub fn save_bytes(self, eol: Eol, text: &str) -> Result<std::borrow::Cow<'_, [u8]>, char> {
+        if self == Self::Utf8 && eol == Eol::Lf && !text.contains('\r') {
+            return Ok(std::borrow::Cow::Borrowed(text.as_bytes()));
+        }
+        self.encode(&eol.apply(text)).map(std::borrow::Cow::Owned)
+    }
+}
+
+#[test]
+fn save_bytes_keep_encoding_errors_and_line_endings() {
+    use std::borrow::Cow;
+    assert!(matches!(Encoding::Utf8.save_bytes(Eol::Lf, "🏁\n"), Ok(Cow::Borrowed(_))));
+    for (_, enc) in choices() {
+        for eol in [Eol::Lf, Eol::Crlf] {
+            for text in ["", "x\r\ny\nz\r", "🏁\n", "été\n"] {
+                assert_eq!(enc.save_bytes(eol, text).map(Cow::into_owned), enc.encode(&eol.apply(text)));
+            }
+        }
+    }
+}
+
 fn utf16(data: &[u8], le: bool) -> String {
     let units: Vec<u16> = data
         .chunks_exact(2)
         .map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) })
         .collect();
     String::from_utf16_lossy(&units)
+}
+
+/// Reuse the read allocation for plain UTF-8. Other encodings and
+/// binary files follow the same detection rules as borrowed input.
+pub fn decode_owned(bytes: Vec<u8>) -> Result<(String, Encoding), Vec<u8>> {
+    let special = bytes.starts_with(&[0xef, 0xbb, 0xbf])
+        || bytes[..bytes.len().min(8192)].contains(&0);
+    let bytes = if special {
+        bytes
+    } else {
+        match String::from_utf8(bytes) {
+            Ok(text) => return Ok((text, Encoding::Utf8)),
+            Err(err) => err.into_bytes(),
+        }
+    };
+    decode(&bytes).ok_or(bytes)
+}
+
+#[test]
+fn owned_decode_matches_detection_and_reuses_utf8() {
+    let bytes = "🏁 race".as_bytes().to_vec();
+    let address = bytes.as_ptr();
+    assert_eq!(decode_owned(bytes).unwrap().0.as_ptr(), address);
+    for input in [b"".as_slice(), b"a\x00b", b"\xef\xbb\xbfabc", b"\xfe\xff\x00a", b"\xff\xfea\x00", b"\x91test", b"a\r\nb"] {
+        assert_eq!(decode_owned(input.to_vec()).ok(), decode(input));
+    }
 }
 
 /// Decode file bytes: (text, encoding), or `None` if they're binary.

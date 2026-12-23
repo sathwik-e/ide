@@ -316,17 +316,54 @@ pub fn save(path: &Path, nb: &Value) -> std::io::Result<()> {
     result
 }
 
-/// Cells the notebook page asked to run (its ▶ links), as (notebook, cell).
-static REQUESTS: Mutex<Vec<(PathBuf, usize)>> = Mutex::new(Vec::new());
+/// Route clicks to a live notebook without waking idle editors.
+type Clicks = smol::channel::Sender<usize>;
+static LISTENERS: Mutex<Vec<(PathBuf, Clicks)>> = Mutex::new(Vec::new());
 
-pub fn request(path: PathBuf, cell: usize) {
-    if let Ok(mut q) = REQUESTS.lock() {
-        q.push((path, cell));
+pub struct Listener(Clicks);
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.0.close();
+        if let Ok(mut listeners) = LISTENERS.lock() {
+            listeners.retain(|(_, tx)| !tx.is_closed());
+        }
     }
 }
 
-pub fn take_requests() -> Vec<(PathBuf, usize)> {
-    REQUESTS.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+pub fn listen(path: PathBuf) -> (Listener, smol::channel::Receiver<usize>) {
+    let (tx, rx) = smol::channel::unbounded();
+    if let Ok(mut listeners) = LISTENERS.lock() {
+        listeners.push((path, tx.clone()));
+    }
+    (Listener(tx), rx)
+}
+
+pub fn request(path: PathBuf, cell: usize) {
+    if let Ok(listeners) = LISTENERS.lock() {
+        for (p, tx) in listeners.iter().rev() {
+            if p == &path && tx.try_send(cell).is_ok() {
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn clicks_follow_the_active_notebook_without_polling() {
+    let a = PathBuf::from("test-only-a.ipynb");
+    let b = PathBuf::from("test-only-b.ipynb");
+    request(a.clone(), 99);
+    let (guard, first) = listen(a.clone());
+    let (_other, second) = listen(b.clone());
+    request(b, 2);
+    assert_eq!(second.try_recv(), Ok(2));
+    assert!(first.is_empty());
+    request(a.clone(), 3);
+    assert_eq!(first.try_recv(), Ok(3));
+    drop(guard);
+    request(a, 4);
+    assert!(first.is_closed() && first.is_empty());
 }
 
 #[cfg(test)]

@@ -65,6 +65,17 @@ pub trait InputHighlighter {
         resolver: &dyn HighlightStyleResolver,
     ) -> Vec<(Range<usize>, HighlightStyle)>;
 
+    /// QStar patch: [`Self::styles`] will likely be asked for `range` next, so
+    /// get the slow part of it done while nothing is being drawn.
+    fn prepare(&self, _range: &Range<usize>) {}
+
+    /// QStar patch: what `offset` of `text` sits in, if that is known without
+    /// parsing `text` for it. `None` asks the [`SyntaxContextProvider`], which
+    /// parses all of it.
+    fn context_at(&self, _text: &Rope, _offset: usize) -> Option<SyntaxContext> {
+        None
+    }
+
     fn fold_ranges(&self, text: &Rope) -> Vec<FoldRange>;
 
     fn fold_ranges_for_edit(&self, range: Range<usize>, text: &Rope) -> Vec<FoldRange> {

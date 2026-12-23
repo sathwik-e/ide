@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::{WindowExt as _, notification::Notification};
+use gpui_kit::component::{input::RopeExt as _, WindowExt as _, notification::Notification};
 use gpui_kit::*;
 
 use super::{Workspace, prompt_glue::Answer};
@@ -48,6 +48,10 @@ pub struct CollabState {
     /// contents are only accepted for these.
     requested: HashSet<String>,
     peers: Vec<String>,
+    // None until the local participant opts in for this session.
+    cursor_sender: Option<Task<()>>,
+    cursors: std::collections::BTreeMap<u32, (String, String, u32)>,
+    following: Option<u32>,
     invite: Option<String>,
     _events: Option<Task<()>>,
 }
@@ -172,6 +176,50 @@ impl Workspace {
         }));
     }
 
+    fn toggle_share_line(&mut self, cx: &mut Context<Self>) {
+        if self.collab.cursor_sender.take().is_some() || self.collab.role.is_none() { return; }
+        self.collab.cursor_sender = Some(cx.spawn(async move |this, cx| {
+            let mut sent = None;
+            let mut last = std::time::Instant::now();
+            loop {
+                smol::Timer::after(std::time::Duration::from_millis(125)).await;
+                if this.update(cx, |this, cx| {
+                    let Some(b) = this.active.and_then(|ix| this.buffers.get(ix)) else { return };
+                    let Some(e) = b.editor() else { return };
+                    if !this.collab.last.contains_key(&b.id) { return; }
+                    let row = e.read(cx).cursor_position().line;
+                    if sent == Some((b.id, row)) && last.elapsed().as_secs() < 3 { return; }
+                    let Some(path) = b.path.as_deref().and_then(|p| this.collab_rel(p)) else { return };
+                    let Some(role) = this.collab.role.as_ref() else { return };
+                    if let Role::Host(h) = role && !h.shares(&path) { return; }
+                    let msg = Msg::Cursor { path, row, from: 0, name: "Host".into() };
+                    match role {
+                        Role::Host(h) => h.broadcast(&msg, None),
+                        Role::Guest(g) => g.send(&msg),
+                    }
+                    sent = Some((b.id, row));
+                    last = std::time::Instant::now();
+                }).is_err() { break; }
+            }
+        }));
+    }
+
+    // Only scroll the currently active, already shared editor. Never open a
+    // peer-supplied path, change focus or move the local edit selection.
+    fn follow_line(&self, cx: &mut Context<Self>) {
+        let Some((_, path, row)) = self.collab.following.and_then(|id| self.collab.cursors.get(&id)) else { return };
+        let Some(b) = self.active.and_then(|ix| self.buffers.get(ix)) else { return };
+        if !self.collab.last.contains_key(&b.id) || b.path.as_deref().and_then(|p| self.collab_rel(p)).as_ref() != Some(path) { return; }
+        let Some(editor) = b.editor() else { return };
+        editor.update(cx, |e, cx| {
+            let Some(visible) = e.visible_row_range() else { return };
+            let Some(height) = e.line_height() else { return };
+            if let Some(top) = follow_top(*row, visible, e.text().lines_len()) {
+                e.set_scroll_y_f64(-(top as f64 * f32::from(height) as f64), cx);
+            }
+        });
+    }
+
     fn on_collab_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::Welcome { host, peers, files } => {
@@ -267,7 +315,18 @@ impl Workspace {
             Event::ShareError { path, message } => {
                 self.collab_note(Notification::warning(format!("{path}: {message}")), window, cx);
             }
-            Event::Peers(names) => self.collab.peers = names,
+            Event::Cursor { path, row, from, name } => {
+                if !self.collab.docs.contains_key(&path) { return; }
+                if self.collab.cursors.len() >= 64 && !self.collab.cursors.contains_key(&from) { return; }
+                self.collab.cursors.insert(from, (name, path, row));
+                if self.collab.following == Some(from) { self.follow_line(cx); }
+                return;
+            }
+            Event::Peers(names) => {
+                self.collab.peers = names;
+                self.collab.cursors.clear();
+                self.collab.following = None;
+            },
             Event::Joined(name) => self.collab_note(Notification::info(format!("{name} joined")), window, cx),
             Event::Left(name) => self.collab_note(Notification::info(format!("{name} left")), window, cx),
             Event::Closed(reason) => {
@@ -410,6 +469,9 @@ impl Workspace {
             }
             None => None,
         };
+        self.collab.cursor_sender = None;
+        self.collab.cursors.clear();
+        self.collab.following = None;
         self.collab.docs.clear();
         self.collab.last.clear();
         self.collab.requested.clear();
@@ -430,6 +492,8 @@ impl Workspace {
             Role::Host(_) => format!("Sharing · {others} guest{}", if others == 1 { "" } else { "s" }),
             Role::Guest(_) => format!("Live · {} here", others + 1),
         };
+        let label = if self.collab.following.is_some() { format!("{label} · Following") } else { label };
+        let label = if self.collab.cursor_sender.is_some() { format!("{label} · Line shared") } else { label };
         vec![("sb-collab", label, Lucide::RadioTower, Box::new(ShowCollabMenu))]
     }
 
@@ -446,6 +510,18 @@ impl Workspace {
                 items.push(("Join Session…".into(), "join".into()));
             }
         }
+        if self.collab.role.is_some() {
+            let share = if self.collab.cursor_sender.is_some() { "Stop Sharing My Cursor Line" } else { "Share My File and Cursor Line" };
+            items.push((share.into(), "cursor".into()));
+            if self.collab.following.is_some() {
+                items.push(("Stop Following".into(), "unfollow".into()));
+            }
+            for (id, (name, path, row)) in &self.collab.cursors {
+                if self.active == self.buffer_for_rel(path) && self.active.is_some() {
+                    items.push((format!("Follow {name} (#{id}) in this file · line {}", row.saturating_add(1)), format!("follow-{id}")));
+                }
+            }
+        }
         for p in &self.collab.peers {
             items.push((format!("● {p}"), String::new()));
         }
@@ -457,12 +533,19 @@ impl Workspace {
             |this, answer, window, cx| {
                 let Answer::Picked(v) = answer else { return };
                 match v.as_str() {
+                    "cursor" => this.toggle_share_line(cx),
+                    "unfollow" => this.collab.following = None,
+                    key if key.starts_with("follow-") => {
+                        this.collab.following = key[7..].parse().ok().filter(|id| this.collab.cursors.contains_key(id));
+                        this.follow_line(cx);
+                    }
                     "copy" => this.copy_invite(window, cx),
                     "stop" => this.end_session(true, window, cx),
                     "share" => this.start_sharing(window, cx),
                     "join" => this.join_session(window, cx),
                     _ => {}
                 }
+                cx.notify();
             },
             window,
             cx,
@@ -476,4 +559,22 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &CopyInvite, window, cx| this.copy_invite(window, cx)))
             .on_action(cx.listener(|this, _: &ShowCollabMenu, window, cx| this.collab_menu(window, cx)))
     }
+}
+
+fn follow_top(row: u32, visible: std::ops::Range<usize>, lines: usize) -> Option<usize> {
+    let row = row as usize;
+    if row >= lines || visible.is_empty() || visible.contains(&row) { return None; }
+    Some(row.saturating_sub(visible.len() / 2))
+}
+
+#[cfg(test)]
+mod follow_tests {
+use super::follow_top;
+#[test]
+fn follow_only_scrolls_for_valid_offscreen_rows() {
+    assert_eq!(follow_top(15, 10..20, 40), None);
+    assert_eq!(follow_top(u32::MAX, 10..20, 40), None);
+    assert_eq!(follow_top(2, 10..20, 40), Some(0));
+    assert_eq!(follow_top(30, 10..20, 40), Some(25));
+}
 }

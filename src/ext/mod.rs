@@ -53,7 +53,18 @@ pub struct BufferExt {
     pub highlight_gen: u64,
     /// Inlay hints by line: (0-based line, text).
     pub hints: Vec<(u32, String)>,
-    pub hints_gen: u64,
+    /// Asking the language server for hints, one part of the file at a time.
+    pub hints_task: Option<gpui_kit::Task<()>>,
+    pub hints_asked: Option<std::time::Instant>,
+    /// How often in a row the server wouldn't answer.
+    pub hints_refused: u32,
+    /// How many lines the text had when `hints` was last lined up with it.
+    pub hints_lines: usize,
+    /// Waiting for typing to rest before asking for inlay hints.
+    pub hints_wait: Option<gpui_kit::Task<()>>,
+    /// When the text last changed: what asks the language server about the
+    /// text waits until typing rests.
+    pub edited: Option<std::time::Instant>,
     /// Text before the latest edit, for Auto Rename Tag (markup files only).
     pub last_text: Option<String>,
     pub pair: Option<tags::Pair>,
@@ -93,7 +104,12 @@ impl BufferExt {
                 highlight_at: None,
                 highlight_gen: 0,
                 hints: Vec::new(),
-                hints_gen: 0,
+                hints_task: None,
+                hints_asked: None,
+                hints_refused: 0,
+                hints_lines: 0,
+                hints_wait: None,
+                edited: None,
                 last_text: None,
                 pair: None,
                 refresh_gen: 0,
@@ -142,9 +158,13 @@ pub fn scan(text: &str, lang: &str, ext: &Extensions, head: Option<&str>) -> Sca
     {
         out.git = Some(git_lines::changed_lines(head, text));
     }
-    out.line_starts = std::iter::once(0)
-        .chain(text.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i + 1))
-        .collect();
+    // Only gutter changes consume byte offsets. Avoid a second full scan
+    // for files outside Git, clean files and disabled gutters.
+    if out.git.as_ref().is_some_and(|changes| !changes.is_empty()) {
+        out.line_starts = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+            .collect();
+    }
     out
 }
 
@@ -484,11 +504,58 @@ pub fn word_occurrences(text: &str, offset: usize) -> Vec<Range<usize>> {
     out
 }
 
+/// Keep hints on their lines after an edit that took the text from `before`
+/// to `after` lines and left the cursor on line `cursor`, until the language
+/// server answers for the new text. `start_empty`: the line the edit began on
+/// is now empty, so what was on it moved down whole.
+pub fn shift_hints(hints: &mut Vec<(u32, String)>, before: usize, after: usize, cursor: u32, start_empty: bool) {
+    if after > before {
+        let added = (after - before) as u32;
+        let start = cursor.saturating_sub(added);
+        for (line, _) in hints.iter_mut() {
+            if *line > start || (*line == start && start_empty) {
+                *line += added;
+            }
+        }
+    } else if after < before {
+        // The lines up to cursor + gone were joined to the cursor's: only the
+        // last one's end is still the end of a line.
+        let gone = (before - after) as u32;
+        hints.retain_mut(|(line, _)| {
+            if *line < cursor {
+                return true;
+            }
+            if *line < cursor + gone {
+                return false;
+            }
+            *line -= gone;
+            true
+        });
+    }
+}
+
+/// Put the `new` hints of `rows` in place of the old ones there. Returns
+/// whether that changed anything.
+pub fn replace_hints(hints: &mut Vec<(u32, String)>, rows: &Range<u32>, mut new: Vec<(u32, String)>) -> bool {
+    // Servers may answer for a little more than they were asked about.
+    new.retain(|(line, _)| rows.contains(line));
+    let from = hints.partition_point(|(line, _)| *line < rows.start);
+    let to = hints.partition_point(|(line, _)| *line < rows.end);
+    if hints[from..to] == new[..] {
+        return false;
+    }
+    hints.splice(from..to, new);
+    true
+}
+
 /// Inlay hints as end-of-line notes: the type hints (`total: i32`) of each
 /// line, in order. Parameter-name hints are left out: away from their
 /// arguments they'd only be noise.
 pub fn inlay_hint_lines(text: &str, value: &serde_json::Value) -> Vec<(u32, String)> {
     let mut by_line: std::collections::BTreeMap<u32, Vec<(u32, String)>> = Default::default();
+    // Where each line starts. A long file has thousands of hints: finding each
+    // one's line from the top of the file held the window up for over 100 ms.
+    let starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
     for hint in value.as_array().into_iter().flatten() {
         // 2 = parameter.
         if hint.get("kind").and_then(|k| k.as_u64()) == Some(2) {
@@ -504,7 +571,9 @@ pub fn inlay_hint_lines(text: &str, value: &serde_json::Value) -> Vec<(u32, Stri
             continue;
         }
         let Ok(pos) = serde_json::from_value::<lsp_types::Position>(hint.get("position").cloned().unwrap_or_default()) else { continue };
-        let offset = crate::lsp::to_offset(text, pos);
+        let offset = starts.get(pos.line as usize).map_or(text.len(), |&start| {
+            start + crate::lsp::to_offset(&text[start..], lsp_types::Position::new(0, pos.character))
+        });
         // The name the hint belongs to: the identifier right before it.
         let name: String = text[..offset]
             .chars()
@@ -536,6 +605,52 @@ pub fn inlay_hint_lines(text: &str, value: &serde_json::Value) -> Vec<(u32, Stri
 mod hint_tests {
     use super::*;
     use serde_json::json;
+
+    #[core::prelude::v1::test]
+    fn only_changed_gutters_need_line_offsets() {
+        let mut ext = Extensions { git_gutter: true, ..Default::default() };
+        let text = "é\nβ\n";
+        assert!(scan(text, "text", &ext, None).line_starts.is_empty());
+        assert!(scan(text, "text", &ext, Some(text)).line_starts.is_empty());
+        assert_eq!(scan(text, "text", &ext, Some("é\nz\n")).line_starts, [0, 3, 6]);
+        ext.git_gutter = false;
+        assert!(scan(text, "text", &ext, Some("é\nz\n")).line_starts.is_empty());
+    }
+
+    #[core::prelude::v1::test]
+    fn hints_stay_on_their_lines_through_edits() {
+        let hints = |v: &[u32]| v.iter().map(|l| (*l, l.to_string())).collect::<Vec<_>>();
+        let lines = |h: &[(u32, String)]| h.iter().map(|(l, t)| format!("{l}={t}")).collect::<Vec<_>>().join(" ");
+        // Return at the end of line 3: its own hint stays, later ones move.
+        let mut h = hints(&[1, 3, 4, 9]);
+        shift_hints(&mut h, 20, 21, 4, false);
+        assert_eq!(lines(&h), "1=1 3=3 5=4 10=9");
+        // Return at the start of line 3: the line moves down with its hint.
+        let mut h = hints(&[1, 3, 4]);
+        shift_hints(&mut h, 20, 21, 4, true);
+        assert_eq!(lines(&h), "1=1 4=3 5=4");
+        // Backspace at the start of line 4 joins it to line 3.
+        let mut h = hints(&[1, 3, 4, 9]);
+        shift_hints(&mut h, 20, 19, 3, false);
+        assert_eq!(lines(&h), "1=1 3=4 8=9");
+        // Letters within a line move nothing.
+        let mut h = hints(&[1, 3]);
+        shift_hints(&mut h, 20, 20, 3, false);
+        assert_eq!(lines(&h), "1=1 3=3");
+    }
+
+    #[core::prelude::v1::test]
+    fn hints_of_a_part_replace_the_old_ones_there() {
+        let hints = |v: &[(u32, &str)]| v.iter().map(|(l, t)| (*l, t.to_string())).collect::<Vec<_>>();
+        let mut have = hints(&[(1, "a"), (5, "b"), (7, "c"), (9, "d")]);
+        assert!(replace_hints(&mut have, &(5..9), hints(&[(4, "outside"), (6, "x"), (9, "outside")])));
+        assert_eq!(have, hints(&[(1, "a"), (6, "x"), (9, "d")]));
+        assert!(!replace_hints(&mut have, &(5..9), hints(&[(6, "x")])));
+        assert!(replace_hints(&mut have, &(9..50), Vec::new()));
+        assert_eq!(have, hints(&[(1, "a"), (6, "x")]));
+        assert!(replace_hints(&mut have, &(50..60), hints(&[(55, "y")])));
+        assert_eq!(have.last().unwrap().0, 55);
+    }
 
     #[core::prelude::v1::test]
     fn type_hints_by_line() {

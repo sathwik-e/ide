@@ -1,0 +1,446 @@
+{
+ "parts": {
+  "node": {
+   "version": "26.15.1",
+   "files": {
+    "macos-aarch64": [
+     {
+      "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-arm64.tar.gz",
+      "sha256": "61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515",
+      "size": 58495756
+     }
+    ],
+    "macos-x86_64": [
+     {
+      "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-x64.tar.gz",
+      "sha256": "e03baed9ebdf74d98987bff133984d3546458ace517fe6669c6e995ff0c61a32",
+      "size": 60010689
+     }
+    ],
+    "linux-x86_64": [
+     {
+      "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.gz",
+      "sha256": "1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd",
+      "size": 64168271
+     }
+    ],
+    "windows-x86_64": [
+     {
+      "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-win-x64.zip",
+      "sha256": "d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e",
+      "size": 41382715
+     }
+    ]
+   }
+  },
+  "python": {
+   "version": "3.13.18+20261215",
+   "files": {
+    "macos-aarch64": [
+     {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "sha256": "d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8",
+      "size": 22986874
+     }
+    ],
+    "macos-x86_64": [
+     {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-apple-darwin-install_only_stripped.tar.gz",
+      "sha256": "f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0",
+      "size": 22515558
+     }
+    ],
+    "linux-x86_64": [
+     {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+      "sha256": "ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7",
+      "size": 31647691
+     }
+    ],
+    "windows-x86_64": [
+     {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "sha256": "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932",
+      "size": 22419587
+     }
+    ]
+   }
+  },
+  "go": {
+   "version": "1.27.5",
+   "files": {
+    "macos-aarch64": [
+     {
+      "url": "https://go.dev/dl/go1.27.5.darwin-arm64.tar.gz",
+      "sha256": "fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0",
+      "size": 68324942
+     }
+    ],
+    "macos-x86_64": [
+     {
+      "url": "https://go.dev/dl/go1.27.5.darwin-amd64.tar.gz",
+      "sha256": "830cfc7aa9cac957f03908131bee2a0e0e5d5b22f1596e2b5dcdd8740e1ee597",
+      "size": 71849432
+     }
+    ],
+    "linux-x86_64": [
+     {
+      "url": "https://go.dev/dl/go1.27.5.linux-amd64.tar.gz",
+      "sha256": "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91",
+      "size": 70771336
+     }
+    ],
+    "windows-x86_64": [
+     {
+      "url": "https://go.dev/dl/go1.27.5.windows-amd64.zip",
+      "sha256": "d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847",
+      "size": 79174232
+     }
+    ]
+   }
+  },
+  "java": {
+   "version": "25.0.5.1+2",
+   "files": {
+    "macos-aarch64": [
+     {
+      "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_aarch64_mac_hotspot_25.0.5.1_2.tar.gz",
+      "sha256": "248353ea41be39d5d2c1c67c7ce0ae4d1668966aacd0c5308464bc1be42f677b",
+      "size": 136452381
+     }
+    ],
+    "macos-x86_64": [
+     {
+      "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_mac_hotspot_25.0.5.1_2.tar.gz",
+      "sha256": "b4b96fb7b9babd1b4faab1238e1835d0d7dd77b0690d220643c749a9ac00db36",
+      "size": 120339006
+     }
+    ],
+    "linux-x86_64": [
+     {
+      "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz",
+      "sha256": "760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0",
+      "size": 141362230
+     }
+    ],
+    "windows-x86_64": [
+     {
+      "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_windows_hotspot_25.0.5.1_2.zip",
+      "sha256": "849d380ab0a64d9098e7d3a2de28beb73841c3b255c8284f019ccd8748c5eb5b",
+      "size": 141295462
+     }
+    ]
+   }
+  },
+  "dotnet": {
+   "version": "10.0.405",
+   "files": {
+    "macos-aarch64": [
+     {
+      "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-arm64.tar.gz",
+      "sha512": "4930fde3d05c805ea811953d18fdad639dc5b06d865a24a5cbfa19552ec136b5cd30795d73c9cac5df4ec7e3f8c9236df154d2edb3ee3adbee0156f674cf4543",
+      "size": 233688102
+     }
+    ],
+    "macos-x86_64": [
+     {
+      "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-x64.tar.gz",
+      "sha512": "7bfabbb3225bf94932bbc22e2bd736b4198c4411845de25e0f20c890acc018d3748932e243110a378d328e4fef46869e484d74078b180fbf596f5ded22db77e5",
+      "size": 241733781
+     }
+    ],
+    "linux-x86_64": [
+     {
+      "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz",
+      "sha512": "04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5",
+      "size": 243163691
+     }
+    ],
+    "windows-x86_64": [
+     {
+      "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.zip",
+      "sha512": "0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282",
+      "size": 303609984
+     }
+    ]
+   }
+  },
+  "csharp-ls": {
+   "version": "0.28.0",
+   "files": {
+    "macos-aarch64": [
+     {
+      "url": "https://api.nuget.org/v3-flatcontainer/csharp-ls/0.28.0/csharp-ls.0.28.0.nupkg",
+      "sha512": "a138b9c8f9de9dd6343e9b0d0c8f4d51637bba7e38606b7c2b08b1d91e8eefa39f12123057f6625f425812b4361e52841bd2856704ec127ff50144ce05170a99",
+      "size": 21643814
+     }
+    ],
+    "macos-x86_64": [
+     {
+      "url": "https://api.nuget.org/v3-flatcontainer/csharp-ls/0.28.0/csharp-ls.0.28.0.nupkg",
+      "sha512": "a138b9c8f9de9dd6343e9b0d0c8f4d51637bba7e38606b7c2b08b1d91e8eefa39f12123057f6625f425812b4361e52841bd2856704ec127ff50144ce05170a99",
+      "size": 21643814
+     }
+    ],
+    "linux-x86_64": [
+     {
+      "url": "https://api.nuget.org/v3-flatcontainer/csharp-ls/0.28.0/csharp-ls.0.28.0.nupkg",
+      "sha512": "a138b9c8f9de9dd6343e9b0d0c8f4d51637bba7e38606b7c2b08b1d91e8eefa39f12123057f6625f425812b4361e52841bd2856704ec127ff50144ce05170a99",
+      "size": 21643814
+     }
+    ],
+    "windows-x86_64": [
+     {
+      "url": "https://api.nuget.org/v3-flatcontainer/csharp-ls/0.28.0/csharp-ls.0.28.0.nupkg",
+      "sha512": "a138b9c8f9de9dd6343e9b0d0c8f4d51637bba7e38606b7c2b08b1d91e8eefa39f12123057f6625f425812b4361e52841bd2856704ec127ff50144ce05170a99",
+      "size": 21643814
+     }
+    ]
+   }
+  },
+  "rust": {
+   "version": "1.100.1",
+   "files": {
+    "macos-aarch64": [
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-aarch64-apple-darwin.tar.gz",
+      "sha256": "587b18cf659f0e559485c4cf37eae773bba70b416b6cb9d5a5ce54dcd128fd20",
+      "size": 87069816
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/cargo-1.100.1-aarch64-apple-darwin.tar.gz",
+      "sha256": "38746e6966b59952ef65d26ecf0a43739674c0f66e9864b0c326259c9ddbb4b7",
+      "size": 13016365
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-aarch64-apple-darwin.tar.gz",
+      "sha256": "ef8d90d82e0b10592f1408c5626be69db3b2f84d08cd2ad972d86393eb63df99",
+      "size": 48374772
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rustfmt-1.100.1-aarch64-apple-darwin.tar.gz",
+      "sha256": "9c843275f2b1ed136ac5333b514dad7ca34c0834408f45ea07285cf94ca964cc",
+      "size": 2265749
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/clippy-1.100.1-aarch64-apple-darwin.tar.gz",
+      "sha256": "a537fa8ff572b61852114c2af1245b2104617d3a8cadaa0736010d47411ba476",
+      "size": 4570829
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-analyzer-1.100.1-aarch64-apple-darwin.tar.gz",
+      "sha256": "b7d0498201fdd45ae716953c831d75729f1709e5b210576a21f05655b88315d1",
+      "size": 13296504
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-src-1.100.1.tar.gz",
+      "sha256": "6371047fbdd595fa0df700f45b829d2c26e69b35e8556f8fe43b0c5ac6656e92",
+      "size": 9519946
+     }
+    ],
+    "macos-x86_64": [
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-x86_64-apple-darwin.tar.gz",
+      "sha256": "22deb5e9172f6760d08f13ecb38e845dd37a4aaaccb4818c22b5a2ea795609d0",
+      "size": 106546169
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/cargo-1.100.1-x86_64-apple-darwin.tar.gz",
+      "sha256": "5ac3d039762ac3cddde7a672f5627af8b2208f14a8076c70cc71e0c41dc01f46",
+      "size": 13370154
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-apple-darwin.tar.gz",
+      "sha256": "fc1eb9cee40d8bd0a1752330f23ac6e57c250e9cedc6345b52eba0da3a655eac",
+      "size": 48733533
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rustfmt-1.100.1-x86_64-apple-darwin.tar.gz",
+      "sha256": "b17a9948c2298eac7de439837b4855501bdcbbfc99d182800b7464c15cd56ded",
+      "size": 2397788
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/clippy-1.100.1-x86_64-apple-darwin.tar.gz",
+      "sha256": "00ce6a2770a69f615aa24a29a2d3b3bd1045fc0b4d2369b42762b88ccf78576d",
+      "size": 4759491
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-analyzer-1.100.1-x86_64-apple-darwin.tar.gz",
+      "sha256": "26b55e16189ec77cdfd51e77a9c010fd2c790e8f208ab1ef7ae4748baf526170",
+      "size": 14028345
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-src-1.100.1.tar.gz",
+      "sha256": "6371047fbdd595fa0df700f45b829d2c26e69b35e8556f8fe43b0c5ac6656e92",
+      "size": 9519946
+     }
+    ],
+    "linux-x86_64": [
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "11c38d8d8e935a7ad871227d51053eb7f8d0a9e3c998b6f500d7ad35eb4120d9",
+      "size": 143618378
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "965d154ea193f8f446482b627bf636690923ea05acebc95a54ffc9545065ed96",
+      "size": 14497727
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "ceaa1fd4662ec04a1d3008f3d4bfe9f781773ae6e25eedb3419b348a72a9db40",
+      "size": 50193600
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rustfmt-1.100.1-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "e73a3fd54bc05f9924f8ba7307409aede3ce58752f70f58582ed6f2e0f44cb16",
+      "size": 3188029
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/clippy-1.100.1-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "ff6f7b4a63c62382e26d5cf7c85e73d95a53014851086034aa0ed1c0cf815160",
+      "size": 6960307
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-analyzer-1.100.1-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "4f097c047ce6579ac043b23c20c7449af8b37504f7b792bcdbf7358255ca1c09",
+      "size": 14523931
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-src-1.100.1.tar.gz",
+      "sha256": "6371047fbdd595fa0df700f45b829d2c26e69b35e8556f8fe43b0c5ac6656e92",
+      "size": 9519946
+     }
+    ],
+    "windows-x86_64": [
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-x86_64-pc-windows-gnu.tar.gz",
+      "sha256": "3e84b041b5b76875d43338a2cb995cf3e1fdf6f304b924b4ee7511cec29df7fd",
+      "size": 163302098
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/cargo-1.100.1-x86_64-pc-windows-gnu.tar.gz",
+      "sha256": "1c7b751ed40c744358beccc09cd037663ccc25a351c03ed1ab4c19defd4fecf6",
+      "size": 18115045
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-pc-windows-gnu.tar.gz",
+      "sha256": "49923c3f324b2aec63e5bfc0da27f7c8481b07ea08814eb06ace468e5ad55915",
+      "size": 44776478
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rustfmt-1.100.1-x86_64-pc-windows-gnu.tar.gz",
+      "sha256": "9bbb5ca39d2c923ce375209cac8628f9ca8b946a28a34ae2dc7c7128e1aeabc9",
+      "size": 5002812
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/clippy-1.100.1-x86_64-pc-windows-gnu.tar.gz",
+      "sha256": "623fa0456fa0532501b045fc6c194f392b36d2e9ff785993d5015d6855797a02",
+      "size": 12718384
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-analyzer-1.100.1-x86_64-pc-windows-gnu.tar.gz",
+      "sha256": "bca01af6917e01b1597a66ebaa4cd9713cf6e417864b7eac27d236067594da6e",
+      "size": 18673828
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-src-1.100.1.tar.gz",
+      "sha256": "6371047fbdd595fa0df700f45b829d2c26e69b35e8556f8fe43b0c5ac6656e92",
+      "size": 9519946
+     },
+     {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-mingw-1.100.1-x86_64-pc-windows-gnu.tar.gz",
+      "sha256": "3bceb0ec7f1082542dab7e746446f3c7d9e441f9a252894dd335bb20faac5421",
+      "size": 9594897
+     }
+    ]
+   }
+  },
+  "winlibs": {
+   "version": "16.2.0",
+   "files": {
+    "windows-x86_64": [
+     {
+      "url": "https://github.com/brechtsanders/winlibs_mingw/releases/download/16.2.0posix-23.1.3-14.0.0-ucrt-r3/winlibs-x86_64-posix-seh-gcc-16.2.0-llvm-23.1.3-mingw-w64ucrt-14.0.0-r3.zip",
+      "sha256": "1f04e482797dc5f71fe2875cf2b743bfb9f5fd1de0955fdd3118438c0432ba5f",
+      "size": 423745549
+     }
+    ]
+   }
+  },
+  "powershell": {
+   "version": "7.7.1",
+   "files": {
+    "macos-aarch64": [
+     {
+      "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/powershell-7.7.1-osx-arm64.tar.gz",
+      "sha256": "3f52dfa9246041c054f5014f43662e0823c25ad4a0e61401c878ad15b7863e27",
+      "size": 71594190
+     }
+    ],
+    "macos-x86_64": [
+     {
+      "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/powershell-7.7.1-osx-x64.tar.gz",
+      "sha256": "d81d48109194f69b072c2bb518d6adabb5d9b5e7e29df81f1356ab426fb84d90",
+      "size": 76000828
+     }
+    ],
+    "linux-x86_64": [
+     {
+      "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/powershell-7.7.1-linux-x64.tar.gz",
+      "sha256": "a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb",
+      "size": 76891659
+     }
+    ],
+    "windows-x86_64": [
+     {
+      "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/PowerShell-7.7.1-win-x64.zip",
+      "sha256": "8f4c3878c8da9a5a599c23294fd585ab3c4269a4ec140cf18b7904cdca132a48",
+      "size": 115465936
+     }
+    ]
+   }
+  },
+  "lua-ls": {
+   "version": "3.19.4",
+   "files": {
+    "macos-aarch64": [
+     {
+      "url": "https://github.com/LuaLS/lua-language-server/releases/download/3.19.4/lua-language-server-3.19.4-darwin-arm64.tar.gz",
+      "sha256": "989887857042ee424e0685f2c75cf0081e4e939a56ffcbac4b4a393988066993",
+      "size": 3314074
+     }
+    ],
+    "macos-x86_64": [
+     {
+      "url": "https://github.com/LuaLS/lua-language-server/releases/download/3.19.4/lua-language-server-3.19.4-darwin-x64.tar.gz",
+      "sha256": "3072a274b6b912a3b5c683d908f54d25be24b09df89a2f4eef39376766087bd4",
+      "size": 2340857
+     }
+    ],
+    "linux-x86_64": [
+     {
+      "url": "https://github.com/LuaLS/lua-language-server/releases/download/3.19.4/lua-language-server-3.19.4-linux-x64.tar.gz",
+      "sha256": "a43117ea088ff99c5b312e57c2d491d5fe4d31c9014550778d95aee1e356a558",
+      "size": 3721552
+     }
+    ],
+    "windows-x86_64": [
+     {
+      "url": "https://github.com/LuaLS/lua-language-server/releases/download/3.19.4/lua-language-server-3.19.4-win32-x64.zip",
+      "sha256": "2e4c5e5bf7c0efc88af194c16e5defe2bda684ed9c26bdcdfeb8408ca889e95c",
+      "size": 4504607
+     }
+    ]
+   }
+  }
+ },
+ "packages": {
+  "npm": 38424189,
+  "pip": 83548195
+ },
+ "go": {
+  "golang.org/x/tools/gopls": "v0.25.0",
+  "github.com/go-delve/delve": "v1.28.0"
+ }
+}

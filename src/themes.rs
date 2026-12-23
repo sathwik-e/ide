@@ -289,12 +289,13 @@ pub fn themes_dir() -> std::path::PathBuf {
     Settings::dir().join("themes")
 }
 
-/// Register built-in, custom and user-folder themes with the registry.
-pub fn register_all(settings: &Settings, cx: &mut App) {
+/// Build syntax styles only for the chosen palette and its fallback.
+/// Gallery swatches can read the other palettes directly.
+pub fn register_selected(settings: &Settings, cx: &mut App) {
     let tint = settings.glass_tint();
     let mut palettes = builtin();
     palettes.push(settings.custom_theme.clone().renamed("Custom"));
-    for pal in &palettes {
+    for pal in palettes.iter().filter(|p| p.name == settings.theme || p.name == "Orion") {
         // High-contrast themes stay opaque: a desktop showing through the
         // side bar would undo the contrast they promise.
         let tint = tint_for(&pal.name, tint);
@@ -303,6 +304,7 @@ pub fn register_all(settings: &Settings, cx: &mut App) {
             Err(err) => log::warn!("theme {} failed to build: {err}", pal.name),
         }
     }
+    crate::trace_startup("selected palette ready");
     // Hand-written themes: any *.json theme set in the themes folder.
     if let Ok(entries) = std::fs::read_dir(themes_dir()) {
         for entry in entries.flatten() {
@@ -356,7 +358,14 @@ pub fn ordered_names(cx: &App) -> Vec<String> {
 /// Preview colors (bg, sidebar, text, accent, muted) for a registered theme.
 pub fn preview(name: &str, cx: &App) -> Option<[String; 5]> {
     let registry = ThemeRegistry::global(cx);
-    let config = registry.themes().get(name)?;
+    let Some(config) = registry.themes().get(name) else {
+        let p = if name == "Custom" {
+            Settings::get(cx).custom_theme.clone()
+        } else {
+            builtin().into_iter().find(|p| p.name == name)?
+        };
+        return Some([p.background, p.sidebar, p.text, p.accent, p.muted]);
+    };
     let c = &config.colors;
     let get = |v: &Option<gpui_kit::SharedString>, fallback: &str| {
         v.as_ref()

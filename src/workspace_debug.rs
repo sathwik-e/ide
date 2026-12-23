@@ -913,9 +913,6 @@ impl Workspace {
     }
 
     pub(super) fn dbg_show_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.terminals.is_empty() {
-            self.spawn_terminal(None, false, window, cx);
-        }
         self.terminal_visible = true;
         self.bottom_tab = BottomTab::Debug;
         self.dbg_ensure_repl(window, cx);
@@ -1136,7 +1133,7 @@ impl Workspace {
                 }
             })
             .collect();
-        out.extend(crate::tasks::detect(root));
+        out.extend(crate::tasks::detect(root, self.remote_shell_line().is_none()));
         out
     }
 
@@ -1269,6 +1266,7 @@ impl Workspace {
                     let mut child = crate::util::cmd(program)
                         .args(&args)
                         .env("PATH", crate::util::login_path())
+                        .envs(crate::kits::env())
                         .stdin(std::process::Stdio::piped())
                         .stdout(std::process::Stdio::null())
                         .stderr(std::process::Stdio::piped())
@@ -1976,7 +1974,7 @@ impl Workspace {
                 Missing::JsDebug => debug::install_js_debug(&log_tx),
                 Missing::Delve => debug::install_delve(&log_tx),
                 Missing::Netcoredbg => debug::install_netcoredbg(&log_tx),
-                Missing::Jdtls => crate::java_debug::install(&log_tx),
+                Missing::Jdtls => crate::java_debug::install(&log_tx, &|| false),
                 _ => Ok(()),
             }
         });
@@ -2080,6 +2078,27 @@ impl Workspace {
             )
             .child(div().pl_1p5().text_xs().text_color(theme.muted_foreground).truncate().child(status_text))
             .child(div().flex_1())
+            .when_some(self.debug.missing.as_ref().and_then(|m| m.kit()), |d, kit| {
+                d.child(
+                    Button::new("dbg-kit")
+                        .xsmall()
+                        .primary()
+                        .label(format!("Set Up {}", kit.name))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            // Debugging this file starts by itself once it's
+                            // there, whatever is in front by then.
+                            let file = this.active.and_then(|ix| this.buffers.get(ix)).and_then(|b| Some((b.path.clone()?, b.language.clone())));
+                            let then: Option<Box<dyn FnOnce(&mut Self, &mut Window, &mut Context<Self>)>> = match file {
+                                Some((file, language)) => Some(Box::new(move |this, window, cx| {
+                                    let plan = debug::plan(&file, &language, this.root(cx).as_deref());
+                                    this.dbg_run_plan(plan, file, window, cx);
+                                })),
+                                None => None,
+                            };
+                            this.offer_kit(kit, then, window, cx)
+                        })),
+                )
+            })
             .when_some(self.debug.missing.as_ref().filter(|m| m.installable()), |d, _| {
                 d.child(
                     Button::new("dbg-install")

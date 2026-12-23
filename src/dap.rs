@@ -112,6 +112,7 @@ impl Client {
         let mut cmd = crate::util::cmd(program);
         cmd.args(args)
             .env("PATH", crate::util::login_path())
+            .envs(crate::kits::env())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
