@@ -2,7 +2,7 @@
 
 ## Three paired rounds with the slow keys fixed, 23 December 2026
 
-QStar has the better middle value on every measure but two, with one of the wins still in doubt: the slowest scroll key, see below. Zed was narrowly ahead on the slowest 1% of frames while typing, in all three rounds (2.23 and 2.28 ms; with the same build and a shorter key hold QStar was ahead there in all three). The number of frames drawn while idle is the same.
+QStar has the better middle value on every measure but two. Zed was narrowly ahead on the slowest 1% of frames while typing, in all three rounds (2.23 and 2.28 ms; with the same build and a shorter key hold QStar was ahead there in all three). The number of frames drawn while idle is the same.
 
 Single runs are less even than that. Zed's window was on screen first in 3 of 12 further starts, and its slowest page was quicker in round 1 (32.3 and 36.3 ms). In round 3 three QStar frames in a row, after keys 131 and 132, took 6.5 to 7.3 ms. "Slowest" is one key out of 264 or 80, so it moves a lot from run to run.
 
@@ -52,8 +52,18 @@ The first three rounds with this build had one clear loss for QStar. The tool he
 | Scrolling: key to frame, slowest (ms) | 62.4 | 32.5 | 60.6, 62.4, 67.2 | 32.5, 31.0, 35.9 |
 
 - **Why it was changed.** When a key reaches an editor so late that its press and release arrive together, GPUI draws the change at the release without logging a frame, and the key is then paired with the next key's frame. A traced run of `f02ef0f`, the build just before, caught one: the page was drawn after 28 ms and logged after 62 ms. With 35 ms, drawn and logged agreed for all 160 page keys of two more traced runs.
-- **What isn't proven yet.** That traced key was the first of its series. The slow ones in the rounds came in the middle, about 18 keys apart, and none of those has been traced. Zed's log has no such keys. Until the screen itself has been watched, "slowest scroll key" counts as **open, not as won**.
+- **Checked on the screen itself.** That traced key was the first of its series, while the slow ones in the rounds came in the middle. So `pages.swift` watched the screen while each editor turned 80 pages, four runs each in turn, with the old 20 ms. The log put two QStar keys in the middle of a run at 57.5 and 57.3 ms. Their pages were on the screen after 48.8 and 50.8 ms, and a page can't be seen before it is drawn: the log had paired those keys with a later frame.
 - **What it costs.** The release now comes shortly before the next press, and macOS hands that press over later: 5.4 ms after it was sent instead of 1 ms. That is why QStar's typical key takes 7.5 ms here and 3.1 ms with 20 ms. From the key's arrival to the finished frame QStar takes 2.0 ms in both.
+
+What the screen showed in those four runs, from the key being sent to the page being visible (this includes the display's own delay, and a 60 Hz screen changes every 16.7 ms):
+
+| Measure | QStar | Zed | per-run QStar | per-run Zed |
+|---|---|---|---|---|
+| Page on the screen, median (ms) | 33.3 | 43.4 | 33.3, 33.3, 33.4, 33.3 | 45.4, 43.9, 42.9, 42.4 |
+| Page on the screen, p95 (ms) | 50.1 | 54.2 | 43.3, 52.0, 48.3, 52.1 | 58.4, 60.6, 50.0, 50.0 |
+| Page on the screen, slowest (ms) | 63.0 | 68.2 | 63.2, 69.2, 62.8, 60.0 | 65.8, 77.3, 66.7, 69.7 |
+
+QStar's slowest page came sooner than Zed's in all four pairs, by 2.6 to 9.7 ms. The slowest 5% are less clear: QStar was ahead in runs 1 to 3 and behind in run 4. A few readings (6 of QStar's 320, 8 of Zed's) are under 8 ms, too early for that key: there the tool saw the page before it arrive. They are left in for both.
 
 ### What was fixed
 
