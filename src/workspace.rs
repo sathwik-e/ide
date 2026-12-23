@@ -642,6 +642,9 @@ pub struct Workspace {
     ext_settings: crate::settings::Extensions,
     ext_theme_key: String,
     demand_frame: Option<(&'static str, std::time::Instant)>,
+    /// How many times the whole window was built, for a self-test: moving
+    /// around in a file mustn't.
+    builds: usize,
     cursor_idle: Option<Task<()>>,
     unused_servers: HashMap<&'static str, std::time::Instant>,
     /// Servers that said their colors (`true`) or type hints changed, and when.
@@ -960,6 +963,7 @@ impl Workspace {
             ext_settings: Settings::get(cx).extensions.clone(),
             ext_theme_key: String::new(),
             demand_frame: None,
+            builds: 0,
             cursor_idle: None,
             unused_servers: HashMap::new(),
             server_refreshes: Vec::new(),
@@ -5278,6 +5282,7 @@ impl Focusable for Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::trace_startup("workspace drawing");
+        self.builds += 1;
         self.nav_track_stored();
         self.prune_editor_panes();
         self.note_line_views();

@@ -564,6 +564,9 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) scrollbar_placement: ScrollbarPlacement,
     /// The widest measured unwrapped line width and what it was measured for.
     pub(super) longest_line_width: Cell<Option<(LongestLineKey, Pixels)>>,
+    /// QStar patch: the first line of the last frame, and how many lines it was
+    /// from the frame before that. Two equal steps in a row announce a third.
+    pub(super) paging: Cell<(usize, isize)>,
     pub(super) editor_paddings: Edges<Pixels>,
     /// The style this state paints with: what was projected onto it, with
     /// every colour left unset resolved from the palette that is current. It
@@ -1073,6 +1076,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             overview_ruler_rows: Default::default(),
             scrollbar_placement: ScrollbarPlacement::default(),
             longest_line_width: Cell::new(None),
+            paging: Cell::default(),
             editor_paddings: Edges::default(),
             deferred_scroll_offset: None,
             placeholder: SharedString::default(),

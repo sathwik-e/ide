@@ -202,15 +202,19 @@ impl Render for Minimap {
                     move |b, _, window, _| {
                         let o = b.origin;
                         let w = b.size.width;
-                        window.paint_quad(fill(Bounds::new(point(o.x, o.y + px(lens_rect.0)), size(w, px(lens_rect.1))), lens));
-                        for (x, y, len, comment) in &bars {
-                            if *len <= 0. {
-                                continue;
+                        // One layer: painted in this order, and placed among the
+                        // window's shapes once instead of once per line.
+                        window.paint_layer(b, |window| {
+                            window.paint_quad(fill(Bounds::new(point(o.x, o.y + px(lens_rect.0)), size(w, px(lens_rect.1))), lens));
+                            for (x, y, len, comment) in &bars {
+                                if *len <= 0. {
+                                    continue;
+                                }
+                                let r = Bounds::new(point(o.x + px(6. + x), o.y + px(*y)), size(px(*len), px(PITCH * 0.75)));
+                                window.paint_quad(fill(r, if *comment { faint } else { ink }));
                             }
-                            let r = Bounds::new(point(o.x + px(6. + x), o.y + px(*y)), size(px(*len), px(PITCH * 0.75)));
-                            window.paint_quad(fill(r, if *comment { faint } else { ink }));
-                        }
-                        window.paint_quad(fill(Bounds::new(point(o.x, o.y + px(caret_y)), size(w, px(PITCH))), caret));
+                            window.paint_quad(fill(Bounds::new(point(o.x, o.y + px(caret_y)), size(w, px(PITCH))), caret));
+                        });
                     },
                 )
                 .absolute()
@@ -281,6 +285,9 @@ impl Render for StickyScroll {
             // The same face and size as the code under it.
             .font_family(theme.mono_font_family.clone())
             .text_size(px(font_size))
+            // Lines as high as their rows. Text sticking out of the first one
+            // would have the whole window laid out again whenever it shows.
+            .line_height(lh)
             .absolute()
             .top_0()
             .left_0()

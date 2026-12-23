@@ -208,6 +208,11 @@ impl InputHighlighter for TreeSitterInputHighlighter {
     ) -> Vec<(Range<usize>, HighlightStyle)> {
         self.inner.borrow().styles(range, resolver)
     }
+
+    fn prepare(&self, range: &Range<usize>) {
+        self.inner.borrow().prepare(range);
+    }
+
     fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {
         self.inner
             .borrow()

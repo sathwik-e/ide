@@ -12,6 +12,7 @@
 //!   and highlights another item.
 
 use super::*;
+use gpui_kit::component::RopeExt as _;
 
 impl Workspace {
     /// Keep tab `id`'s caret in [`Workspace::cursors`], and the Go Back history,
@@ -110,7 +111,14 @@ impl Render for CursorStatus {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let editor = self.workspace.upgrade().and_then(|w| w.read(cx).active_editor());
         let Some(editor) = editor else { return div().into_any_element() };
-        let pos = editor.read(cx).cursor_position();
+        let e = editor.read(cx);
+        let pos = e.cursor_position();
+        let (line, col) = (pos.line + 1, pos.character + 1);
+        // Room for any line of the file, so that moving the caret doesn't push
+        // the rest of the status bar around: besides the jitter, a view that
+        // changes size has the window around it built again.
+        let zeros = |n: usize, least: usize| "0".repeat(n.to_string().len().max(least));
+        let widest = format!("Ln {}, Col {}", zeros(e.text().lines_len().max(line as usize), 2), zeros(col as usize, 2));
         let theme = cx.theme();
         let workspace = self.workspace.clone();
         h_flex()
@@ -123,7 +131,13 @@ impl Render for CursorStatus {
             .rounded(px(5.))
             .cursor_pointer()
             .hover(|d| d.bg(theme.list_hover).text_color(theme.foreground))
-            .child(format!("Ln {}, Col {}", pos.line + 1, pos.character + 1))
+            .font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
+            .child(
+                div()
+                    .relative()
+                    .child(div().invisible().child(widest))
+                    .child(h_flex().absolute().inset_0().justify_end().whitespace_nowrap().child(format!("Ln {line}, Col {col}"))),
+            )
             .on_click(move |_, window, cx| {
                 let _ = workspace.update(cx, |this, cx| this.open_palette(":", window, cx));
             })

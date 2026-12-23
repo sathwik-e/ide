@@ -83,6 +83,24 @@ impl Workspace {
             let p = this.update(cx, |w, cx| pinned(w, cx)).unwrap_or_default();
             report.push((ok, format!("scrolled into the function, “impl S” and “fn long” are pinned ({p:?})")));
 
+            // Moving around, in and out of pinned lines and to line numbers of
+            // every length, draws the editor again and not the window around it.
+            smol::Timer::after(Duration::from_millis(1500)).await;
+            let builds = |cx: &mut AsyncWindowContext| this.update(cx, |w, _| w.builds).unwrap_or_default();
+            let before = builds(cx);
+            let mut moved = 0;
+            for line in [300, 5, 60, 0, 98, 104, 8, 250, 1, 399] {
+                let _ = this.update_in(cx, |w, window, cx| {
+                    if let Some(e) = w.active_editor() {
+                        e.update(cx, |e, cx| e.set_cursor_position(gpui_kit::component::input::Position::new(line, 0), window, cx));
+                    }
+                });
+                smol::Timer::after(Duration::from_millis(150)).await;
+                moved += usize::from(this.update(cx, |w, cx| w.active_editor().and_then(|e| e.read(cx).visible_row_range()).is_some_and(|r| r.contains(&(line as usize)))).unwrap_or(false));
+            }
+            let built = builds(cx) - before;
+            report.push((moved == 10 && built == 0, format!("moving to 10 places ({moved} shown) builds the whole window {built} times")));
+
             // Clicking the minimap near its top scrolls back up.
             let top_before = this.update(cx, |w, cx| w.active_editor().and_then(|e| e.read(cx).visible_row_range())).ok().flatten();
             if let Some((map, _, _)) = &chrome {

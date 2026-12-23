@@ -9,7 +9,8 @@ use ropey::{ChunkCursor, Rope};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use std::{
-    collections::{BTreeSet, HashMap},
+    cell::RefCell,
+    collections::{BTreeSet, HashMap, VecDeque},
     ops::{ControlFlow, Range},
 };
 use sum_tree::Bias;
@@ -56,6 +57,11 @@ pub struct SyntaxHighlighter {
     /// Parsed injection trees.
     /// These are built once in update() and queried multiple times in match_styles().
     injection_layers: Vec<InjectionLayer>,
+
+    /// IDE patch: what the last few ranges matched. Every frame asks for the
+    /// lines on screen, and [`Self::prepare`] adds the ones about to be. Only a
+    /// change of the text or its trees changes the answer.
+    matched: RefCell<VecDeque<(Range<usize>, Arc<Vec<HighlightItem>>)>>,
 }
 
 /// A parsed injection layer.
@@ -99,6 +105,11 @@ impl From<InjectionLayer> for ReusableInjectionLayer {
         }
     }
 }
+
+/// IDE patch: how many ranges [`SyntaxHighlighter::matched`] keeps, and the
+/// longest answer worth keeping.
+const MATCHED_RANGES: usize = 4;
+const MATCHED_ITEMS: usize = 5_000;
 
 struct TextProvider<'a>(&'a Rope);
 struct ByteChunks<'a> {
@@ -396,6 +407,7 @@ impl SyntaxHighlighter {
     /// for languages without a grammar.
     fn build_inert(language: SharedString) -> Self {
         Self {
+            matched: RefCell::default(),
             language,
             query: None,
             injections_query: None,
@@ -535,6 +547,7 @@ impl SyntaxHighlighter {
             parser,
             tree: None,
             injection_layers: Vec::new(),
+            matched: RefCell::default(),
         })
     }
 
@@ -550,6 +563,7 @@ impl SyntaxHighlighter {
     /// Apply only the structural `edit` to the existing tree and update the stored text,
     /// without re-parsing.
     pub fn edit_tree(&mut self, edit: Option<InputEdit>, text: &Rope) {
+        self.matched.get_mut().clear();
         if let (Some(edit), Some(tree)) = (edit, self.tree.as_mut()) {
             tree.edit(&edit);
         }
@@ -618,6 +632,7 @@ impl SyntaxHighlighter {
         if self.text.eq(text) {
             return true;
         }
+        self.matched.get_mut().clear();
 
         // If there's no grammar for the language, just update the text.
         if self.parser.language().is_none() {
@@ -1017,6 +1032,7 @@ impl SyntaxHighlighter {
             return;
         }
 
+        self.matched.get_mut().clear();
         self.tree = Some(tree);
         self.injection_layers = injection_layers;
     }
@@ -1039,6 +1055,29 @@ impl SyntaxHighlighter {
                 .collect(),
         };
         self.injection_layers = Self::compute_injection_layers(data, tree, &self.text, timeout);
+    }
+
+    /// IDE patch: work out `range` ahead of the frame that shows it.
+    pub(crate) fn prepare(&self, range: &Range<usize>) {
+        self.matched(range);
+    }
+
+    /// IDE patch: [`Self::match_styles`], remembered for the last few ranges.
+    fn matched(&self, range: &Range<usize>) -> Arc<Vec<HighlightItem>> {
+        let mut matched = self.matched.borrow_mut();
+        if let Some(at) = matched.iter().position(|(known, _)| known == range) {
+            let known = matched.remove(at).expect("just found");
+            let items = known.1.clone();
+            matched.push_front(known);
+            return items;
+        }
+        let items = Arc::new(self.match_styles(range.clone()));
+        // One range of a whole file (an export, a preview) isn't worth keeping.
+        if items.len() <= MATCHED_ITEMS {
+            matched.truncate(MATCHED_RANGES - 1);
+            matched.push_front((range.clone(), items.clone()));
+        }
+        items
     }
 
     /// Match the visible ranges of nodes in the Tree for highlighting.
@@ -1185,6 +1224,7 @@ impl SyntaxHighlighter {
     /// Injected languages are skipped: building their layers compiles a query
     /// on every parse, which dominates the cost of many short fragments.
     pub(crate) fn capture_names(&mut self, text: &Rope) -> Vec<(Range<usize>, SharedString)> {
+        self.matched.get_mut().clear();
         self.tree = None;
         self.text = Rope::new();
         self.injection_layers.clear();
@@ -1229,10 +1269,10 @@ impl SyntaxHighlighter {
         let mut styles = vec![];
         let start_offset = range.start;
 
-        let highlights = self.match_styles(range.clone());
+        let highlights = self.matched(range);
 
         // let mut iter_count = 0;
-        for item in highlights {
+        for item in highlights.iter() {
             // iter_count += 1;
             let node_range = &item.range;
             let name = &item.name;

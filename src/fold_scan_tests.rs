@@ -57,3 +57,58 @@ fn seeking_finds_what_a_plain_scan_finds() {
         }
     }
 }
+
+/// The highlighter remembers what recent lines looked like. One that was asked
+/// before every edit has to say the same as one asked only at the end.
+#[core::prelude::v1::test]
+fn remembered_colors_follow_every_edit() {
+    use gpui_kit::component::highlighter::HighlightTheme;
+    use tree_sitter::{InputEdit, Point};
+    let theme = HighlightTheme::default_dark();
+    let mut text = include_str!("fold_scan_tests.rs").to_string();
+    let (mut asked, mut quiet) = (SyntaxHighlighter::new("rust"), SyntaxHighlighter::new("rust"));
+    for h in [&mut asked, &mut quiet] {
+        h.update(None, &Rope::from_str(&text), None);
+    }
+    let point = |text: &str, at: usize| Point::new(text[..at].matches('\n').count(), at - text[..at].rfind('\n').map_or(0, |i| i + 1));
+    let mut seen = Vec::new();
+    // With a new parse, and with the tree only moved along (large files).
+    for (step, (old, new)) in [("fn plain", "/* fn plain"), ("let mut lines", "\"let mut lines"), ("collect", "x"), ("struct", "enum"), ("use std", "use  std")].into_iter().enumerate() {
+        for range in [0..400, 300..900, 0..text.len(), 300..900] {
+            asked.styles(&range, theme.as_ref());
+        }
+        let at = text.find(old).unwrap_or(10);
+        let old = if text[at..].starts_with(old) { old } else { "" };
+        let mut after = text.clone();
+        after.replace_range(at..at + old.len(), new);
+        let edit = InputEdit {
+            start_byte: at,
+            old_end_byte: at + old.len(),
+            new_end_byte: at + new.len(),
+            start_position: point(&text, at),
+            old_end_position: point(&text, at + old.len()),
+            new_end_position: point(&after, at + new.len()),
+        };
+        let rope = Rope::from_str(&after);
+        for h in [&mut asked, &mut quiet] {
+            if step % 2 == 0 {
+                h.update(Some(edit), &rope, None);
+            } else {
+                h.edit_tree(Some(edit), &rope);
+            }
+        }
+        text = after;
+        assert_eq!(asked.styles(&(300..900), theme.as_ref()), quiet.styles(&(300..900), theme.as_ref()), "after edit {step}");
+        let whole = asked.styles(&(0..text.len()), theme.as_ref());
+        assert_eq!(whole, quiet.styles(&(0..text.len()), theme.as_ref()), "after edit {step}");
+        seen.push(whole);
+        // The next edit must not find the quiet one's answers from here.
+        quiet = SyntaxHighlighter::new("rust");
+        quiet.update(None, &rope, None);
+        asked.edit_tree(None, &rope);
+        asked.update(None, &Rope::from_str("\n"), None);
+        asked.update(None, &rope, None);
+    }
+    seen.dedup();
+    assert!(seen.len() > 2, "the edits do change colors");
+}
