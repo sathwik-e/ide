@@ -12,7 +12,12 @@
 //! application's theme rather than a syntect theme.
 
 use std::{
-    cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::LazyLock, time::Duration,
+    cell::RefCell,
+    collections::HashMap,
+    ops::Range,
+    rc::Rc,
+    sync::LazyLock,
+    time::Instant,
 };
 
 use gpui::{HighlightStyle, SharedString, Task};
@@ -33,7 +38,6 @@ static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_new
 /// Documents up to this size are reparsed on the keystroke; larger ones keep
 /// their shifted highlights until a background parse catches up.
 const SYNC_PARSE_MAX_BYTES: usize = 64 * 1024;
-const PARSE_DEBOUNCE: Duration = Duration::from_millis(150);
 
 /// Highlight names, ordered and non-overlapping.
 type Highlights = Vec<(Range<usize>, &'static str)>;
@@ -326,6 +330,17 @@ struct SyntectInputHighlighter {
     highlights: Rc<RefCell<Highlights>>,
     folds: Rc<RefCell<Vec<FoldRange>>>,
     parse_task: Option<Task<()>>,
+    /// QStar patch: what the background parse under way has yet to hear of. It
+    /// goes on through edits, or there would be no colors until the typing
+    /// stops.
+    behind: Rc<RefCell<Option<Behind>>>,
+}
+
+/// The text as it is now, and the edits since the one being parsed.
+struct Behind {
+    text: Rope,
+    edits: Vec<InputEdit>,
+    folding: bool,
 }
 
 impl SyntectInputHighlighter {
@@ -336,6 +351,7 @@ impl SyntectInputHighlighter {
             highlights: Rc::default(),
             folds: Rc::default(),
             parse_task: None,
+            behind: Rc::default(),
         }
     }
 }
@@ -361,6 +377,7 @@ impl InputHighlighter for SyntectInputHighlighter {
             // Syntect has no incremental mode: a small document is reparsed
             // whole, which is quicker than any bookkeeping to avoid it.
             self.parse_task = None;
+            self.behind.take();
             let text = text.to_string();
             *self.highlights.borrow_mut() = parse(self.syntax, &text);
             *self.folds.borrow_mut() = if folding {
@@ -371,31 +388,71 @@ impl InputHighlighter for SyntectInputHighlighter {
             return;
         }
 
+        // Without an edit the text is another one: what is being parsed says
+        // nothing about it.
+        if let (Some(edit), Some(behind)) = (edit, self.behind.borrow_mut().as_mut()) {
+            behind.text = text.clone();
+            behind.edits.push(edit);
+            behind.folding = folding;
+            return;
+        }
         let syntax = self.syntax;
         let highlights = self.highlights.clone();
         let folds = self.folds.clone();
-        let text = text.clone();
-        // Replacing the task drops the previous one, which cancels a parse
-        // still waiting out its debounce.
+        let behind = self.behind.clone();
+        behind.replace(Some(Behind {
+            text: text.clone(),
+            edits: Vec::new(),
+            folding,
+        }));
         self.parse_task = Some(cx.spawn_in(window, async move |entity, cx| {
-            cx.background_executor().timer(PARSE_DEBOUNCE).await;
-            let (parsed, folded) = cx
-                .background_executor()
-                .spawn(async move {
-                    let text = text.to_string();
-                    let folded = if folding {
-                        brace_fold_ranges(&text)
-                    } else {
-                        Vec::new()
-                    };
-                    (parse(syntax, &text), folded)
-                })
-                .await;
-            *highlights.borrow_mut() = parsed;
-            *folds.borrow_mut() = folded.clone();
-            let _ = entity.update(cx, |state, cx| {
-                state.apply_highlighter_fold_candidates(folded, cx);
-            });
+            loop {
+                let Some((text, folding)) = behind.borrow_mut().as_mut().map(|behind| {
+                    behind.edits.clear();
+                    (behind.text.clone(), behind.folding)
+                }) else {
+                    return;
+                };
+                let started = Instant::now();
+                let (mut parsed, folded) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let text = text.to_string();
+                        let folded = if folding {
+                            brace_fold_ranges(&text)
+                        } else {
+                            Vec::new()
+                        };
+                        (parse(syntax, &text), folded)
+                    })
+                    .await;
+                let current = {
+                    let mut behind = behind.borrow_mut();
+                    let edits = behind.as_ref().map_or(&[][..], |behind| &behind.edits);
+                    for edit in edits {
+                        shift(&mut parsed, edit);
+                    }
+                    let current = edits.is_empty();
+                    if current {
+                        behind.take();
+                    }
+                    current
+                };
+                *highlights.borrow_mut() = parsed;
+                if current {
+                    *folds.borrow_mut() = folded.clone();
+                    let _ = entity.update(cx, |state, cx| {
+                        state.apply_highlighter_fold_candidates(folded, cx);
+                    });
+                    return;
+                }
+                if entity.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+                // It parses the whole text, so while the typing goes on it
+                // rests for as long as it worked.
+                cx.background_executor().timer(started.elapsed()).await;
+            }
         }));
     }
 

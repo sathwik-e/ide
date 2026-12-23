@@ -15,12 +15,9 @@ use gpui_base::input::{
     InputHighlighterFactory, SyntaxContext,
 };
 use ropey::Rope;
-use tree_sitter::{InputEdit, ParseOptions, Point};
+use tree_sitter::{InputEdit, Point};
 
-use super::{
-    LanguageRegistry, SyntaxHighlighter,
-    highlighter::{INJECTION_PARSE_TIMEOUT, parse_input_bytes},
-};
+use super::{LanguageRegistry, SyntaxHighlighter};
 
 pub(crate) fn input_highlighter_factory() -> InputHighlighterFactory {
     Rc::new(|language| {
@@ -30,117 +27,163 @@ pub(crate) fn input_highlighter_factory() -> InputHighlighterFactory {
     })
 }
 
+/// QStar patch: what a parse may take of the frame that shows the edit.
 const SYNC_PARSE_TIMEOUT: Duration = Duration::from_millis(2);
 const SYNC_PARSE_MAX_BYTES: usize = 256 * 1024;
-const PARSE_DEBOUNCE: Duration = Duration::from_millis(150);
+/// QStar patch: once nothing was typed for this long, the lines that fold and
+/// the injections are worked out over the whole text.
+const REST: Duration = Duration::from_millis(150);
 
 struct TreeSitterInputHighlighter {
     inner: Rc<RefCell<SyntaxHighlighter>>,
-    parse_task: Rc<RefCell<Option<Task<()>>>>,
+    parse_task: Option<Task<()>>,
+    rest_task: Option<Task<()>>,
     /// QStar patch: the tree is that of the text as it is now, not an earlier
     /// one with the places of its nodes moved along.
     parsed: Rc<Cell<bool>>,
+    /// QStar patch: a background parse is under way. Edits don't stop it, or
+    /// there would be no colors until the typing does.
+    parsing: Rc<Cell<bool>>,
+}
+
+/// Stops the parse its task waits for when that task is dropped.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Run one background parse, and `also` with its tree. Gives what `also` found
+/// and whether the text is still the one that was parsed.
+async fn parse_in_background<T: Send + 'static>(
+    inner: &Rc<RefCell<SyntaxHighlighter>>,
+    whole: bool,
+    also: impl FnOnce(&tree_sitter::Tree) -> T + Send + 'static,
+    cx: &gpui::AsyncWindowContext,
+) -> Option<(T, bool)> {
+    let parse = inner.borrow_mut().background_parse(whole)?;
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let _cancel_guard = CancelOnDrop(cancelled.clone());
+    let parsed = cx
+        .background_executor()
+        .spawn(async move {
+            let parsed = parse.run(&|| cancelled.load(Ordering::Relaxed))?;
+            let also = also(&parsed.tree);
+            Some((parsed, also))
+        })
+        .await;
+    let mut inner = inner.borrow_mut();
+    let Some((parsed, also)) = parsed else {
+        inner.abandon();
+        return None;
+    };
+    Some((also, inner.install(parsed)))
 }
 
 impl TreeSitterInputHighlighter {
     fn new(language: &str) -> Self {
         Self {
             inner: Rc::new(RefCell::new(SyntaxHighlighter::new(language))),
-            parse_task: Rc::new(RefCell::new(None)),
+            parse_task: None,
+            rest_task: None,
             parsed: Rc::default(),
+            parsing: Rc::default(),
         }
     }
 
-    /// Settle after the edits reached the tree: drop a pending background
-    /// parse when the synchronous one `completed`, or schedule one for `text`.
-    fn finish_update(
+    /// Bring the colors up to `text`, which `edits` led to: at once if that is
+    /// quick, or else in the background. No edits means they are unknown.
+    fn follow(
         &mut self,
-        completed: bool,
+        edits: &[InputEdit],
         text: &Rope,
         folding: bool,
         window: &mut gpui::Window,
         cx: &mut gpui::Context<EditorState>,
     ) {
+        let large = text.len() > SYNC_PARSE_MAX_BYTES;
+        let (completed, injections) = {
+            let mut highlighter = self.inner.borrow_mut();
+            if edits.is_empty() {
+                self.parse_task = None;
+                self.parsing.set(false);
+                highlighter.start_over(text);
+            }
+            for edit in edits {
+                highlighter.edit_tree(Some(*edit), text);
+            }
+            let from_nothing = highlighter.tree().is_none();
+            let completed = !self.parsing.get()
+                && !(large && from_nothing)
+                && highlighter.catch_up(SYNC_PARSE_TIMEOUT);
+            (completed, highlighter.has_injections())
+        };
         self.parsed.set(completed);
-        if completed {
-            self.parse_task.borrow_mut().take();
-            return;
+        if !completed && !self.parsing.get() {
+            self.parse(window, cx);
         }
+        // A small file that was parsed at once has its folds from the edit.
+        let folding = folding && (large || !completed);
+        if folding || injections {
+            self.settle_at_rest(folding, window, cx);
+        } else {
+            self.rest_task = None;
+        }
+    }
 
-        let highlighter = self.inner.clone();
-        let parse_task = self.parse_task.clone();
+    /// Parse in the background, again for as long as there were edits
+    /// meanwhile.
+    fn parse(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<EditorState>) {
+        self.parsing.set(true);
+        let inner = self.inner.clone();
         let parsed = self.parsed.clone();
-        let language = highlighter.borrow().language().clone();
-        let old_tree = highlighter.borrow().tree().cloned();
-        let injection_data = highlighter.borrow().injection_parse_data();
-        let text = text.clone();
-        let text_for_apply = text.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
-
-        let task = cx.spawn_in(window, async move |entity, cx| {
-            struct CancelOnDrop(Arc<AtomicBool>);
-            impl Drop for CancelOnDrop {
-                fn drop(&mut self) {
-                    self.0.store(true, Ordering::Relaxed);
+        let parsing = self.parsing.clone();
+        self.parse_task = Some(cx.spawn_in(window, async move |entity, cx| {
+            loop {
+                let done = parse_in_background(&inner, false, |_| (), cx).await;
+                let current = done.is_none_or(|(_, current)| current);
+                if current {
+                    parsed.set(done.is_some());
+                    parsing.set(false);
+                }
+                if entity.update(cx, |_, cx| cx.notify()).is_err() || current {
+                    break;
                 }
             }
-            let _cancel_guard = CancelOnDrop(cancel.clone());
-            cx.background_executor().timer(PARSE_DEBOUNCE).await;
+        }));
+    }
 
-            let parse_cancel = cancel.clone();
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let (mut parser, grammar) =
-                        LanguageRegistry::singleton().parser(&language).ok()?;
-                    parser.set_language(&grammar).ok()?;
-                    let mut progress = |_: &tree_sitter::ParseState| {
-                        if parse_cancel.load(Ordering::Relaxed) {
-                            std::ops::ControlFlow::Break(())
-                        } else {
-                            std::ops::ControlFlow::Continue(())
-                        }
-                    };
-                    let options = ParseOptions::new().progress_callback(&mut progress);
-                    let tree = parser.parse_with_options(
-                        &mut |offset, _| parse_input_bytes(&text, offset),
-                        old_tree.as_ref(),
-                        Some(options),
-                    )?;
-                    if parse_cancel.load(Ordering::Relaxed) {
-                        return None;
-                    }
-                    // `cancel` only reaches the host parse, so each injection layer
-                    // keeps its fixed budget here, as before.
-                    let injections = injection_data.map_or_else(Default::default, |data| {
-                        SyntaxHighlighter::compute_injection_layers(
-                            data,
-                            &tree,
-                            &text,
-                            Some(INJECTION_PARSE_TIMEOUT),
-                        )
-                    });
-                    let folds = if folding {
-                        extract_fold_ranges(&tree)
-                    } else {
-                        Vec::new()
-                    };
-                    Some((tree, injections, folds))
-                })
-                .await;
-
-            if let Some((tree, injections, folds)) = result {
-                // An edit since then would have replaced this task.
-                highlighter
-                    .borrow_mut()
-                    .apply_background_tree(tree, &text_for_apply, injections);
-                parsed.set(true);
-                let _ = entity.update(cx, |state, cx| {
-                    state.apply_highlighter_fold_candidates(folds, cx);
+    fn settle_at_rest(
+        &mut self,
+        folding: bool,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<EditorState>,
+    ) {
+        let inner = self.inner.clone();
+        let parsed = self.parsed.clone();
+        let parsing = self.parsing.clone();
+        // An edit replaces this task, and with it a pass that is under way.
+        self.rest_task = Some(cx.spawn_in(window, async move |entity, cx| {
+            loop {
+                cx.background_executor().timer(REST).await;
+                if !parsing.get() {
+                    break;
+                }
+            }
+            if !parsed.get() {
+                return;
+            }
+            let folds = move |tree: &tree_sitter::Tree| folding.then(|| extract_fold_ranges(tree));
+            let done = parse_in_background(&inner, true, folds, cx).await;
+            if let Some((folds, true)) = done {
+                let _ = entity.update(cx, |state, cx| match folds {
+                    Some(folds) => state.apply_highlighter_fold_candidates(folds, cx),
+                    None => cx.notify(),
                 });
             }
-        });
-        parse_task.borrow_mut().replace(task);
+        }));
     }
 }
 
@@ -169,16 +212,7 @@ impl InputHighlighter for TreeSitterInputHighlighter {
         cx: &mut gpui::Context<EditorState>,
     ) {
         let edit = edit.map(to_tree_sitter_edit);
-        let completed = {
-            let mut highlighter = self.inner.borrow_mut();
-            if text.len() > SYNC_PARSE_MAX_BYTES {
-                highlighter.edit_tree(edit, text);
-                false
-            } else {
-                highlighter.update(edit, text, Some(SYNC_PARSE_TIMEOUT))
-            }
-        };
-        self.finish_update(completed, text, folding, window, cx);
+        self.follow(edit.as_slice(), text, folding, window, cx);
     }
 
     fn update_batch(
@@ -195,18 +229,7 @@ impl InputHighlighter for TreeSitterInputHighlighter {
             .iter()
             .map(|(edit, _)| to_tree_sitter_edit(*edit))
             .collect();
-        let completed = {
-            let mut highlighter = self.inner.borrow_mut();
-            if text.len() > SYNC_PARSE_MAX_BYTES {
-                for edit in edits {
-                    highlighter.edit_tree(Some(edit), text);
-                }
-                false
-            } else {
-                highlighter.update_edits(&edits, text, Some(SYNC_PARSE_TIMEOUT))
-            }
-        };
-        self.finish_update(completed, text, folding, window, cx);
+        self.follow(&edits, text, folding, window, cx);
     }
 
     fn styles(
