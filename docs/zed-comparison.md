@@ -2,7 +2,7 @@
 
 ## Three paired rounds, 23 December 2026
 
-QStar was ahead on typical typing and scrolling, processor use, window start-up and memory in every one of the three rounds. **It is not ahead on everything**: its slowest keys while typing took about twice as long as Zed's, and the time to the first drawn frame is level.
+QStar was ahead on typical typing and scrolling, processor use and memory in every one of the three rounds. **It is not ahead on everything**: its slowest keys while typing took about twice as long as Zed's, and start-up is close. The first frame is level, and Zed's window was up first in one round of the three.
 
 Build `ee9ec5d`, measured as described under "How to test both, with no partiality": same Mac, same window, same 12,000-line Rust project, same rust-analyzer, fresh profiles, the first editor swapped each round. Middle value of three rounds; lower is better.
 
