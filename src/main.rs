@@ -44,6 +44,7 @@ mod opener;
 mod package;
 mod palette;
 mod plugins;
+mod project;
 mod gallery;
 mod remote;
 mod devcontainer;

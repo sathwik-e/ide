@@ -40,7 +40,6 @@ fn find_local_prettier(path: &Path) -> Option<std::path::PathBuf> {
 /// Finder-launched app gets). Results are cached briefly so per-frame
 /// callers don't spawn processes, while newly installed tools still appear.
 pub fn find_tool(bin: &str) -> Option<PathBuf> {
-    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, Option<PathBuf>)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Ok(map) = cache.lock() {
         if let Some((at, found)) = map.get(bin) {
@@ -49,11 +48,20 @@ pub fn find_tool(bin: &str) -> Option<PathBuf> {
             }
         }
     }
-    let found = crate::util::path_candidates(bin).into_iter().find(|p| p.is_file());
+    let found = crate::util::find_program(bin);
     if let Ok(mut map) = cache.lock() {
         map.insert(bin.to_string(), (Instant::now(), found.clone()));
     }
     found
+}
+
+static CACHE: OnceLock<Mutex<HashMap<String, (Instant, Option<PathBuf>)>>> = OnceLock::new();
+
+/// See [`crate::util::forget_tools`].
+pub fn forget_tools() {
+    if let Some(mut map) = CACHE.get().and_then(|c| c.lock().ok()) {
+        map.clear();
+    }
 }
 
 /// Returns the formatter program and args that read the document on stdin.

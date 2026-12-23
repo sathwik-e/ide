@@ -140,9 +140,11 @@ impl TerminalView {
 
         #[cfg(unix)]
         let (shell, shell_args) = (std::env::var("SHELL").unwrap_or_else(|_| crate::util::default_shell().into()), vec!["-l".to_string()]);
-        // Windows: PowerShell, without its logo banner.
+        // Windows: PowerShell, without its logo banner. Its default policy
+        // blocks the npm.ps1 and npx.ps1 that Node installs; this one, for
+        // this terminal only, runs scripts that are local or signed.
         #[cfg(windows)]
-        let (shell, shell_args) = ("powershell.exe".to_string(), vec!["-NoLogo".to_string()]);
+        let (shell, shell_args) = ("powershell.exe".to_string(), ["-NoLogo", "-ExecutionPolicy", "RemoteSigned"].map(str::to_string).to_vec());
         // Pass a fixed script directly to the local shell. Never paste a
         // multi-line install into the user's interactive or remote session.
         #[cfg(unix)]
@@ -156,6 +158,9 @@ impl TerminalView {
         let mut env = HashMap::new();
         #[cfg(unix)]
         if let Some(path) = setup_path { env.insert("PATH".to_string(), path); }
+        // What was installed since QStar started works in a new terminal.
+        #[cfg(windows)]
+        env.insert("PATH".to_string(), crate::util::login_path());
         env.insert("TERM".to_string(), "xterm-256color".to_string());
         env.insert("COLORTERM".to_string(), "truecolor".to_string());
         env.insert("TERM_PROGRAM".to_string(), "qstar".to_string());

@@ -51,8 +51,10 @@ fn candidates(language: &str) -> &'static [ServerSpec] {
         spec("jedi", "jedi-language-server", &[]),
     ];
     const TS: &[ServerSpec] = &[
-        spec("typescript", "typescript-language-server", &["--stdio"]),
+        // It brings the TypeScript it was made for; typescript-language-server
+        // needs one with tsserver, which TypeScript 7 no longer has.
         spec("vtsls", "vtsls", &["--stdio"]),
+        spec("typescript", "typescript-language-server", &["--stdio"]),
     ];
     const GO: &[ServerSpec] = &[spec("gopls", "gopls", &[])];
     const C: &[ServerSpec] = &[spec("clangd", "clangd", &[])];
@@ -116,7 +118,7 @@ pub fn language_id(language: &str, path: &Path) -> String {
 
 fn find_on_path(bin: &str) -> Option<PathBuf> {
     for candidate in crate::util::path_candidates(bin) {
-        if candidate.is_file() {
+        if candidate.is_file() && !crate::util::is_apple_stand_in(&candidate) {
             // rustup installs a rust-analyzer proxy even when the component
             // isn't installed; make sure it actually runs.
             if bin == "rust-analyzer" {
@@ -136,7 +138,7 @@ fn find_on_path(bin: &str) -> Option<PathBuf> {
         }
     }
     // Xcode ships clangd and sourcekit-lsp.
-    if matches!(bin, "clangd" | "sourcekit-lsp") {
+    if matches!(bin, "clangd" | "sourcekit-lsp") && crate::util::MAC && crate::util::apple_tools() {
         let out = crate::util::cmd("/usr/bin/xcrun").args(["--find", bin]).output().ok()?;
         if out.status.success() {
             let p = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
@@ -192,6 +194,13 @@ pub fn resolve(language: &str) -> Option<Resolved> {
         map.insert(language.to_string(), Entry { at: std::time::Instant::now(), found: found.clone(), refreshing: false });
     }
     found
+}
+
+/// See [`crate::util::forget_tools`].
+pub fn forget_servers() {
+    if let Some(mut map) = CACHE.get().and_then(|c| c.lock().ok()) {
+        map.clear();
+    }
 }
 
 pub fn path_to_uri(path: &Path) -> String {

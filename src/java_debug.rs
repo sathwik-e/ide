@@ -27,7 +27,7 @@ pub fn jdk_hint() -> &'static str {
     } else if cfg!(target_os = "linux") {
         "Debugging Java needs JDK 25 or newer to run the Java language server. Install it (sudo apt install openjdk-25-jdk) or from adoptium.net."
     } else {
-        "Debugging Java needs JDK 25 or newer to run the Java language server. Install it: brew install openjdk"
+        "Debugging Java needs JDK 25 or newer to run the Java language server. Install it: brew install --cask temurin"
     }
 }
 

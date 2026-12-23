@@ -203,11 +203,14 @@ pub struct Plan {
     pub command: String,
     /// "test_total", "6 tests in test_cart.py".
     pub label: String,
+    /// The program it needs, if QStar should look for it first.
+    pub tool: Option<&'static str>,
 }
 
 /// How to run `test` (or every test in the file) for the file at `path`,
-/// in the project `root`. `shell` is the one that runs it.
-pub fn plan(path: &Path, root: &Path, text: &str, language: &str, test: Option<&Test>, shell: Shell) -> Result<Plan, String> {
+/// in the project `root`. `shell` is the one that runs it; `here` says that's
+/// on this computer, where the project's virtualenv is.
+pub fn plan(path: &Path, root: &Path, text: &str, language: &str, test: Option<&Test>, shell: Shell, here: bool) -> Result<Plan, String> {
     let kind = kind(language, path).ok_or("QStar can't run tests in this kind of file yet")?;
     let tests = find(text, language, path);
     if tests.is_empty() {
@@ -221,7 +224,15 @@ pub fn plan(path: &Path, root: &Path, text: &str, language: &str, test: Option<&
     let parent = path.parent().unwrap_or(root);
     let rel_to = |dir: &Path| path.strip_prefix(dir).unwrap_or(path).to_string_lossy().replace('\\', "/");
     let words = |w: &[&str]| shell.words(&w.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-    let python = if shell == Shell::PowerShell { "python" } else { "python3" };
+    let venv = if here { crate::project::project_venv(path, Some(root)) } else { None };
+    let venv = venv.map(|p| p.to_string_lossy().to_string());
+    let python = venv.as_deref().unwrap_or(if shell == Shell::PowerShell { "python" } else { "python3" });
+    let tool = match kind {
+        Kind::Python => (venv.is_none()).then_some(crate::project::PYTHON),
+        Kind::Rust => Some("cargo"),
+        Kind::Go => Some("go"),
+        Kind::Js => Some("node"),
+    };
     let (dir, command) = match kind {
         Kind::Python => {
             let dir = nearest(parent, root, &["pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini", "conftest.py", "setup.py"]).unwrap_or_else(|| root.to_path_buf());
@@ -317,7 +328,7 @@ pub fn plan(path: &Path, root: &Path, text: &str, language: &str, test: Option<&
             (dir, command)
         }
     };
-    Ok(Plan { dir, command, label })
+    Ok(Plan { dir, command, label, tool })
 }
 
 /// `src/store/cart.rs` → `store::cart`; `src/lib.rs`, `src/main.rs` → ``;
@@ -391,39 +402,39 @@ mod tests {
         let rs = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() {}\n}\n";
         let p = base.join("app/src/store/cart.rs");
         let t = find(rs, "rust", &p);
-        let one = plan(&p, &base, rs, "rust", t.first(), sh).unwrap();
+        let one = plan(&p, &base, rs, "rust", t.first(), sh, true).unwrap();
         assert_eq!((one.dir.clone(), one.command.as_str(), one.label.as_str()), (base.join("app"), "cargo test store::cart::tests::adds -- --exact", "adds"));
-        assert_eq!(plan(&p, &base, rs, "rust", None, sh).unwrap().command, "cargo test store::cart::");
+        assert_eq!(plan(&p, &base, rs, "rust", None, sh, true).unwrap().command, "cargo test store::cart::");
         let bin = base.join("app/src/bin/tool.rs");
-        assert_eq!(plan(&bin, &base, rs, "rust", find(rs, "rust", &bin).first(), sh).unwrap().command, "cargo test tests::adds -- --exact");
+        assert_eq!(plan(&bin, &base, rs, "rust", find(rs, "rust", &bin).first(), sh, true).unwrap().command, "cargo test tests::adds -- --exact");
         let it = base.join("app/tests/api.rs");
         let top = "#[test]\nfn adds() {}\n";
         let t = find(top, "rust", &it);
-        assert_eq!(plan(&it, &base, top, "rust", t.first(), sh).unwrap().command, "cargo test --test api adds -- --exact");
+        assert_eq!(plan(&it, &base, top, "rust", t.first(), sh, true).unwrap().command, "cargo test --test api adds -- --exact");
 
         let py = "def test_total():\n    pass\n\nclass TestCart:\n    def test_add(self):\n        pass\n";
         let p = base.join("tests/test_cart.py");
         let t = find(py, "python", &p);
-        let one = plan(&p, &base, py, "python", t.get(1), sh).unwrap();
+        let one = plan(&p, &base, py, "python", t.get(1), sh, true).unwrap();
         assert_eq!((one.dir.clone(), one.command.as_str(), one.label.as_str()), (base.clone(), "python3 -m pytest -q tests/test_cart.py::TestCart::test_add", "test_add"));
-        assert_eq!(plan(&p, &base, py, "python", None, sh).unwrap().label, "2 tests in test_cart.py");
+        assert_eq!(plan(&p, &base, py, "python", None, sh, true).unwrap().label, "2 tests in test_cart.py");
 
         let go = "func TestA(t *testing.T) {}\nfunc TestB(t *testing.T) {}\n";
         let p = base.join("pkg/a_test.go");
-        assert_eq!(plan(&p, &base, go, "go", None, sh).unwrap().command, "go test -v -run '^(TestA|TestB)$' .");
+        assert_eq!(plan(&p, &base, go, "go", None, sh, true).unwrap().command, "go test -v -run '^(TestA|TestB)$' .");
 
         let js = "it('adds (2) items', () => {});\n";
         let p = base.join("web/src/cart.test.ts");
         let t = find(js, "typescript", &p);
-        let one = plan(&p, &base, js, "typescript", t.first(), sh).unwrap();
+        let one = plan(&p, &base, js, "typescript", t.first(), sh, true).unwrap();
         assert_eq!((one.dir.clone(), one.command.as_str()), (base.join("web"), r"npx vitest run src/cart.test.ts -t '^adds \(2\) items$'"));
 
         let js = "describe('cart', () => {\n  it('adds', () => {});\n});\n";
         let t = find(js, "typescript", &p);
-        assert_eq!(plan(&p, &base, js, "typescript", t.first(), sh).unwrap().command, "npx vitest run src/cart.test.ts -t '^cart '");
-        assert_eq!(plan(&p, &base, js, "typescript", t.get(1), sh).unwrap().command, "npx vitest run src/cart.test.ts -t '^cart adds$'");
+        assert_eq!(plan(&p, &base, js, "typescript", t.first(), sh, true).unwrap().command, "npx vitest run src/cart.test.ts -t '^cart '");
+        assert_eq!(plan(&p, &base, js, "typescript", t.get(1), sh, true).unwrap().command, "npx vitest run src/cart.test.ts -t '^cart adds$'");
 
-        assert!(plan(&base.join("notes.txt"), &base, "", "text", None, sh).is_err());
+        assert!(plan(&base.join("notes.txt"), &base, "", "text", None, sh, true).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

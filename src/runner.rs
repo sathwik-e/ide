@@ -230,10 +230,10 @@ pub fn linux_hint(tool: &str, mac_hint: &'static str) -> &'static str {
 // word holding a placeholder is quoted as a whole (`$fileNameWithoutExt.exe`
 // becomes `'my app.exe'`).
 const WINGET_NODE: &str = "winget install -e --id OpenJS.NodeJS.LTS";
-const WINGET_PYTHON: &str = "winget install -e --id Python.Python.3.13";
+const WINGET_PYTHON: &str = "winget install -e --id Python.Python.3.14";
 const WINGET_GCC: &str = "winget install -e --id BrechtSanders.WinLibs.POSIX.UCRT";
 const WINGET_RUST: &str = "winget install -e --id Rustlang.Rustup";
-const WINGET_DOTNET: &str = "winget install -e --id Microsoft.DotNet.SDK.8";
+const WINGET_DOTNET: &str = "winget install -e --id Microsoft.DotNet.SDK.10";
 const WINGET_DOCKER: &str = "winget install -e --id Docker.DockerDesktop";
 
 fn windows_by_extension(ext: &str) -> Option<Runner> {
@@ -415,6 +415,18 @@ impl Shell {
                     line.push_str(&windows_arg_quote(a));
                 }
                 line
+            }
+        }
+    }
+
+    /// `steps` one after another, each only if the one before succeeded.
+    pub fn steps(self, steps: &[String]) -> String {
+        match self {
+            Shell::Posix => steps.join(" && "),
+            Shell::PowerShell => {
+                let mut steps = steps.iter().rev();
+                let last = steps.next().cloned().unwrap_or_default();
+                steps.fold(last, |inner, step| format!("{step}; if ($?) {{ {inner} }}"))
             }
         }
     }
@@ -641,7 +653,8 @@ pub(crate) fn is_store_python_stub(found: &Path) -> bool {
     let installed = std::fs::read_dir(dir).is_ok_and(|entries| {
         entries
             .flatten()
-            .any(|e| e.file_name().to_string_lossy().starts_with("PythonSoftwareFoundation.Python."))
+            // `Python.3.x_…`, or python.org's install manager, `PythonManager_…`.
+            .any(|e| e.file_name().to_string_lossy().starts_with("PythonSoftwareFoundation.Python"))
     });
     !installed
 }
@@ -654,6 +667,38 @@ fn ext_of(path: &Path) -> String {
 /// sensible is known.
 pub fn plan(path: &Path, overrides: &BTreeMap<String, String>) -> Option<RunPlan> {
     plan_as(path, path, overrides, Shell::LOCAL)
+}
+
+/// How Run runs a file on this computer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Planned {
+    pub plan: RunPlan,
+    /// Where the command runs, if not in the open folder.
+    pub dir: Option<PathBuf>,
+    /// The program it needs.
+    pub tool: Option<&'static str>,
+    /// Packages of the project to get first, once you agree.
+    pub prepare: Option<crate::project::Prepare>,
+}
+
+/// Decide how to run `path` on this computer: as part of the project it
+/// belongs to (`root` is the open folder), else on its own. A command you
+/// set for its extension always wins.
+pub fn plan_here(path: &Path, root: Option<&Path>, overrides: &BTreeMap<String, String>) -> Option<Planned> {
+    let yours = overrides.contains_key(&ext_of(path));
+    if !yours && let Some(step) = crate::project::plan(path, root, Shell::LOCAL) {
+        return Some(Planned {
+            plan: RunPlan::Command(step.command),
+            dir: Some(step.dir),
+            tool: Some(step.tool).filter(|t| !t.is_empty()),
+            prepare: step.prepare,
+        });
+    }
+    let plan = plan(path, overrides)?;
+    let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    let tool = Shell::LOCAL.by_file_name(&name).or_else(|| Shell::LOCAL.by_extension(&ext_of(path))).map(|(_, tool, _)| tool);
+    let tool = tool.filter(|_| !yours && matches!(plan, RunPlan::Command(_)));
+    Some(Planned { plan, dir: None, tool, prepare: None })
 }
 
 /// Decide how to run the local file `path`, which is `there` on an SSH
@@ -757,7 +802,7 @@ pub fn can_run(path: &Path, overrides: &BTreeMap<String, String>) -> bool {
             }
         }
     }
-    let ok = plan(path, overrides).is_some();
+    let ok = plan(path, overrides).is_some() || is_project_file(path);
     if let Ok(mut map) = cache.lock() {
         if map.len() > 512 {
             map.clear();
@@ -767,20 +812,67 @@ pub fn can_run(path: &Path, overrides: &BTreeMap<String, String>) -> bool {
     ok
 }
 
-/// If the runner for `path` needs a tool that isn't installed, say which
-/// and how to get it. Overrides are trusted as-is.
-pub fn missing_tool(path: &Path, overrides: &BTreeMap<String, String>, find: impl Fn(&str) -> Option<PathBuf>) -> Option<MissingTool> {
-    let ext = ext_of(path);
-    if overrides.contains_key(&ext) {
-        return None;
-    }
-    let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
-    let shell = Shell::LOCAL;
-    let (_, tool, install) = shell.by_file_name(&name).or_else(|| shell.by_extension(&ext))?;
+/// Files that mean a whole project and have no command of their own above.
+fn is_project_file(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    ext_of(path) == "csproj" || matches!(name.as_str(), "cmakelists.txt" | "pyproject.toml" | "settings.gradle" | "settings.gradle.kts")
+}
+
+/// If `tool`, needed to run `path`, isn't installed: how to get it.
+pub fn missing_tool(tool: &'static str, path: &Path, find: impl Fn(&str) -> Option<PathBuf>) -> Option<MissingTool> {
     if find(tool).is_some_and(|found| !is_placeholder(tool, &found)) {
         return None;
     }
+    let install = install_hint(tool).unwrap_or_else(|| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+        let shell = Shell::LOCAL;
+        shell.by_file_name(&name).or_else(|| shell.by_extension(&ext_of(path))).filter(|(_, t, _)| *t == tool).map_or("", |(_, _, hint)| hint)
+    });
     Some(MissingTool { tool, install })
+}
+
+const RUSTUP: &str = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh";
+
+/// The one place that says how to install the tools Run, tests, tasks and
+/// the debugger share, so they agree on versions. None: see the tables above.
+pub fn install_hint(tool: &str) -> Option<&'static str> {
+    let (windows, mac, linux) = match tool {
+        "python3" | "python" => (WINGET_PYTHON, "xcode-select --install", "sudo apt install python3 python3-venv"),
+        "node" | "npm" | "npx" => (WINGET_NODE, "brew install node", "sudo apt install nodejs npm"),
+        "pnpm" => ("npm.cmd install --global pnpm", "brew install pnpm", "npm install --global --prefix ~/.local pnpm"),
+        "yarn" => ("npm.cmd install --global yarn", "brew install yarn", "npm install --global --prefix ~/.local yarn"),
+        "bun" => ("winget install -e --id Oven-sh.Bun", "brew install oven-sh/bun/bun", ""),
+        "cargo" | "rustc" => (WINGET_RUST, RUSTUP, RUSTUP),
+        "java" | "javac" => ("winget install -e --id EclipseAdoptium.Temurin.25.JDK", "brew install --cask temurin", "sudo apt install openjdk-25-jdk"),
+        "dotnet" => (WINGET_DOTNET, "brew install --cask dotnet-sdk", "sudo apt install dotnet-sdk-10.0"),
+        "go" => ("winget install -e --id GoLang.Go", "brew install go", "sudo apt install golang-go"),
+        "cmake" => ("winget install -e --id Kitware.CMake", "brew install cmake", "sudo apt install cmake build-essential"),
+        "mvn" => ("", "brew install maven", "sudo apt install maven"),
+        "gradle" => ("", "brew install gradle", ""),
+        "gcc" | "g++" | "cc" | "c++" => (WINGET_GCC, "xcode-select --install", "sudo apt install build-essential"),
+        _ => return None,
+    };
+    Some(if cfg!(windows) {
+        windows
+    } else if crate::util::MAC {
+        mac
+    } else {
+        linux
+    })
+}
+
+/// The official page to get `tool` from, for the ones without a command.
+pub fn download_page(tool: &str) -> Option<&'static str> {
+    Some(match tool {
+        "kotlinc" => "https://kotlinlang.org/docs/command-line.html",
+        "gradle" => "https://gradle.org/install/",
+        "mvn" => "https://maven.apache.org/install.html",
+        "pwsh" => "https://learn.microsoft.com/powershell/scripting/install/installing-powershell",
+        "bun" => "https://bun.sh",
+        "deno" => "https://deno.com",
+        "brew" => "https://brew.sh",
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -1007,10 +1099,10 @@ mod tests {
         } else {
             ("/x/a.kt", "kotlinc", "kotlin")
         };
-        let missing = missing_tool(Path::new(file), &none(), |_| None).unwrap();
+        let missing = missing_tool(tool, Path::new(file), |_| None).unwrap();
         assert_eq!(missing.tool, tool);
         assert!(missing.install.contains(hint), "{}", missing.install);
-        assert!(missing_tool(Path::new(file), &none(), |_| Some(PathBuf::from("/bin/x"))).is_none());
+        assert!(missing_tool(tool, Path::new(file), |_| Some(PathBuf::from("/bin/x"))).is_none());
     }
 
     #[test]
@@ -1062,7 +1154,8 @@ mod real_runs {
             let Some(RunPlan::Command(cmd)) = plan(&path, &BTreeMap::new()) else {
                 panic!("no run plan for {name}");
             };
-            let tool_missing = missing_tool(&path, &BTreeMap::new(), crate::formatter::find_tool).is_some();
+            let tool = plan_here(&path, None, &BTreeMap::new()).unwrap().tool;
+            let tool_missing = tool.is_some_and(|t| missing_tool(t, &path, crate::formatter::find_tool).is_some());
             if tool_missing {
                 continue;
             }
@@ -1146,7 +1239,8 @@ pub(crate) mod windows_runs {
             let path = dir.join(name);
             std::fs::write(&path, code).unwrap();
             let Some(RunPlan::Command(cmd)) = plan(&path, &BTreeMap::new()) else { panic!("no run plan for {name}") };
-            if missing_tool(&path, &BTreeMap::new(), crate::formatter::find_tool).is_some() {
+            let tool = plan_here(&path, None, &BTreeMap::new()).unwrap().tool;
+            if tool.is_some_and(|t| missing_tool(t, &path, crate::formatter::find_tool).is_some()) {
                 eprintln!("skipped {name}: its toolchain isn't installed");
                 continue;
             }

@@ -49,31 +49,12 @@ pub fn catalog(platform: Platform, mut present: impl FnMut(&str) -> bool) -> Vec
 
 pub fn scan() -> Vec<Entry> {
     // Only check filesystem entries. Do not run programs discovered in PATH.
-    #[cfg(target_os = "macos")]
-    let apple = crate::util::cmd("/usr/bin/xcode-select")
-        .arg("-p")
-        .output()
-        .is_ok_and(|v| v.status.success());
     catalog(LOCAL, |name| {
         crate::util::path_candidates(name).into_iter().any(|p| {
             if !p.is_absolute() || !p.is_file() {
                 return false;
             }
-            #[cfg(target_os = "macos")]
-            if !apple
-                && p.starts_with("/usr/bin")
-                && matches!(
-                    name,
-                    "python3"
-                        | "cc"
-                        | "c++"
-                        | "make"
-                        | "git"
-                        | "swift"
-                        | "sourcekit-lsp"
-                        | "lldb-dap"
-                )
-            {
+            if crate::util::is_apple_stand_in(&p) {
                 return false;
             }
             #[cfg(unix)]

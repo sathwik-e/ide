@@ -47,7 +47,7 @@ impl Workspace {
         let root = self.root(cx).filter(|r| path.starts_with(r)).or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
         let remote = self.remote_run_path(&path).is_some();
         let shell = if remote { Shell::Posix } else { Shell::LOCAL };
-        let plan = match testing::plan(&path, &root, &text, &language, test.as_ref(), shell) {
+        let plan = match testing::plan(&path, &root, &text, &language, test.as_ref(), shell, !remote) {
             Ok(plan) => plan,
             Err(err) => return note(format!("{err}."), window, cx),
         };
@@ -63,7 +63,7 @@ impl Workspace {
                 return;
             }
         }
-        self.run_in_runner_terminal(Some(plan.dir), plan.command, window, cx);
+        self.with_tool(plan.tool, path, window, cx, move |this, window, cx| this.run_in_runner_terminal(Some(plan.dir), plan.command, window, cx));
     }
 }
 

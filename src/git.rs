@@ -69,7 +69,11 @@ pub struct Status {
 /// and paths taken literally (`GIT_LITERAL_PATHSPECS`): discarding a file
 /// named `*` must discard that file, not every file.
 fn base(dir: &Path) -> Command {
-    let mut cmd = crate::util::cmd("git");
+    // Without Apple's tools, macOS's own `git` only opens a dialog offering
+    // them, and QStar runs git whenever a file opens. A name that doesn't
+    // exist reads as "git isn't installed" instead.
+    let stand_in = crate::util::is_apple_stand_in(Path::new("/usr/bin/git")) && crate::formatter::find_tool("git").is_none();
+    let mut cmd = crate::util::cmd(if stand_in { "git-is-not-installed" } else { "git" });
     cmd.current_dir(dir)
         .env("PATH", crate::util::login_path())
         .env("GIT_TERMINAL_PROMPT", "0")

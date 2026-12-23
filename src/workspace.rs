@@ -2963,71 +2963,156 @@ impl Workspace {
         }
         let settings = Settings::get(cx).clone();
         // On an SSH server or in a container the command is for its shell,
-        // with the file's path there.
+        // with the file's path there; here, for the project the file is in.
+        let root = self.root(cx).filter(|r| path.starts_with(r));
         let planned = match self.remote_run_path(&path) {
-            Some(there) => runner::plan_remote(&path, &there, &settings.runner_executor_map),
-            None => runner::plan(&path, &settings.runner_executor_map),
+            Some(there) => runner::plan_remote(&path, &there, &settings.runner_executor_map)
+                .map(|plan| runner::Planned { plan, dir: None, tool: None, prepare: None }),
+            None => runner::plan_here(&path, root.as_deref(), &settings.runner_executor_map),
         };
-        let command = match planned {
-            Some(runner::RunPlan::Live) => return self.start_live(Some(path), window, cx),
-            Some(runner::RunPlan::Preview) => {
+        let Some(planned) = planned else {
+            let what = if ext.is_empty() { "this file".to_string() } else { format!(".{ext} files") };
+            window.push_notification(
+                Notification::info(format!(
+                    "QStar doesn't know how to run {what} yet. Add a command under \"runner_executor_map\" in settings.json, or give the file a #! line."
+                ))
+                .title("Run")
+                .id::<RunNotice>(),
+                cx,
+            );
+            return;
+        };
+        let command = match planned.plan {
+            runner::RunPlan::Live => return self.start_live(Some(path), window, cx),
+            runner::RunPlan::Preview => {
                 if self.tool != Some(Tool::Preview) {
                     self.show_tool(Tool::Preview, window, cx);
                 }
                 return;
             }
-            Some(runner::RunPlan::OpenExternally) => {
+            runner::RunPlan::OpenExternally => {
                 let _ = open::that(&path);
                 return;
             }
-            Some(runner::RunPlan::Command(c)) => c,
-            None => {
-                let what = if ext.is_empty() { "this file".to_string() } else { format!(".{ext} files") };
-                window.push_notification(
-                    Notification::info(format!(
-                        "QStar doesn't know how to run {what} yet. Add a command under \"runner_executor_map\" in settings.json, or give the file a #! line."
-                    ))
-                    .title("Run")
-                    .id::<RunNotice>(),
-                    cx,
-                );
-                return;
-            }
+            runner::RunPlan::Command(c) => c,
         };
         if self.remote_run(&path, &command, window, cx) {
             return;
         }
-        if let Some(missing) = runner::missing_tool(&path, &settings.runner_executor_map, crate::formatter::find_tool) {
-            let install = missing.install;
-            let ws = cx.weak_entity();
-            let mut note = Notification::warning(if install.is_empty() {
-                format!("{} isn't installed.", missing.tool)
-            } else {
-                format!("{} isn't installed. Install it with: {install}", missing.tool)
-            })
-            .title("Can't run yet")
-            .id::<RunNotice>();
-            if !install.is_empty() {
-                note = note.action(move |_, _, _| {
-                    let ws = ws.clone();
-                    Button::new("run-install").small().primary().label("Install").on_click(move |_, window, cx| {
-                        if let Some(ws) = ws.upgrade() {
-                            ws.update(cx, |this, cx| {
-                                let t = this.new_terminal(None, window, cx);
-                                t.update(cx, |t, _| t.run(install, false));
-                            });
-                        }
-                    })
-                });
-            }
-            window.push_notification(note, cx);
-            return;
+        let cwd = planned.dir.or(root).or_else(|| path.parent().map(Path::to_path_buf));
+        let prepare = planned.prepare;
+        self.with_tool(planned.tool, path, window, cx, move |this, window, cx| match prepare {
+            Some(prepare) => this.offer_packages(prepare, cwd, command, window, cx),
+            None => this.run_in_runner_terminal(cwd, command, window, cx),
+        });
+    }
+
+    /// Do `then` if `tool` is installed, else say how to get it. `path` is
+    /// the file it's for. One that seems missing is looked for afresh first:
+    /// it may have been installed a moment ago.
+    pub(super) fn with_tool(
+        &mut self,
+        tool: Option<&'static str>,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let Some(tool) = tool else { return then(self, window, cx) };
+        if runner::missing_tool(tool, &path, crate::formatter::find_tool).is_none() {
+            return then(self, window, cx);
         }
-        let cwd = self
-            .root(cx)
-            .filter(|r| path.starts_with(r))
-            .or_else(|| path.parent().map(Path::to_path_buf));
-        self.run_in_runner_terminal(cwd, command, window, cx);
+        let look = cx.background_spawn(async move {
+            crate::util::forget_tools();
+            runner::missing_tool(tool, &path, crate::formatter::find_tool)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let missing = look.await;
+            let _ = this.update_in(cx, |this, window, cx| match missing {
+                Some(missing) => this.tool_missing(missing, window, cx),
+                None => {
+                    this.tools_changed(window, cx);
+                    then(this, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Something was installed: open terminals don't know it, and language
+    /// servers that were missing or failed may start now.
+    pub(super) fn tools_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.runner_terminal = None;
+        self.lsp.retain(|_, entry| !matches!(entry, LspEntry::Failed));
+        let ids: Vec<u64> = self.buffers.iter().filter(|b| b.doc.is_none()).map(|b| b.id).collect();
+        for id in ids {
+            self.attach_lsp(id, window, cx);
+        }
+    }
+
+    fn tool_missing(&mut self, missing: runner::MissingTool, window: &mut Window, cx: &mut Context<Self>) {
+        let runner::MissingTool { tool, install } = missing;
+        // A Mac has no Homebrew until someone installs it.
+        let no_brew = install.starts_with("brew ") && crate::formatter::find_tool("brew").is_none();
+        let page = if no_brew { runner::download_page("brew") } else { runner::download_page(tool).filter(|_| install.is_empty()) };
+        let text = if no_brew {
+            format!("{tool} isn't installed. It comes with Homebrew ({install}), which isn't on this Mac yet.")
+        } else if install.is_empty() {
+            format!("{tool} isn't installed.")
+        } else {
+            format!("{tool} isn't installed. Install it with: {install}")
+        };
+        let ws = cx.weak_entity();
+        let mut note = Notification::warning(text).title("Can't run yet").id::<RunNotice>();
+        if let Some(page) = page {
+            let label = if no_brew { "Get Homebrew" } else { "Open Download Page" };
+            note = note.action(move |_, _, _| Button::new("run-install").small().primary().label(label).on_click(move |_, _, cx| cx.open_url(page)));
+        } else if !install.is_empty() {
+            note = note.action(move |_, _, _| {
+                let ws = ws.clone();
+                Button::new("run-install").small().primary().label("Install").on_click(move |_, window, cx| {
+                    let _ = ws.update(cx, |this, cx| {
+                        // The next Run opens a terminal that knows the new tool.
+                        this.runner_terminal = None;
+                        let t = this.new_terminal(None, window, cx);
+                        t.update(cx, |t, _| t.run(install, false));
+                    });
+                })
+            });
+        }
+        window.push_notification(note, cx);
+    }
+
+    /// The project lists packages that aren't there: get them and run, or
+    /// run without them.
+    fn offer_packages(&mut self, prepare: crate::project::Prepare, cwd: Option<PathBuf>, command: String, window: &mut Window, cx: &mut Context<Self>) {
+        let ws = cx.weak_entity();
+        let run = move |line: String, window: &mut Window, cx: &mut App| {
+            window.close_dialog(cx);
+            let _ = ws.update(cx, |this, cx| this.run_in_runner_terminal(cwd.clone(), line, window, cx));
+        };
+        let run = Rc::new(run);
+        window.open_alert_dialog(cx, move |dialog, _, _| {
+            let (enter, install, plain) = (run.clone(), run.clone(), run.clone());
+            let (line, line2, alone) = (prepare.command.clone(), prepare.command.clone(), command.clone());
+            dialog
+                .title("Install this project's packages?")
+                .description(format!("It needs {}, which aren't installed yet. They are downloaded from the internet into the project's own folder.", prepare.what))
+                .close_button(true)
+                .on_ok(move |_, window, cx| {
+                    enter(line.clone(), window, cx);
+                    false
+                })
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(Button::new("packages-skip").label("Run Without Them").on_click(move |_, window, cx| plain(alone.clone(), window, cx)))
+                        .child(div().flex_1())
+                        .child(Button::new("packages-cancel").label("Cancel").on_click(|_, window, cx| window.close_dialog(cx)))
+                        .child(Button::new("packages-install").primary().label("Install and Run").on_click(move |_, window, cx| install(line2.clone(), window, cx))),
+                )
+        });
     }
 
     /// Run `command` in `cwd` in Run's terminal (made if needed), keeping
@@ -3413,9 +3498,16 @@ impl Workspace {
                         return;
                     }
                     this.close_palette(window, cx);
-                    let t = this.new_terminal(None, window, cx);
-                    t.update(cx, |t, _| t.run(&command, false));
-                    this.bottom_tab = BottomTab::Terminal;
+                    // A task's first word is its program, unless it's more
+                    // than a plain name (a path, a `cd`, a quoted word).
+                    let tool = command.split(' ').next().map(crate::util::intern).filter(|t| runner::install_hint(t).is_some());
+                    let tool = tool.filter(|_| this.remote_shell_line().is_none());
+                    let path = this.root(cx).unwrap_or_default();
+                    this.with_tool(tool, path, window, cx, move |this, window, cx| {
+                        let t = this.new_terminal(None, window, cx);
+                        t.update(cx, |t, _| t.run(&command, false));
+                        this.bottom_tab = BottomTab::Terminal;
+                    });
                 }
                 PaletteEvent::Submit(text) => {
                     let text = text.clone();
@@ -5505,6 +5597,7 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &RestartLanguageServers, window, cx| {
+                crate::lsp::forget_servers();
                 this.lsp.clear();
                 this.diagnostics.clear();
                 for b in this.buffers.iter_mut() {

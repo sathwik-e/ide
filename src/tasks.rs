@@ -88,13 +88,31 @@ pub fn detect(root: &Path) -> Vec<ProjectTask> {
         out.push(task("swift test", "swift test"));
     }
 
+    let python = crate::project::project_venv(&root.join("x.py"), Some(root))
+        .map_or(PYTHON.to_string(), |p| crate::runner::Shell::LOCAL.words(&[p.to_string_lossy().to_string()]));
     if root.join("pyproject.toml").exists() || root.join("requirements.txt").exists() {
         if root.join("requirements.txt").exists() {
-            out.push(task("pip install -r requirements.txt", format!("{PYTHON} -m pip install -r requirements.txt")));
+            out.push(task("pip install -r requirements.txt", format!("{python} -m pip install -r requirements.txt")));
         }
         if root.join("tests").is_dir() || root.join("pytest.ini").exists() {
-            out.push(task("pytest", format!("{PYTHON} -m pytest")));
+            out.push(task("pytest", format!("{python} -m pytest")));
         }
+    }
+
+    if crate::project::csproj(&root.join("x.cs"), Some(root)).is_some_and(|p| p.parent() == Some(root)) {
+        out.extend(["dotnet run", "dotnet build", "dotnet test"].map(|c| task(c, c)));
+    }
+    if root.join("CMakeLists.txt").exists() {
+        let then = |more: &str| crate::runner::Shell::LOCAL.steps(&["cmake -S . -B build".into(), more.into()]);
+        out.push(task("cmake: build", then("cmake --build build")));
+        out.push(task("cmake: test", crate::runner::Shell::LOCAL.steps(&["cmake --build build".into(), "ctest --test-dir build --output-on-failure".into()])));
+    }
+    let wrapper = |name: &str, plain: &str| if !root.join(name).exists() { plain.to_string() } else if cfg!(windows) { format!(".\\{name}{}", if plain == "mvn" { ".cmd" } else { ".bat" }) } else { format!("sh ./{name}") };
+    if root.join("pom.xml").exists() {
+        out.extend(["compile", "test", "package"].map(|c| task(format!("maven: {c}"), format!("{} {c}", wrapper("mvnw", "mvn")))));
+    }
+    if ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"].iter().any(|f| root.join(f).exists()) {
+        out.extend(["run", "build", "test"].map(|c| task(format!("gradle: {c}"), format!("{} {c}", wrapper("gradlew", "gradle")))));
     }
 
     for file in ["Makefile", "makefile", "GNUmakefile"] {

@@ -1,12 +1,100 @@
-#[cfg(not(windows))]
-use std::sync::OnceLock;
-
-/// Apps launched from Finder/Dock get a minimal PATH. Resolve the user's
-/// login-shell PATH once so formatters and runners find their tools.
-/// Windows has no login shell to ask: programs get the PATH Windows set.
+/// The PATH for programs QStar starts. Apps launched from Finder or the Dock
+/// get a minimal one, so this is the login shell's, asked once and kept until
+/// [`forget_tools`], plus the folders tools are commonly installed in.
+///
+/// Windows has no login shell to ask. A program keeps the PATH it started
+/// with, so what an installer added since then is read from the registry.
 #[cfg(windows)]
 pub fn login_path() -> String {
-    std::env::var("PATH").unwrap_or_default()
+    let mut path = std::env::var("PATH").unwrap_or_default();
+    for added in [registry_path(true), registry_path(false)].into_iter().flatten() {
+        for dir in added.split(';') {
+            add_folder(&mut path, dir);
+        }
+    }
+    path
+}
+
+/// The Machine (or User) PATH in the registry, its `%NAME%`s filled in.
+#[cfg(windows)]
+fn registry_path(machine: bool) -> Option<String> {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegGetValueW(key: isize, subkey: *const u16, value: *const u16, flags: u32, kind: *mut u32, data: *mut u16, bytes: *mut u32) -> i32;
+    }
+    const REG_SZ: u32 = 0x2;
+    const REG_EXPAND_SZ: u32 = 0x4;
+    // HKEY_LOCAL_MACHINE and HKEY_CURRENT_USER.
+    let (key, sub) = if machine {
+        (0x8000_0002_u32 as i32 as isize, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment")
+    } else {
+        (0x8000_0001_u32 as i32 as isize, "Environment")
+    };
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (sub, name) = (wide(sub), wide("Path"));
+    // The longest value an environment variable can have.
+    let mut buffer = vec![0u16; 32 * 1024];
+    let mut bytes = (buffer.len() * 2) as u32;
+    // SAFETY: both names end in 0, and `bytes` is the buffer's size.
+    let status = unsafe { RegGetValueW(key, sub.as_ptr(), name.as_ptr(), REG_SZ | REG_EXPAND_SZ, std::ptr::null_mut(), buffer.as_mut_ptr(), &mut bytes) };
+    if status != 0 {
+        return None;
+    }
+    let text = String::from_utf16_lossy(&buffer[..bytes as usize / 2]);
+    Some(text.trim_end_matches('\0').to_string())
+}
+
+/// Add `dir` at the end of `path`, unless it's empty or there already.
+fn add_folder(path: &mut String, dir: &str) {
+    let separator = if cfg!(windows) { ';' } else { ':' };
+    let same = |p: &str| if cfg!(windows) { p.trim_end_matches('\\').eq_ignore_ascii_case(dir.trim_end_matches('\\')) } else { p == dir };
+    if dir.is_empty() || path.split(separator).any(same) {
+        return;
+    }
+    if !path.is_empty() {
+        path.push(separator);
+    }
+    path.push_str(dir);
+}
+
+/// Where the installed program `bin` is on [`login_path`]. A stand-in that
+/// only offers to install it doesn't count.
+pub fn find_program(bin: &str) -> Option<std::path::PathBuf> {
+    path_candidates(bin).into_iter().find(|p| p.is_file() && !is_apple_stand_in(p))
+}
+
+/// macOS has `python3`, `git`, `cc` and more in /usr/bin from the start, but
+/// until Apple's Command Line Tools are installed they only open a dialog
+/// that offers them. Starting one from the background would show that
+/// dialog out of nowhere.
+pub fn is_apple_stand_in(program: &std::path::Path) -> bool {
+    const TOOLS: &[&str] = &[
+        "python3", "pip3", "cc", "c++", "gcc", "g++", "clang", "clang++", "clangd", "make", "git", "swift", "swiftc", "sourcekit-lsp", "lldb", "lldb-dap", "ld", "ar",
+        "nm", "m4", "flex", "bison",
+    ];
+    cfg!(target_os = "macos")
+        && program.parent() == Some(std::path::Path::new("/usr/bin"))
+        && program.file_name().and_then(|n| n.to_str()).is_some_and(|n| TOOLS.contains(&n))
+        && !apple_tools()
+}
+
+/// Whether Xcode or the Command Line Tools are there (what `xcode-select -p`
+/// looks at, without starting a program for it).
+pub fn apple_tools() -> bool {
+    std::env::var_os("DEVELOPER_DIR").is_some()
+        || ["/var/db/xcode_select_link", "/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools/usr/bin"]
+            .iter()
+            .any(|p| std::path::Path::new(p).is_dir())
+}
+
+/// Look for tools afresh from now on: one may have just been installed.
+pub fn forget_tools() {
+    #[cfg(not(windows))]
+    if let Ok(mut path) = SHELL_PATH.lock() {
+        *path = None;
+    }
+    crate::formatter::forget_tools();
+    crate::lsp::forget_servers();
 }
 
 /// Where `bin` would be on `login_path()`: each folder in turn, and on
@@ -23,38 +111,46 @@ pub fn path_candidates(bin: &str) -> Vec<std::path::PathBuf> {
 }
 
 #[cfg(not(windows))]
+static SHELL_PATH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+#[cfg(not(windows))]
 pub fn login_path() -> String {
-    static PATH: OnceLock<String> = OnceLock::new();
-    PATH.get_or_init(|| {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| default_shell().into());
-        let from_shell = crate::util::cmd(&shell)
-            .args(["-ilc", "printf '%s' \"$PATH\""])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .filter(|p| !p.is_empty());
-        let current = std::env::var("PATH").unwrap_or_default();
-        let mut path = from_shell.unwrap_or(current);
-        for extra in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
-            if !path.split(':').any(|p| p == extra) {
-                path.push(':');
-                path.push_str(extra);
+    // Held while the shell is asked, so callers at the same time wait for
+    // the one answer.
+    let mut known = SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner());
+    let mut path = known.get_or_insert_with(shell_path).clone();
+    drop(known);
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+        add_folder(&mut path, dir);
+    }
+    // Where rustup, pip, npm, dotnet and go put programs, for shells whose
+    // profile doesn't say so (fish, a login before the tool was installed).
+    if let Some(home) = std::env::var_os("HOME") {
+        for dir in [".cargo/bin", ".local/bin", ".dotnet/tools", "go/bin"] {
+            let dir = std::path::Path::new(&home).join(dir);
+            if dir.is_dir() {
+                add_folder(&mut path, &dir.to_string_lossy());
             }
         }
-        // rustup's tools (cargo, rust-analyzer), for shells whose profile
-        // doesn't add them (fish, a GUI-only login).
-        if let Some(home) = std::env::var_os("HOME") {
-            let cargo = std::path::Path::new(&home).join(".cargo/bin");
-            let cargo = cargo.to_string_lossy();
-            if !path.split(':').any(|p| p == cargo) && std::path::Path::new(cargo.as_ref()).is_dir() {
-                path.push(':');
-                path.push_str(&cargo);
-            }
-        }
-        path
-    })
-    .clone()
+    }
+    if std::path::Path::new("/usr/local/go/bin").is_dir() {
+        add_folder(&mut path, "/usr/local/go/bin");
+    }
+    path
+}
+
+/// The PATH your login shell sets up.
+#[cfg(not(windows))]
+fn shell_path() -> String {
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| default_shell().into());
+    crate::util::cmd(&shell)
+        .args(["-ilc", "printf '%s' \"$PATH\""])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default())
 }
 
 /// The shell to use when `$SHELL` isn't set: zsh is the Mac's, bash is
