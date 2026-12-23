@@ -904,11 +904,13 @@ impl MacWindowState {
                 let window_state = Rc::downgrade(window_state);
                 // SAFETY: the view lives as long as its window's state.
                 let view = unsafe { self.native_view.as_ref() };
-                let source = MetalFrameSource::new(view, layer, main_thread, move || {
+                let pace = metal_frames.pace.clone();
+                let source = MetalFrameSource::new(view, layer, main_thread, pace, move || {
                     let window_state = window_state.upgrade();
                     window_state.map_or_else(Frame::default, |state| metal_frame(&state))
                 });
                 if let Some(source) = source {
+                    self.renderer.restart_surface_queue();
                     metal_frames.replace(Some(source));
                 }
             }
@@ -3474,7 +3476,9 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
             if let Some(mut callback) = lock.request_frame_callback.take() {
                 crate::fast::composition::set_presents_with_transaction(&mut lock, true);
                 lock.stop_display_link();
+                lock.renderer.take_drew_into();
                 drop(lock);
+                let began = std::time::Instant::now();
                 callback(RequestFrameOptions {
                     signal_at,
                     signal_source: FrameRequestSource::NativeCallback,
@@ -3484,6 +3488,7 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
                 let mut lock = window_state.lock();
                 lock.request_frame_callback = Some(callback);
                 crate::fast::composition::set_presents_with_transaction(&mut lock, false);
+                note_direct_frame(&mut lock, began);
                 lock.start_display_link(&window_state);
             }
         } else {
@@ -3601,7 +3606,9 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     if let Some(mut callback) = lock.request_frame_callback.take() {
         crate::fast::composition::set_presents_with_transaction(&mut lock, true);
         lock.stop_display_link();
+        lock.renderer.take_drew_into();
         drop(lock);
+        let began = std::time::Instant::now();
         callback(RequestFrameOptions {
             signal_at,
             signal_source: FrameRequestSource::NativeCallback,
@@ -3611,6 +3618,7 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
         let mut lock = window_state.lock();
         lock.request_frame_callback = Some(callback);
         crate::fast::composition::set_presents_with_transaction(&mut lock, false);
+        note_direct_frame(&mut lock, began);
         lock.start_display_link(&window_state);
         drop(lock);
         native_views::check_pointer_after_frame(&window_state);
@@ -3643,6 +3651,20 @@ extern "C" fn step(view: *mut c_void) {
     }
 }
 
+/// A frame was drawn for AppKit rather than by the frame source, whose next one
+/// is then a refresh later.
+fn note_direct_frame(lock: &mut MacWindowState, began: std::time::Instant) {
+    let drew = lock.renderer.take_drew_into().is_some();
+    if let FrameSource::Metal(metal_frames) = &lock.frame_source
+        && drew
+    {
+        metal_frames
+            .pace
+            .borrow_mut()
+            .drew_directly(began, std::time::Instant::now());
+    }
+}
+
 /// Draws a frame if GPUI wants one.
 fn metal_frame(window_state: &Rc<Mutex<MacWindowState>>) -> Frame {
     let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
@@ -3651,7 +3673,7 @@ fn metal_frame(window_state: &Rc<Mutex<MacWindowState>>) -> Frame {
         return Frame::default();
     };
     let metal_frames = metal_frames.clone();
-    if metal_frames.is_linked() && lock.renderer.leaves_out_refresh() {
+    if lock.renderer.leaves_out_refresh(metal_frames.is_linked()) {
         return Frame {
             surface: None,
             more: true,

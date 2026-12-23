@@ -22,29 +22,49 @@ pub enum Next {
 
 #[derive(Debug, Default)]
 pub struct FramePace {
-    /// When the last frame began and ended.
+    /// When the last frame that drew something began and ended.
     last: Option<(Instant, Instant)>,
+    /// When one since then drew nothing but asked to be called again: GPUI
+    /// holding a frame back to save power, or a surface not being free.
+    put_off: Option<Instant>,
+    /// Frames that drew something, each right after the other.
     in_a_row: u32,
 }
 
 impl FramePace {
-    /// A frame wanted at `now` is drawn then.
+    /// When a frame wanted at `now` is drawn.
     pub fn next(&self, now: Instant, refresh: Duration) -> Next {
-        let Some((began, _)) = self.last else {
+        let Some(began) = self.last.map(|(began, _)| began).max(self.put_off) else {
             return Next::Now;
         };
         if self.in_a_row >= IN_A_ROW && self.follows(now, refresh) {
             return Next::Link;
         }
-        match refresh.checked_sub(now - began) {
+        match refresh.checked_sub(now.saturating_duration_since(began)) {
             Some(left) if !left.is_zero() => Next::After(left),
             _ => Next::Now,
         }
     }
 
-    pub fn ran(&mut self, began: Instant, ended: Instant, refresh: Duration) {
+    /// A frame drew something.
+    pub fn drew(&mut self, began: Instant, ended: Instant, refresh: Duration) {
         self.in_a_row = if self.follows(began, refresh) { self.in_a_row + 1 } else { 1 };
         self.last = Some((began, ended));
+        self.put_off = None;
+    }
+
+    /// A frame was drawn outside the frame source, for AppKit during a resize.
+    pub fn drew_directly(&mut self, began: Instant, ended: Instant) {
+        self.last = Some((began, ended));
+    }
+
+    /// A frame drew nothing. GPUI asks for one or two such after each it
+    /// draws, so they are no sign that something moves. `again`: it wants to
+    /// be called again.
+    pub fn drew_nothing(&mut self, began: Instant, again: bool) {
+        if again {
+            self.put_off = Some(began);
+        }
     }
 
     /// The display link stopped: nothing changed at a refresh.
@@ -54,6 +74,7 @@ impl FramePace {
 
     /// Whether a frame at `now` comes right after the last one.
     fn follows(&self, now: Instant, refresh: Duration) -> bool {
-        self.last.is_some_and(|(_, ended)| now - ended < refresh * 5 / 4)
+        self.last
+            .is_some_and(|(_, ended)| now.saturating_duration_since(ended) < refresh * 5 / 4)
     }
 }

@@ -496,10 +496,15 @@ impl MetalRenderer {
         matches!(self.display_link_mode, DisplayLinkMode::Attached { .. })
     }
 
-    /// Whether frames that follow one another should skip a refresh, so that
-    /// the next one needn't wait for a surface.
-    pub fn leaves_out_refresh(&mut self) -> bool {
-        self.surface_queue.leave_out()
+    /// Whether a frame should be left out, so that the next one needn't wait
+    /// for a surface. `in_a_row`: frames are following one another.
+    pub fn leaves_out_refresh(&mut self, in_a_row: bool) -> bool {
+        self.surface_queue.leave_out(std::time::Instant::now(), in_a_row)
+    }
+
+    /// The window's frames start again: see [`crate::fast::surface_queue`].
+    pub fn restart_surface_queue(&mut self) {
+        self.surface_queue.restart();
     }
 
     /// The surface drawn into since this was last asked, if any.

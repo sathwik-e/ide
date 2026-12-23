@@ -63,11 +63,12 @@ use dispatch2::{
     _dispatch_source_type_data_add, DispatchObject, DispatchQueue, DispatchRetained, DispatchSource,
 };
 use gpui::{FrameRequestSource, PlatformFrameSignal};
-use gpui_apple::display_link::MetalFrameSource;
+use gpui_apple::display_link::{FramePace, MetalFrameSource};
 use gpui_util::ResultExt;
 use scheduler::Instant;
 use std::{
     cell::{Cell, RefCell},
+    rc::Rc,
     collections::{BTreeMap, btree_map},
     ffi::c_void,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -306,6 +307,8 @@ pub struct MetalFrames {
     source: RefCell<Option<MetalFrameSource>>,
     /// Whether GPUI asked for a frame since the current one began.
     woken: Cell<bool>,
+    /// Kept here because a resize or a new screen replaces the source.
+    pub pace: Rc<RefCell<FramePace>>,
 }
 
 impl MetalFrames {

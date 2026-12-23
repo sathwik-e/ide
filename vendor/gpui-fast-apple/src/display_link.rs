@@ -9,7 +9,7 @@
 
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
-    rc::Retained,
+    rc::{Retained, Weak},
     runtime::{AnyClass, AnyObject},
     sel,
 };
@@ -22,8 +22,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub use crate::fast::frame_pace::FramePace;
 use crate::fast::{
-    frame_pace::{FramePace, Next},
+    frame_pace::Next,
     resting_surfaces::{Quiet, REST, RestingSurfaces},
 };
 
@@ -66,8 +67,9 @@ impl Target {
 }
 
 struct Frames {
-    /// The view the layer belongs to.
-    view: Retained<AnyObject>,
+    /// The view the layer belongs to. It owns the window's state, which owns
+    /// this.
+    view: Weak<AnyObject>,
     layer: Retained<CAMetalLayer>,
     /// Paused unless frames follow one another. Gone once the source is.
     link: RefCell<Option<Retained<CADisplayLink>>>,
@@ -75,7 +77,7 @@ struct Frames {
     drawing: Cell<bool>,
     /// The next frame is on its way without the link.
     planned: Cell<bool>,
-    pace: RefCell<FramePace>,
+    pace: Rc<RefCell<FramePace>>,
     resting: RefCell<RestingSurfaces>,
     looking_later: Cell<bool>,
 }
@@ -136,12 +138,14 @@ impl Frames {
         let frame = (self.callback)();
         let ended = Instant::now();
         self.drawing.set(false);
-        self.pace
-            .borrow_mut()
-            .ran(began, ended, self.refresh_interval());
         if let Some(surface) = frame.surface {
+            self.pace
+                .borrow_mut()
+                .drew(began, ended, self.refresh_interval());
             self.resting.borrow_mut().drew(ended, surface);
             self.look_after(REST);
+        } else {
+            self.pace.borrow_mut().drew_nothing(began, frame.more);
         }
         if !self.is_linked() {
             if frame.more {
@@ -163,24 +167,29 @@ impl Frames {
         }
     }
 
-    fn window(&self) -> *mut AnyObject {
+    fn window(&self) -> Option<Retained<AnyObject>> {
+        let view = self.view.load()?;
         // SAFETY: `view` is an `NSView`, on the main thread.
-        unsafe { msg_send![&*self.view, window] }
+        unsafe { msg_send![&*view, window] }
     }
 
     fn is_visible(&self) -> bool {
         const VISIBLE: usize = 1 << 1; // NSWindowOcclusionStateVisible
-        // SAFETY: an `NSWindow` or nil, which answers zero.
-        let state: usize = unsafe { msg_send![self.window(), occlusionState] };
-        state & VISIBLE != 0
+        self.window().is_some_and(|window| {
+            // SAFETY: an `NSWindow`.
+            let state: usize = unsafe { msg_send![&*window, occlusionState] };
+            state & VISIBLE != 0
+        })
     }
 
     fn refresh_interval(&self) -> Duration {
-        // SAFETY: an `NSWindow` and an `NSScreen` or nil, which answer nil and zero.
-        let a_second: isize = unsafe {
-            let screen: *mut AnyObject = msg_send![self.window(), screen];
-            msg_send![screen, maximumFramesPerSecond]
-        };
+        // A window has no screen while displays are being rearranged.
+        // SAFETY: an `NSWindow` and an `NSScreen`.
+        let screen: Option<Retained<AnyObject>> = self
+            .window()
+            .and_then(|window| unsafe { msg_send![&*window, screen] });
+        let a_second: isize =
+            screen.map_or(0, |screen| unsafe { msg_send![&*screen, maximumFramesPerSecond] });
         Duration::from_secs_f64(1. / if a_second > 0 { a_second as f64 } else { 60. })
     }
 
@@ -239,25 +248,26 @@ impl MetalFrameSource {
     }
 
     /// Starts asking for frames of `view`, whose layer is `layer`: `callback`
-    /// draws one if it is needed. Returns `None` where views have no display
-    /// links.
+    /// draws one if it is needed. `pace` outlives this, for the next one.
+    /// Returns `None` where views have no display links.
     pub fn new(
         view: &AnyObject,
         layer: &CAMetalLayer,
         main_thread: MainThreadMarker,
+        pace: Rc<RefCell<FramePace>>,
         callback: impl Fn() -> Frame + 'static,
     ) -> Option<Self> {
         if !Self::is_available() {
             return None;
         }
         let frames = Rc::new(Frames {
-            view: view.retain(),
+            view: Weak::from_retained(&view.retain()),
             layer: layer.retain(),
             link: RefCell::new(None),
             callback: Box::new(callback),
             drawing: Cell::new(false),
             planned: Cell::new(false),
-            pace: RefCell::new(FramePace::default()),
+            pace,
             resting: RefCell::new(RestingSurfaces::new(Instant::now())),
             looking_later: Cell::new(false),
         });
@@ -273,6 +283,8 @@ impl MetalFrameSource {
             *frames.link.borrow_mut() = Some(link);
         }
         frames.want();
+        // The last source's look at the surfaces went with it.
+        frames.look_after(REST);
         Some(Self {
             frames,
             _main_thread: main_thread,

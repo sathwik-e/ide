@@ -25,23 +25,44 @@ impl Window {
     fn next(&self, at: f64) -> Next {
         self.pace.next(self.start + ms(at), REFRESH)
     }
-    fn ran(&mut self, at: f64, took: f64) {
-        self.pace.ran(self.start + ms(at), self.start + ms(at + took), REFRESH);
+    fn drew(&mut self, at: f64, took: f64) {
+        self.pace.drew(self.start + ms(at), self.start + ms(at + took), REFRESH);
+    }
+    fn nothing(&mut self, at: f64, again: bool) {
+        self.pace.drew_nothing(self.start + ms(at), again);
     }
 }
 
 #[test]
 fn typed_letters_are_drawn_at_once_without_the_link() {
-    // Each letter's frame asks for one more, which updates the position of the
-    // input method's window. 25 letters a second, faster than anyone types.
+    // After each letter GPUI asks for two more frames that draw nothing: one
+    // for the position of the input method's window, one to find out that
+    // nothing is left. Up to key repeat at its fastest.
+    for every in [200., 80., 50., 40., 34.] {
+        let mut w = Window::new();
+        for letter in 0..100 {
+            let at = letter as f64 * every;
+            assert_eq!(w.next(at), Next::Now, "letter {letter}, every {every} ms");
+            w.drew(at, 3.);
+            let Next::After(wait) = w.next(at + 3.) else { panic!("letter {letter}, every {every} ms") };
+            assert!(wait > ms(13.) && wait < ms(14.), "{wait:?}");
+            w.nothing(at + 16.7, true);
+            assert_ne!(w.next(at + 16.8), Next::Link);
+            w.nothing(at + 33.4, false);
+        }
+    }
+}
+
+#[test]
+fn a_frame_that_is_held_back_is_asked_for_once_a_refresh() {
+    // GPUI draws at 30 frames a second to save power, and says "later" at the
+    // refreshes in between.
     let mut w = Window::new();
-    for letter in 0..100 {
-        let at = letter as f64 * 40.;
-        assert_eq!(w.next(at), Next::Now, "letter {letter}");
-        w.ran(at, 2.);
-        let Next::After(wait) = w.next(at + 2.) else { panic!("letter {letter}'s second frame") };
-        assert!(wait > ms(14.) && wait < ms(15.), "{wait:?}");
-        w.ran(at + 16.7, 0.1);
+    w.drew(0., 3.);
+    for refresh in 1..20 {
+        let at = refresh as f64 * 8.4 + 20.;
+        w.nothing(at, true);
+        assert_eq!(w.next(at + 0.4), Next::After(REFRESH - ms(0.4)), "refresh {refresh}");
     }
 }
 
@@ -51,7 +72,7 @@ fn an_animation_moves_to_the_link() {
     let mut at = 0.;
     for frame in 1..=3 {
         assert_ne!(w.next(at), Next::Link, "frame {frame}");
-        w.ran(at, 3.);
+        w.drew(at, 3.);
         at += 16.7;
     }
     assert_eq!(w.next(at - 13.), Next::Link);
@@ -66,7 +87,7 @@ fn frames_slower_than_the_display_move_to_the_link_too() {
     let mut w = Window::new();
     let mut at = 0.;
     for _ in 0..3 {
-        w.ran(at, 30.);
+        w.drew(at, 30.);
         at += 30.;
     }
     assert_eq!(w.next(at), Next::Link);
@@ -75,7 +96,15 @@ fn frames_slower_than_the_display_move_to_the_link_too() {
 #[test]
 fn changes_within_a_refresh_share_a_frame() {
     let mut w = Window::new();
-    w.ran(0., 1.);
+    w.drew(0., 1.);
     assert_eq!(w.next(5.), Next::After(REFRESH - ms(5.)));
     assert_eq!(w.next(17.), Next::Now);
+}
+
+#[test]
+fn a_resize_step_is_a_frame_of_its_refresh() {
+    let mut w = Window::new();
+    let (began, ended) = (w.start + ms(100.), w.start + ms(104.));
+    w.pace.drew_directly(began, ended);
+    assert_eq!(w.next(104.), Next::After(REFRESH - ms(4.)));
 }

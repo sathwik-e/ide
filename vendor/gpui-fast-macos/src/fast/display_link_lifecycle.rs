@@ -46,7 +46,10 @@ fn apply_action(
 ) {
     match (action, &state.frame_source) {
         (OcclusionAction::PauseMetal, FrameSource::Metal(frames)) => frames.stop(),
-        (OcclusionAction::ResumeMetal, FrameSource::Metal(frames)) => frames.wake(),
+        (OcclusionAction::ResumeMetal, FrameSource::Metal(frames)) => {
+            state.renderer.restart_surface_queue();
+            frames.wake();
+        }
         (OcclusionAction::Start, _) => state.start_display_link(window_state),
         (OcclusionAction::Stop, _) => state.stop_display_link(),
         (OcclusionAction::None, _) => {}
