@@ -3640,10 +3640,12 @@ extern "C" fn step(view: *mut c_void) {
             |(at, source)| (Some(at), source),
         );
         crate::fast::composition::present_for_native_views(&mut lock);
+        let missed_surface = lock.renderer.take_missed_surface();
         drop(lock);
         callback(RequestFrameOptions {
             signal_at,
             signal_source,
+            require_presentation: missed_surface,
             ..Default::default()
         });
         window_state.lock().request_frame_callback = Some(callback);
@@ -3683,18 +3685,20 @@ fn metal_frame(window_state: &Rc<Mutex<MacWindowState>>) -> Frame {
         return Frame::default();
     };
     lock.renderer.take_drew_into();
+    let missed_surface = lock.renderer.take_missed_surface();
     drop(lock);
     metal_frames.begin_frame();
     callback(RequestFrameOptions {
         signal_at,
         signal_source: FrameRequestSource::NativeCallback,
+        require_presentation: missed_surface,
         ..Default::default()
     });
     let mut lock = window_state.lock();
     lock.request_frame_callback = Some(callback);
     let frame = Frame {
         surface: lock.renderer.take_drew_into(),
-        more: metal_frames.is_wanted_again(),
+        more: metal_frames.is_wanted_again() || lock.renderer.missed_surface(),
     };
     drop(lock);
     native_views::check_pointer_after_frame(window_state);

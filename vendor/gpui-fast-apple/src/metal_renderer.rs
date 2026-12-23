@@ -135,6 +135,7 @@ pub struct MetalRenderer {
     presents_with_transaction: bool,
     /// The surface the latest frame was drawn into, by its texture's address.
     drew_into: Option<usize>,
+    missed_surface: bool,
     surface_queue: crate::fast::surface_queue::SurfaceQueue,
     display_link_mode: DisplayLinkMode,
     /// For headless rendering, tracks whether output should be opaque
@@ -219,7 +220,10 @@ impl MetalRenderer {
         // presentation cost, even when `test-support` is compiled in.
         #[cfg(all(feature = "test-support", debug_assertions))]
         layer.setFramebufferOnly(false);
-        layer.setAllowsNextDrawableTimeout(false);
+        // Waiting for a surface holds up the main thread, so not for good (a
+        // second). A frame that got none is presented again: see
+        // `take_missed_surface`.
+        layer.setAllowsNextDrawableTimeout(true);
         layer.setNeedsDisplayOnBoundsChange(true);
         // UIKit sizes a view's backing layer itself; only AppKit-hosted
         // layers need to track their superlayer's bounds.
@@ -409,6 +413,7 @@ impl MetalRenderer {
             layer,
             presents_with_transaction: false,
             drew_into: None,
+            missed_surface: false,
             surface_queue: Default::default(),
             display_link_mode: DisplayLinkMode::Detached,
             is_apple_gpu,
@@ -512,6 +517,16 @@ impl MetalRenderer {
         self.drew_into.take()
     }
 
+    /// Whether the last frame got no surface, and so must be presented again.
+    pub fn missed_surface(&self) -> bool {
+        self.missed_surface
+    }
+
+    /// See [`Self::missed_surface`]. It is about to be presented again.
+    pub fn take_missed_surface(&mut self) -> bool {
+        std::mem::take(&mut self.missed_surface)
+    }
+
     pub fn presents_with_transaction(&self) -> bool {
         self.presents_with_transaction
     }
@@ -568,6 +583,7 @@ impl MetalRenderer {
             }
             DisplayLinkMode::Detached => {
                 let Some(drawable) = layer.nextDrawable() else {
+                    self.missed_surface = true;
                     log::error!(
                         "failed to retrieve next drawable, drawable size: {:?}",
                         layer.drawableSize()
