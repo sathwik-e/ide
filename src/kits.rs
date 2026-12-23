@@ -102,7 +102,7 @@ const KITS: &[Kit] = &[
         name: "JavaScript and TypeScript",
         languages: &["javascript", "typescript", "tsx", "html", "css", "scss", "less", "json", "yaml", "bash", "svelte"],
         tools: &["node", "npm", "npx", "tsx", "pnpm", "yarn"],
-        about: "Node.js, plus completions, errors and formatting for JavaScript, TypeScript, HTML, CSS, JSON, YAML, Svelte and shell scripts",
+        about: "Node.js, plus completions, errors and formatting for JavaScript, TypeScript, HTML, CSS, JSON and YAML, and completions for Svelte and shell scripts",
         source: "nodejs.org and npmjs.com",
         parts: &["node"],
         needs_c: false,

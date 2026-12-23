@@ -61,7 +61,21 @@ On macOS and Linux, C and C++ come from the system: Apple's command line tools t
 
 The installer's checks run against a local server with made-up archives: wrong checksum, wrong size, a cut-off download, a missing file, cancelling, a half-finished folder, four installs at once, a folder with a space in its name, an archive without its programs, and replacing an old version. The Windows version is compile-checked.
 
-On 23 December 2026 every kit was also downloaded from its real source, used and removed on an Apple silicon Mac, with [script/try-kits.sh](../script/try-kits.sh). The Mac's own tools were hidden, nothing outside a test folder could be changed, and after the download the network was off. Each language ran a starter project, showed an error, completed code, formatted it where the table says so, and stopped at a breakpoint in Python, Go and Java.
+On 23 December 2026 every kit was also downloaded from its real source, used and removed on an Apple silicon Mac, with [script/try-kits.sh](../script/try-kits.sh). The Mac's own tools were hidden, no file outside a test folder could be changed, and after the download the network was off. What was tried, and worked in the end:
+
+| Kit | Ran | Completions | Shows errors | Formats | Debugger |
+|---|---|---|---|---|---|
+| JavaScript, TypeScript | Yes | Yes | TypeScript | JavaScript | Not in the kit |
+| HTML, CSS, SCSS | – | Yes | HTML, CSS | CSS | – |
+| JSON, YAML | – | – | Yes | JSON | – |
+| Svelte, shell | – | Yes | Not tried | Not in the kit | – |
+| Python | Yes, and in a new environment | Yes | Yes | Yes | Yes |
+| Go | Yes | Yes | Yes | Yes | Yes |
+| Java | Yes | Yes | Yes | Not in the kit | Yes |
+| C# | Yes | Yes | Yes | Not in the kit | Not in the kit |
+| Rust | Yes | Yes | Yes | Yes | Not tried |
+| PowerShell | Yes | Not in the kit | Not in the kit | Not in the kit | Not in the kit |
+| Lua | Not in the kit | Yes | Yes | Not in the kit | Not in the kit |
 
 | Kit | Set-up time besides downloading files |
 |---|---|
@@ -73,13 +87,13 @@ On 23 December 2026 every kit was also downloaded from its real source, used and
 | Python | 2 minutes 20 seconds, 83 MB of packages included |
 | Go | 3 minutes 30 seconds, building its tools and their downloads included |
 
-These are single runs with several downloads sharing one connection, so expect them to vary.
+These are single runs with up to seven downloads sharing one connection, so expect them to vary. For Python and Go they don't show whether set-up stays under two minutes without the downloads.
 
 It found four faults that made-up archives couldn't, all fixed:
 
 - npm refused QStar's options, so JavaScript, TypeScript and the web languages got no completions or formatting.
 - CSS files, and styles and scripts in HTML, never showed errors, with your own tools too: the servers gave up on QStar's answer about settings.
 - A C# file without a project downloaded a package from nuget.org before its first run, or failed offline.
-- .NET's first run made a certificate for local web servers.
+- .NET's first run tries to make a certificate for local web servers. QStar now switches that off.
 
 **Not tested yet:** a Mac that never had developer tools, an Intel Mac, and anything on Windows or Linux Mint. C# debugging needs a separate download and wasn't part of this.

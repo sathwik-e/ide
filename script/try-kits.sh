@@ -2,7 +2,7 @@
 # Try the one-click language setup for real on a Mac: download each kit, then
 # run, complete, format and debug a starter project with it, and remove it.
 #   script/try-kits.sh <empty folder> <install|check|remove> <kit>...
-# This Mac's own tools are hidden, nothing outside the folder can be changed,
+# This Mac's own tools are hidden, no file outside the folder can be changed,
 # and only `install` may use the network. Apple's command line tools stay
 # visible (without them the kits that need them open Apple's installer), but
 # its python3 is hidden. Build first: cargo test --release --no-run
