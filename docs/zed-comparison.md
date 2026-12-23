@@ -2,9 +2,9 @@
 
 ## Three paired rounds with the slow keys fixed, 23 December 2026
 
-QStar has the better middle value on every measure but two, and those two are level: the slowest 1% of frames while typing (2.28 and 2.23 ms), and the number of frames drawn while idle.
+QStar has the better middle value on every measure but two, with one of the wins still in doubt: the slowest scroll key, see below. Zed was narrowly ahead on the slowest 1% of frames while typing, in all three rounds (2.23 and 2.28 ms; with the same build and a shorter key hold QStar was ahead there in all three). The number of frames drawn while idle is the same.
 
-Single runs are less even than that. Zed's window was on screen first in 3 of 12 further starts, and its slowest page was quicker in round 1 (32.3 and 36.3 ms). In round 3 one stretch of QStar's typing frames took up to 7.3 ms. "Slowest" is one key out of 264 or 80, so it moves a lot from run to run.
+Single runs are less even than that. Zed's window was on screen first in 3 of 12 further starts, and its slowest page was quicker in round 1 (32.3 and 36.3 ms). In round 3 three QStar frames in a row, after keys 131 and 132, took 6.5 to 7.3 ms. "Slowest" is one key out of 264 or 80, so it moves a lot from run to run.
 
 Build `50bec31`, measured as described under "How to test both, with no partiality": same Mac, same window, same 12,000-line Rust project, same rust-analyzer, fresh profiles, the first editor swapped each round. Middle value of three rounds; lower is better. No run was thrown out.
 
@@ -51,7 +51,8 @@ The first three rounds with this build had one clear loss for QStar. The tool he
 | Scrolling: key to frame, p95 (ms) | 13.9 | 30.7 | 18.1, 12.9, 13.9 | 30.7, 30.0, 31.4 |
 | Scrolling: key to frame, slowest (ms) | 62.4 | 32.5 | 60.6, 62.4, 67.2 | 32.5, 31.0, 35.9 |
 
-- **Why it was changed.** Every second or so macOS delivers a key about 26 ms late. With 20 ms, its press and release then arrive together, and GPUI draws the change at the release without logging a frame. The key is then paired with the next key's frame. A traced run of `f02ef0f`, the build just before, showed such a page on its way to the screen after 28 ms and logged after 62 ms. With 35 ms, the slowest page drawn and the slowest page logged agreed in two more traced runs. Zed is less affected, because it draws more than one frame for a page.
+- **Why it was changed.** When a key reaches an editor so late that its press and release arrive together, GPUI draws the change at the release without logging a frame, and the key is then paired with the next key's frame. A traced run of `f02ef0f`, the build just before, caught one: the page was drawn after 28 ms and logged after 62 ms. With 35 ms, drawn and logged agreed for all 160 page keys of two more traced runs.
+- **What isn't proven yet.** That traced key was the first of its series. The slow ones in the rounds came in the middle, about 18 keys apart, and none of those has been traced. Zed's log has no such keys. Until the screen itself has been watched, "slowest scroll key" counts as **open, not as won**.
 - **What it costs.** The release now comes shortly before the next press, and macOS hands that press over later: 5.4 ms after it was sent instead of 1 ms. That is why QStar's typical key takes 7.5 ms here and 3.1 ms with 20 ms. From the key's arrival to the finished frame QStar takes 2.0 ms in both.
 
 ### What was fixed
