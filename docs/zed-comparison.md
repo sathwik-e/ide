@@ -37,6 +37,43 @@ Build `50bec31` against Zed 1.33.0, measured as described under "How to test bot
 
 **Start-up.** In 12 more starts of each, taking turns (`startup.sh`), QStar drew its first frame after 219 ms and Zed after 228 ms, QStar first in 11 of 12 pairs. The window was on screen after 242 and 264 ms, QStar first in 9 of 12.
 
+### The same build, marked with the published app's SDK
+
+The rounds above used a build linked on this Mac, against the macOS 27.3 SDK. The published QStar is linked against 15.5, and macOS picks some of its behaviour by that number: the window buttons looked different, for one. So the same program was marked with 15.5 (`vtool`), which gives it the published look, and measured in three more paired rounds. No run was thrown out.
+
+| Measure | QStar | Zed | per-run QStar | per-run Zed |
+|---|---|---|---|---|
+| Startup: first frame (ms) | 248.6 | 265.1 | 253.4, 248.6, 245.0 | 281.3, 258.0, 265.1 |
+| Startup: window on screen (ms) | 269.1 | 308.7 | 279.6, 258.5, 269.1 | 328.2, 308.7, 305.4 |
+| Typing: frame median (ms) | 1.08 | 1.55 | 1.08, 1.07, 1.08 | 1.55, 1.52, 1.58 |
+| Typing: frame p95 (ms) | 1.90 | 2.09 | 1.95, 1.90, 1.89 | 2.09, 2.06, 2.10 |
+| Typing: frame p99 (ms) | 2.26 | 2.28 | 2.73, 2.19, 2.26 | 2.28, 2.24, 2.35 |
+| Typing: frame max (ms) | 5.66 | 7.03 | 5.52, 5.68, 5.66 | 6.41, 7.03, 7.52 |
+| Typing: key to frame, median (ms) | 2.20 | 14.2 | 2.20, 2.20, 2.30 | 12.8, 14.5, 14.2 |
+| Typing: key to frame, p95 (ms) | 10.2 | 21.3 | 10.2, 10.2, 9.80 | 20.4, 21.3, 21.4 |
+| Typing: key to frame, p99 (ms) | 19.5 | 26.7 | 19.5, 19.9, 13.8 | 26.7, 30.7, 23.1 |
+| Typing: key to frame, slowest (ms) | 26.9 | 37.3 | 30.1, 26.9, 19.3 | 30.3, 37.3, 38.8 |
+| Typing: editor CPU per key (ms) | 5.28 | 16.0 | 5.31, 5.21, 5.28 | 16.0, 15.9, 16.0 |
+| Typing: rust-analyzer CPU (ms) | 7248.4 | 8285.4 | 7248.4, 7271.5, 7148.2 | 8285.4, 8387.3, 8283.2 |
+| Scrolling: frame median (ms) | 2.73 | 3.05 | 2.49, 2.77, 2.73 | 3.05, 3.54, 2.89 |
+| Scrolling: frame p95 (ms) | 5.96 | 8.19 | 6.09, 5.96, 5.75 | 8.15, 8.19, 8.30 |
+| Scrolling: frame p99 (ms) | 6.95 | 9.41 | 6.95, 7.38, 6.77 | 9.05, 9.50, 9.41 |
+| Scrolling: frame max (ms) | 7.64 | 9.65 | 7.51, 9.93, 7.64 | 9.09, 10.9, 9.65 |
+| Scrolling: key to frame, median (ms) | 6.30 | 18.3 | 6.40, 6.10, 6.30 | 16.6, 18.8, 18.3 |
+| Scrolling: key to frame, p95 (ms) | 20.4 | 31.7 | 20.4, 20.9, 12.5 | 31.6, 31.9, 31.7 |
+| Scrolling: key to frame, slowest (ms) | 27.0 | 34.8 | 27.0, 30.6, 25.6 | 33.2, 34.8, 35.6 |
+| Scrolling: editor CPU (ms) | 584.4 | 1301.8 | 584.4, 574.2, 594.7 | 1311.2, 1301.8, 1274.6 |
+| Idle 20 s: frames | 38.0 | 39.0 | 38.0, 38.0, 38.0 | 38.0, 39.0, 39.0 |
+| Idle 20 s: CPU (ms) | 227.4 | 394.9 | 227.4, 230.0, 217.0 | 394.9, 408.0, 394.4 |
+| Memory: editor (MiB) | 194.3 | 230.6 | 194.4, 194.3, 193.1 | 228.9, 247.6, 230.6 |
+| Memory: rust-analyzer (MiB) | 181.7 | 403.2 | 185.6, 170.2, 181.7 | 403.2, 410.3, 399.0 |
+
+QStar has the better middle value in every row. Two of them are ties in practice: the slowest 1% of typing frames (2.26 and 2.28 ms; Zed was ahead in round 1 here, and in all three rounds above) and the frames drawn while idle. A release is built on another machine, so its own figures still have to be confirmed.
+
+### What looks different from 0.9.6
+
+Pictures of both versions, same project, same window, differ in at most 0.22% of their pixels once the SDK is the same. Names get the language server's colours soon after a file opens; 0.9.6 showed them only after the first edit. The "Ln, Col" label has a fixed width, so it no longer shifts as the cursor moves. Nothing else changed in the three views compared: opened, paged and typed.
+
 ### The test tool was changed between two sets of rounds
 
 The first three rounds with this build had one clear loss for QStar. The tool held each key for 20 ms then, and holds it for 35 ms now, **for both editors**. These are the rows that depend on it, from the rounds with 20 ms:
