@@ -319,6 +319,17 @@ impl MetalFrameSource {
         self.frames.set_linked(false);
     }
 
+    /// Whether a frame drawn now, not by the link, is less than a refresh after
+    /// the last.
+    pub fn is_early(&self) -> bool {
+        !self.is_linked()
+            && self
+                .frames
+                .pace
+                .borrow()
+                .is_early(Instant::now(), self.frames.refresh_interval())
+    }
+
     /// Whether frames are being drawn at each refresh.
     pub fn is_linked(&self) -> bool {
         self.frames.is_linked()

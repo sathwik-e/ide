@@ -96,6 +96,14 @@ impl SurfaceQueue {
         self.stuck_since = None;
     }
 
+    /// Whether to leave out a frame less than a refresh after the last. That is
+    /// too soon to tell from the queue whether surfaces are being taken, so it
+    /// is drawn unless it would have to wait for one.
+    pub fn leave_out_early(&self) -> bool {
+        self.shown.load(Ordering::Relaxed) != 0
+            && (self.stuck_since.is_some() || self.waiting() >= ALL)
+    }
+
     /// Whether to leave out the frame that is due at `now`, at least a refresh
     /// after the last. `in_a_row`: frames are following one another.
     pub fn leave_out(&mut self, now: Instant, in_a_row: bool) -> bool {

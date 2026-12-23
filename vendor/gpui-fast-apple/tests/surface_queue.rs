@@ -140,6 +140,37 @@ fn a_window_that_gets_stuck_after_a_late_frame_is_noticed_too() {
 }
 
 #[test]
+fn a_frame_that_gets_ahead_is_drawn_while_a_surface_is_free() {
+    let mut queue = SurfaceQueue::default();
+    let start = Instant::now();
+    queue.present()();
+    let first = queue.present();
+    assert!(!queue.leave_out(start, false));
+    let second = queue.present();
+    // A key a few milliseconds later: neither has been shown, one is free.
+    assert!(!queue.leave_out_early());
+    let third = queue.present();
+    // Now none is.
+    assert!(queue.leave_out_early());
+    // The refresh after that isn't taken for a stuck display.
+    first();
+    second();
+    assert!(!queue.leave_out(start + REFRESH, false));
+    third();
+}
+
+#[test]
+fn a_frame_that_gets_ahead_does_not_wait_on_a_stuck_display() {
+    let mut queue = SurfaceQueue::default();
+    let start = Instant::now();
+    queue.present()();
+    let _never = (queue.present(), queue.present());
+    queue.leave_out(start, false);
+    assert!(queue.leave_out(start + REFRESH, false));
+    assert!(queue.leave_out_early());
+}
+
+#[test]
 fn a_window_that_shows_again_draws_at_once() {
     let mut queue = SurfaceQueue::default();
     let now = Instant::now();

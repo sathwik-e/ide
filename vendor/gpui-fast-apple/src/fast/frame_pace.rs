@@ -78,6 +78,13 @@ impl FramePace {
                 .is_none_or(|began| now.saturating_duration_since(began) >= refresh)
     }
 
+    /// Whether a frame at `now` gets ahead of the refresh interval. Timers can
+    /// be a little off.
+    pub fn is_early(&self, now: Instant, refresh: Duration) -> bool {
+        self.last
+            .is_some_and(|(began, _)| now.saturating_duration_since(began) < refresh * 7 / 8)
+    }
+
     fn is_typing(&self, now: Instant) -> bool {
         self.typed
             .is_some_and(|typed| now.saturating_duration_since(typed) < TYPING)

@@ -99,6 +99,15 @@ fn a_key_does_not_wait_for_the_frame_before_it() {
 }
 
 #[test]
+fn only_frames_ahead_of_the_refresh_interval_are_early() {
+    let mut w = Window::new();
+    assert!(!w.pace.is_early(w.start, REFRESH));
+    w.drew(0., 1.);
+    assert!(w.pace.is_early(w.start + ms(5.), REFRESH));
+    assert!(!w.pace.is_early(w.start + REFRESH - ms(0.5), REFRESH));
+}
+
+#[test]
 fn a_key_that_cannot_be_drawn_yet_asks_once_a_refresh() {
     let mut w = Window::new();
     w.drew(0., 1.);

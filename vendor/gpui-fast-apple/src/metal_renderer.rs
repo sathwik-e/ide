@@ -502,8 +502,12 @@ impl MetalRenderer {
     }
 
     /// Whether a frame should be left out, so that the next one needn't wait
-    /// for a surface. `in_a_row`: frames are following one another.
-    pub fn leaves_out_refresh(&mut self, in_a_row: bool) -> bool {
+    /// for a surface. `in_a_row`: frames are following one another. `early`: it
+    /// is less than a refresh after the last.
+    pub fn leaves_out_refresh(&mut self, in_a_row: bool, early: bool) -> bool {
+        if early {
+            return self.surface_queue.leave_out_early();
+        }
         self.surface_queue.leave_out(std::time::Instant::now(), in_a_row)
     }
 

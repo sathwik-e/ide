@@ -346,6 +346,14 @@ impl MetalFrames {
             .is_some_and(MetalFrameSource::is_linked)
     }
 
+    /// Whether a frame drawn now is less than a refresh after the last.
+    pub fn is_early(&self) -> bool {
+        self.source
+            .borrow()
+            .as_ref()
+            .is_some_and(MetalFrameSource::is_early)
+    }
+
     pub fn begin_frame(&self) {
         self.woken.set(false);
     }
