@@ -41,7 +41,7 @@ Build `006d8e6`, marked with the published app's SDK (15.5), against Zed 1.33.0,
 
 ## QStar, Zed and VS Code, watched on the screen, 24 December 2026
 
-VS Code keeps no log of its frames, so this test measures everything from outside, the same way for each editor (`threeway.sh` runs one editor once, `threeway.py` makes the table). Each opens the 12,000-line project alone, with a fresh profile, no extensions, no AI and **no language server**. Three rounds, the order changed each round. Middle value, with the three runs in brackets; lower is better. No run was thrown out.
+VS Code keeps no log of its frames, so this test measures everything from outside, the same way for each editor (`threeway.sh` runs one editor once, `threeway.py` makes the table). Everything ran on an external 1920 × 1080 display at 60 Hz, not the Mac's own screen. Each opens the 12,000-line project alone, with a fresh profile, no extensions, no AI and **no language server**. Three rounds, the order changed each round. Middle value, with the three runs in brackets; lower is better. No run was thrown out.
 
 | Measure | QStar, `006d8e6` | QStar 0.9.6 | Zed 1.33.0 | VS Code 1.148.0 |
 |---|---|---|---|---|
@@ -61,6 +61,7 @@ VS Code keeps no log of its frames, so this test measures everything from outsid
 - "Start to window" ends when the first window appears. An editor may still be loading behind it.
 - In the typing test a letter is typed and deleted 20 times, with a pause of about 0.2 seconds after each key. The CPU row covers the whole test, including the few letters the tool types first to learn what one looks like.
 - QStar's memory includes the shell of its terminal.
+- The raw results of every run are in [bench/threeway-2026-12-24](bench/threeway-2026-12-24).
 
 **Two mistakes found on the way.** A first set of rounds turned a page every 50 ms. A page that takes longer than that was counted for the next key, which made 0.9.6 look fastest at 14 ms. Pages are now 150 to 210 ms apart. The page figures further down come from QStar and Zed with keys 50 ms apart, so a page over 50 ms may be counted wrong there too, for either editor. And the tool first watched the wrong part of Zed's window, whose file list is on the right.
 
@@ -711,7 +712,7 @@ Only runs where both apps stayed in front and drew normally, so few runs. Lower 
 
 ### Features Zed has that QStar lacks
 
-Checked against Zed's docs and the Zed 1.33 app itself.
+Checked against Zed's docs and the Zed 1.33 app itself. The notebook row said "Yes" for Zed until 24 December 2026; its stable version has no notebook editor yet.
 
 | Feature | Zed | QStar now | Plan |
 |---|---|---|---|
@@ -721,9 +722,9 @@ Checked against Zed's docs and the Zed 1.33 app itself.
 | Extension gallery | Yes | Searchable offline gallery in the patch, plus Git URLs | Add a maintained external catalogue, review and updates. |
 | Collaboration and presence | Yes | Participant list and opt-in following of the shared line in the active file | Test two clients, wrapping and folding. Add channels and cross-file following. |
 | Voice calls and screen sharing | Yes | No | Evaluate infrastructure, permissions and call controls. |
-| Notebook editor (.ipynb) | Yes | Yes | |
+| Notebook editor (.ipynb) | Planned ([roadmap](https://zed.dev/roadmap)); `# %%` cells in code files run ([REPL](https://zed.dev/docs/repl)) | Yes, for Python | |
 | Markdown preview, image viewer, SVG preview | Yes | Yes (Markdown, images, Office files) | |
-| Dev containers | Partial ("still in development") | Yes | |
+| Dev containers | Partial ("still in development") | Yes, without Docker Compose or Features | Add Compose and Features. |
 | Debugger, Git (stage hunks, blame, conflicts), remote SSH, tasks, Vim, snippets, project search/replace, minimap, outline, breadcrumbs, sticky scroll | Yes | Yes | |
 
 ### QStar capabilities worth preserving
