@@ -1,5 +1,44 @@
 # QStar and Zed on macOS
 
+## Three paired rounds, 23 December 2026
+
+QStar was ahead on typical typing and scrolling, processor use, window start-up and memory in every one of the three rounds. **It is not ahead on everything**: its slowest keys while typing took about twice as long as Zed's, and the time to the first drawn frame is level.
+
+Build `ee9ec5d`, measured as described under "How to test both, with no partiality": same Mac, same window, same 12,000-line Rust project, same rust-analyzer, fresh profiles, the first editor swapped each round. Middle value of three rounds; lower is better.
+
+| Measure | QStar | Zed | per-run QStar | per-run Zed |
+|---|---|---|---|---|
+| Startup: first frame (ms) | 278.9 | 278.4 | 304.5, 278.9, 248.4 | 278.4, 242.2, 405.6 |
+| Startup: window on screen (ms) | 317.0 | 337.1 | 331.8, 317.0, 280.4 | 337.1, 258.3, 466.1 |
+| Typing: frame median (ms) | 1.12 | 1.93 | 1.10, 1.15, 1.12 | 1.94, 1.83, 1.93 |
+| Typing: frame p95 (ms) | 1.88 | 2.71 | 1.83, 1.94, 1.88 | 2.67, 2.71, 2.74 |
+| Typing: frame p99 (ms) | 2.29 | 3.02 | 2.29, 2.48, 2.29 | 2.91, 3.08, 3.02 |
+| Typing: frame max (ms) | 4.55 | 7.43 | 4.42, 4.55, 5.76 | 7.43, 6.82, 7.93 |
+| Typing: key to frame, median (ms) | 9.10 | 14.3 | 9.10, 9.50, 8.80 | 14.5, 14.3, 14.1 |
+| Typing: key to frame, p95 (ms) | 18.3 | 21.5 | 18.3, 18.4, 16.9 | 21.1, 21.5, 24.1 |
+| Typing: key to frame, p99 (ms) | 25.6 | 25.1 | 30.8, 25.6, 18.7 | 25.1, 24.3, 25.9 |
+| Typing: key to frame, slowest (ms) | 53.5 | 26.5 | 53.5, 54.8, 25.2 | 26.6, 24.9, 26.5 |
+| Typing: editor CPU per key (ms) | 5.94 | 18.8 | 5.87, 6.02, 5.94 | 18.8, 18.6, 19.0 |
+| Typing: rust-analyzer CPU (ms) | 7776.3 | 9998.6 | 7399.0, 7980.3, 7776.3 | 9827.5, 9998.6, 10388.5 |
+| Scrolling: frame median (ms) | 2.82 | 5.03 | 2.40, 3.47, 2.82 | 5.16, 5.03, 5.02 |
+| Scrolling: frame p95 (ms) | 5.75 | 8.85 | 5.73, 5.75, 6.03 | 8.65, 8.85, 9.49 |
+| Scrolling: frame p99 (ms) | 6.75 | 9.82 | 6.75, 6.21, 7.03 | 9.82, 9.54, 10.1 |
+| Scrolling: frame max (ms) | 7.45 | 10.6 | 7.45, 6.39, 7.58 | 10.6, 10.6, 10.3 |
+| Scrolling: key to frame, median (ms) | 6.40 | 20.4 | 6.20, 6.80, 6.40 | 20.4, 19.8, 21.0 |
+| Scrolling: key to frame, p95 (ms) | 14.6 | 30.9 | 13.2, 14.6, 17.7 | 30.9, 30.4, 31.3 |
+| Scrolling: key to frame, slowest (ms) | 24.2 | 32.3 | 59.7, 17.2, 24.2 | 32.3, 31.7, 40.9 |
+| Scrolling: editor CPU (ms) | 604.2 | 1464.1 | 537.9, 619.2, 604.2 | 1457.9, 1464.1, 1537.9 |
+| Idle 20 s: frames | 38.0 | 39.0 | 39.0, 38.0, 38.0 | 39.0, 39.0, 39.0 |
+| Idle 20 s: CPU (ms) | 246.5 | 420.9 | 246.5, 253.8, 223.7 | 420.9, 410.4, 430.0 |
+| Memory: editor (MiB) | 198.7 | 259.6 | 198.7, 202.9, 198.7 | 251.4, 259.6, 261.5 |
+| Memory: rust-analyzer (MiB) | 188.5 | 406.8 | 200.3, 188.5, 171.6 | 387.8, 451.5, 406.8 |
+
+- **Behind: the slowest keys.** Return at the end of a line waited 25–34 ms for its frame in all three QStar runs, and in two runs one key waited about 54 ms. The frames themselves took 1–2 ms.
+- **Level: first frame.** The middle values differ by less than the runs do. In 12 more starts of each, one after the other, QStar drew its first frame after 270 ms and Zed after 277 ms, and QStar was first in 7 of 12 pairs. Its window was on screen first in all 12 (282 and 331 ms). Those starts followed each other too closely and affected one another; `startup.sh` now waits longer between them.
+- **One run was thrown out.** Another app came to the front during the first QStar run, so it was repeated.
+
+Everything below this section is from earlier builds.
+
 **22 December 2026 · QStar won 69 of 96 editing pairs. Both editors finished 92 of 96 edits in under 100 ms.** QStar led on typical edits. First visits to large files and application launch still exceed the limit. Full feature parity and a general performance lead remain unproven.
 
 ## Release verification on macOS
