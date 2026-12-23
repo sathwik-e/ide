@@ -100,6 +100,22 @@ impl Missing {
         }
     }
 
+    /// The language QStar can set up to get the tool.
+    pub fn kit(&self) -> Option<&'static crate::kits::Kit> {
+        let Missing::Tool(tool, _) = self else { return None };
+        let tool = match *tool {
+            "Node.js" => "node",
+            "Python 3" => "python3",
+            "Go" => "go",
+            ".NET SDK" => "dotnet",
+            "cargo" | "rustc" => "cargo",
+            "clang" | "lldb-dap" => "cc",
+            t if t.starts_with("JDK") => "java",
+            _ => return None,
+        };
+        crate::kits::for_tool(tool).filter(|k| !k.installed())
+    }
+
     pub fn installable(&self) -> bool {
         matches!(self, Missing::Debugpy | Missing::JsDebug | Missing::Delve | Missing::Netcoredbg | Missing::Jdtls)
     }
@@ -336,6 +352,8 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
             let qstar_python = venv_python(&debugpy_venv());
             let adapter_python = if python_has_debugpy(&qstar_python) {
                 qstar_python
+            } else if let Some(ours) = crate::kits::python_tool("python") {
+                ours
             } else if python_has_debugpy(&python) {
                 python.clone()
             } else {

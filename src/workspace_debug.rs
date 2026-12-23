@@ -2077,6 +2077,18 @@ impl Workspace {
             )
             .child(div().pl_1p5().text_xs().text_color(theme.muted_foreground).truncate().child(status_text))
             .child(div().flex_1())
+            .when_some(self.debug.missing.as_ref().and_then(|m| m.kit()), |d, kit| {
+                d.child(
+                    Button::new("dbg-kit")
+                        .xsmall()
+                        .primary()
+                        .label(format!("Set Up {}", kit.name))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            // Debugging starts by itself once it's there.
+                            this.offer_kit(kit, Some(Box::new(|this, window, cx| this.dbg_start_file(window, cx))), window, cx)
+                        })),
+                )
+            })
             .when_some(self.debug.missing.as_ref().filter(|m| m.installable()), |d, _| {
                 d.child(
                     Button::new("dbg-install")

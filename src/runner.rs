@@ -628,7 +628,7 @@ fn is_executable(path: &Path) -> bool {
 /// and `python3` commands that only open the Microsoft Store until Python
 /// is installed from there.
 fn is_placeholder(tool: &str, found: &Path) -> bool {
-    if cfg!(target_os = "macos") && matches!(tool, "java" | "javac") {
+    if cfg!(target_os = "macos") && matches!(tool, "java" | "javac") && found.starts_with("/usr/bin") {
         return !crate::util::cmd("/usr/libexec/java_home")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -694,7 +694,11 @@ pub fn plan_here(path: &Path, root: Option<&Path>, overrides: &BTreeMap<String, 
             prepare: step.prepare,
         });
     }
-    let plan = plan(path, overrides)?;
+    let mut plan = plan(path, overrides)?;
+    // An installed tsx starts at once; npx would fetch one first.
+    if !yours && let RunPlan::Command(line) = &mut plan && line.starts_with("npx --yes tsx ") && crate::formatter::find_tool("tsx").is_some() {
+        line.replace_range(.."npx --yes ".len(), "");
+    }
     let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
     let tool = Shell::LOCAL.by_file_name(&name).or_else(|| Shell::LOCAL.by_extension(&ext_of(path))).map(|(_, tool, _)| tool);
     let tool = tool.filter(|_| !yours && matches!(plan, RunPlan::Command(_)));

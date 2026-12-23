@@ -12,7 +12,7 @@ pub fn login_path() -> String {
             add_folder(&mut path, dir);
         }
     }
-    path
+    with_kits(path)
 }
 
 /// The Machine (or User) PATH in the registry, its `%NAME%`s filled in.
@@ -42,6 +42,22 @@ fn registry_path(machine: bool) -> Option<String> {
     }
     let text = String::from_utf16_lossy(&buffer[..bytes as usize / 2]);
     Some(text.trim_end_matches('\0').to_string())
+}
+
+/// `path` with the folders of the languages QStar set up. Your own tools come
+/// first; only the stand-ins that offer to install something come after.
+fn with_kits(path: String) -> String {
+    let kits: Vec<String> = crate::kits::folders().iter().map(|p| p.to_string_lossy().to_string()).collect();
+    if kits.is_empty() { path } else { put_before_stand_ins(&path, &kits) }
+}
+
+fn put_before_stand_ins(path: &str, kits: &[String]) -> String {
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    let stand_ins = |dir: &str| if cfg!(windows) { dir.trim_end_matches('\\').to_ascii_lowercase().ends_with("microsoft\\windowsapps") } else { MAC && dir == "/usr/bin" };
+    let mut dirs: Vec<&str> = path.split(separator).filter(|d| !kits.iter().any(|k| k == d)).collect();
+    let at = dirs.iter().position(|d| stand_ins(d)).unwrap_or(dirs.len());
+    dirs.splice(at..at, kits.iter().map(String::as_str));
+    dirs.join(separator)
 }
 
 /// Add `dir` at the end of `path`, unless it's empty or there already.
@@ -136,7 +152,7 @@ pub fn login_path() -> String {
     if std::path::Path::new("/usr/local/go/bin").is_dir() {
         add_folder(&mut path, "/usr/local/go/bin");
     }
-    path
+    with_kits(path)
 }
 
 /// The PATH your login shell sets up.
@@ -345,6 +361,20 @@ mod tests {
         .unwrap();
         assert_eq!(out.0.trim(), "survived", "a plain spawn inherits the blocked mask (the bug this guards against)");
         assert_eq!(out.1.trim(), "", "cmd() unblocks signals, so SIGINT ends the shell");
+    }
+
+    #[test]
+    fn kits_come_after_your_tools_and_before_stand_ins() {
+        let kits = ["/k/node/bin".to_string(), "/k/go/bin".to_string()];
+        if cfg!(windows) {
+            let path = r"C:\nodejs;C:\Users\me\AppData\Local\Microsoft\WindowsApps;C:\x";
+            assert_eq!(super::put_before_stand_ins(path, &kits), r"C:\nodejs;/k/node/bin;/k/go/bin;C:\Users\me\AppData\Local\Microsoft\WindowsApps;C:\x");
+            return;
+        }
+        let path = "/opt/homebrew/bin:/usr/bin:/k/go/bin:/bin";
+        let want = if super::MAC { "/opt/homebrew/bin:/k/node/bin:/k/go/bin:/usr/bin:/bin" } else { "/opt/homebrew/bin:/usr/bin:/bin:/k/node/bin:/k/go/bin" };
+        assert_eq!(super::put_before_stand_ins(path, &kits), want);
+        assert_eq!(super::put_before_stand_ins(want, &kits), want, "twice is the same as once");
     }
 
     use super::is_web_link;

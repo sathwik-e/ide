@@ -126,6 +126,27 @@ pub struct TerminalView {
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
 
+/// Carries the PATH past the shell's start-up files.
+#[cfg(unix)]
+const KIT_PATH: &str = "QSTAR_TOOLS_PATH";
+
+/// How to start `shell` so that it finds the languages QStar set up: a login
+/// shell as always, which then becomes the interactive one. None when there
+/// are none, or for a shell this isn't known to work with.
+#[cfg(unix)]
+fn with_kits(shell: &str) -> Option<(Vec<String>, String)> {
+    if crate::kits::folders().is_empty() {
+        return None;
+    }
+    let quoted = crate::runner::shell_quote(shell);
+    let script = match std::path::Path::new(shell).file_name()?.to_str()? {
+        "zsh" | "bash" => format!("export PATH=\"${KIT_PATH}\"; unset {KIT_PATH}; exec {quoted} -i"),
+        "fish" => format!("set -gx PATH (string split : -- ${KIT_PATH}); set -e {KIT_PATH}; exec {quoted} -i"),
+        _ => return None,
+    };
+    Some((vec!["-l".into(), "-c".into(), script], crate::util::login_path()))
+}
+
 
 impl TerminalView {
     pub fn new(cwd: Option<PathBuf>, setup: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -140,6 +161,13 @@ impl TerminalView {
 
         #[cfg(unix)]
         let (shell, shell_args) = (std::env::var("SHELL").unwrap_or_else(|_| crate::util::default_shell().into()), vec!["-l".to_string()]);
+        // The languages QStar set up are for its own programs only, and a
+        // shell's start-up files set PATH anew: put them back after those.
+        #[cfg(unix)]
+        let (shell_args, kit_path) = match with_kits(&shell) {
+            Some((args, path)) if setup.is_none() => (args, Some(path)),
+            _ => (shell_args, None),
+        };
         // Windows: PowerShell, without its logo banner. Its default policy
         // blocks the npm.ps1 and npx.ps1 that Node installs; this one, for
         // this terminal only, runs scripts that are local or signed.
@@ -158,6 +186,8 @@ impl TerminalView {
         let mut env = HashMap::new();
         #[cfg(unix)]
         if let Some(path) = setup_path { env.insert("PATH".to_string(), path); }
+        #[cfg(unix)]
+        if let Some(path) = kit_path { env.insert(KIT_PATH.to_string(), path); }
         // What was installed since QStar started works in a new terminal.
         #[cfg(windows)]
         env.insert("PATH".to_string(), crate::util::login_path());

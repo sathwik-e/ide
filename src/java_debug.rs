@@ -83,6 +83,7 @@ fn jdk_candidates() -> Vec<PathBuf> {
     if let Some(h) = std::env::var_os("JAVA_HOME") {
         homes.push(PathBuf::from(h));
     }
+    homes.extend(crate::kits::java_home());
     let mut parents: Vec<PathBuf> = Vec::new();
     let home = dirs_home();
     if cfg!(target_os = "macos") {
@@ -245,13 +246,12 @@ pub fn pick_main(entries: &[Value], file: &Path) -> Option<Value> {
         .cloned()
 }
 
-/// Start jdtls on `project`, build it, and open a debug session for
-/// `file`'s main class. Blocking.
-pub fn start(java: &Path, project: &Path, file: &Path, log: &smol::channel::Sender<String>) -> Result<JavaSession, String> {
-    let launcher = launcher().ok_or("The Java language server isn't installed.")?;
-    let data = data_dir(project);
+/// jdtls's command line for `project`, after `java`. Two at once on one
+/// project need an index each: `kind` tells them apart.
+pub fn server_args(launcher: &Path, project: &Path, kind: &str) -> Vec<String> {
+    let data = PathBuf::from(format!("{}{kind}", data_dir(project).display()));
     let _ = std::fs::create_dir_all(&data);
-    let args: Vec<String> = [
+    [
         "-Declipse.application=org.eclipse.jdt.ls.core.id1",
         "-Dosgi.bundles.defaultStartLevel=4",
         "-Declipse.product=org.eclipse.jdt.ls.core.product",
@@ -272,7 +272,14 @@ pub fn start(java: &Path, project: &Path, file: &Path, log: &smol::channel::Send
         "-data".into(),
         data.to_string_lossy().to_string(),
     ])
-    .collect();
+    .collect()
+}
+
+/// Start jdtls on `project`, build it, and open a debug session for
+/// `file`'s main class. Blocking.
+pub fn start(java: &Path, project: &Path, file: &Path, log: &smol::channel::Sender<String>) -> Result<JavaSession, String> {
+    let launcher = launcher().ok_or("The Java language server isn't installed.")?;
+    let args = server_args(&launcher, project, "");
     let (tx, rx) = smol::channel::unbounded();
     let options = json!({ "bundles": [plugin_jar()], "settings": { "java": {} } });
     let _ = log.try_send("Starting the Java language server…".into());

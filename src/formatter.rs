@@ -89,6 +89,7 @@ fn formatter_for(path: &Path) -> Option<(String, Vec<String>)> {
     match ext.as_str() {
         "rs" => tool("rustfmt", &["--emit", "stdout", "--edition", "2024"]),
         "py" | "pyi" => tool("ruff", &["format", "-"])
+            .or_else(|| crate::kits::python_tool("ruff").map(|p| (p.to_string_lossy().to_string(), vec!["format".into(), "-".into()])))
             .or_else(|| tool("black", &["-q", "-"]))
             .or_else(|| tool("autopep8", &["-"])),
         "go" => tool("gofmt", &[]),

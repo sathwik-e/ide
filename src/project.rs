@@ -197,7 +197,7 @@ fn cmake_program(text: &str) -> Option<String> {
 fn cmake(file: &Path, root: Option<&Path>, shell: Shell) -> Option<Step> {
     let lists: Vec<&Path> = above(file, root).filter(|d| has(d, "CMakeLists.txt")).collect();
     let top = *lists.last()?;
-    let build = format!("cmake -S . -B build{} && cmake --build build", if shell == Shell::Posix { " -DCMAKE_BUILD_TYPE=Debug" } else { "" });
+    let build = format!("cmake -S . -B build{} && cmake --build build", if shell == Shell::Posix { " -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON" } else { "" });
     let mut steps: Vec<String> = build.split(" && ").map(str::to_string).collect();
     let texts: Vec<(&Path, String)> = lists.iter().map(|d| (*d, read(&d.join("CMakeLists.txt")))).collect();
     let moved = texts.iter().any(|(_, t)| t.contains("RUNTIME_OUTPUT_DIRECTORY"));
@@ -487,7 +487,11 @@ fn web(file: &Path, root: Option<&Path>, shell: Shell, ext: &str) -> Option<Step
     }
     let path = file.to_string_lossy();
     let cwd = root.filter(|r| file.starts_with(r)).unwrap_or(dir);
-    let (line, tool) = if ext.ends_with("ts") { (words(shell, &["npx", "--yes", "tsx", &path]), "npx") } else { (words(shell, &["node", &path]), "node") };
+    let (line, tool) = if ext.ends_with("ts") && crate::formatter::find_tool("tsx").is_some() {
+        (words(shell, &["tsx", &path]), "tsx")
+    } else if ext.ends_with("ts") {
+        (words(shell, &["npx", "--yes", "tsx", &path]), "npx")
+    } else { (words(shell, &["node", &path]), "node") };
     let prepare = package.prepare(dir, &line, shell).map(|p| Prepare { command: shell.steps(&[shell.in_dir(dir, &format!("{} install", package.manager)), shell.in_dir(cwd, &line)]), ..p });
     Some(Step { dir: cwd.to_path_buf(), command: line, tool, prepare })
 }
@@ -595,7 +599,7 @@ mod tests {
         assert_eq!(cmake_program("add_executable(${X} a.c)"), None);
         assert_eq!(cmake_program("my_add_executable(x)\nadd_library(y)"), None);
         let f = Folder::new("cmake", &[("CMakeLists.txt", "project(x)\nadd_subdirectory(app)"), ("app/CMakeLists.txt", "add_executable(demo main.c)"), ("app/main.c", "")]);
-        assert_eq!(f.command("app/main.c"), at("", "cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build && ./build/app/demo"));
+        assert_eq!(f.command("app/main.c"), at("", "cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build && ./build/app/demo"));
         let line = plan(&f.0.join("CMakeLists.txt"), Some(&f.0), Shell::PowerShell).unwrap().command;
         assert_eq!(line, "cmake -S . -B build; if ($?) { cmake --build build }");
         let line = plan(&f.0.join("app/main.c"), Some(&f.0), Shell::PowerShell).unwrap().command;
@@ -624,7 +628,7 @@ mod tests {
             assert_eq!(s.prepare.unwrap().command, "pnpm install && pnpm run dev");
         }
         let s = f.plan("vite/src/util.ts").unwrap();
-        assert!(s.command.starts_with("npx --yes tsx '") && s.prepare.is_some());
+        assert!(s.command.contains("tsx '") && s.prepare.is_some());
         std::fs::create_dir(f.0.join("vite/node_modules")).unwrap();
         assert_eq!(f.plan("vite/package.json").unwrap().prepare, None, "installed already");
         let s = f.plan("node/package.json").unwrap();

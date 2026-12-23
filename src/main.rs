@@ -17,6 +17,7 @@ mod compare;
 mod editing;
 mod emmet;
 mod keybindings;
+mod kits;
 mod vim;
 mod minimap;
 mod notebook;

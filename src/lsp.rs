@@ -118,7 +118,8 @@ pub fn language_id(language: &str, path: &Path) -> String {
 
 fn find_on_path(bin: &str) -> Option<PathBuf> {
     for candidate in crate::util::path_candidates(bin) {
-        if candidate.is_file() && !crate::util::is_apple_stand_in(&candidate) {
+        // A kit's servers run on the kit's own runtime: see `kits::server`.
+        if candidate.is_file() && !crate::util::is_apple_stand_in(&candidate) && !candidate.starts_with(crate::kits::root()) {
             // rustup installs a rust-analyzer proxy even when the component
             // isn't installed; make sure it actually runs.
             if bin == "rust-analyzer" {
@@ -171,7 +172,12 @@ pub fn cached(language: &str) -> Option<Option<Resolved>> {
 /// toolchain executable, so workspace attachment calls this on a worker.
 pub fn resolve(language: &str) -> Option<Resolved> {
     fn look(language: &str) -> Option<(&'static ServerSpec, PathBuf)> {
-        candidates(language).iter().find_map(|s| find_on_path(s.command).map(|p| (s, p)))
+        let yours = candidates(language).iter().find_map(|s| find_on_path(s.command).map(|p| (s, p)));
+        yours.or_else(|| candidates(language).iter().find_map(|s| crate::kits::server(s.name).map(|(p, _)| (s, p)))).or_else(|| {
+            // The Java debugger's language server also completes.
+            let java = crate::java_debug::launcher().and_then(|_| crate::java_debug::find_java(crate::java_debug::MIN_JAVA));
+            java.filter(|_| language == "java").map(|java| (&candidates(language)[0], java))
+        })
     }
     let cache = CACHE.get_or_init(Default::default);
     if let Ok(mut map) = cache.lock()
@@ -340,7 +346,14 @@ impl LspClient {
         events: smol::channel::Sender<ServerEvent>,
     ) -> Result<Arc<Self>> {
         let mut command = crate::util::cmd(bin);
+        // A kit's server is a script for its runtime.
+        let lead = if spec.name == "jdtls" && bin.file_stem().is_some_and(|n| n == "java") {
+            crate::java_debug::launcher().map(|l| crate::java_debug::server_args(&l, root, "-editor")).unwrap_or_default()
+        } else {
+            crate::kits::server(spec.name).filter(|(program, _)| program == bin).map(|(_, args)| args).unwrap_or_default()
+        };
         command
+            .args(lead)
             .args(spec.args)
             .args(extra_args)
             .current_dir(root)

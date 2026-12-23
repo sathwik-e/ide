@@ -1,0 +1,14 @@
+{
+  "name": "qstar-node-tools",
+  "private": true,
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@vtsls/language-server": "0.3.0",
+    "vscode-langservers-extracted": "4.10.0",
+    "bash-language-server": "5.8.1",
+    "yaml-language-server": "2.0.0",
+    "svelte-language-server": "0.19.3",
+    "prettier": "3.10.3",
+    "tsx": "4.23.16"
+  }
+}

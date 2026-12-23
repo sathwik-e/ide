@@ -179,7 +179,13 @@ impl Workspace {
                     Some(LspEntry::Starting(_)) => format!("{} is still starting. Try again in a moment.", spec.name),
                     _ => format!("{} isn't running for this file.", spec.name),
                 },
-                None => format!("{what} needs a language server for this kind of file, and none is installed."),
+                None => {
+                    if let Some(kit) = crate::kits::for_language(&b.language) {
+                        cx.defer_in(window, move |this, window, cx| this.offer_kit(kit, None, window, cx));
+                        return None;
+                    }
+                    format!("{what} needs a language server for this kind of file, and none is installed.")
+                }
             };
             window.push_notification(Notification::info(message).title(what.to_string()).id::<CodeNotice>(), cx);
             return None;

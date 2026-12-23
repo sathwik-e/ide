@@ -24,6 +24,8 @@ use std::{collections::{BTreeMap, HashMap}, rc::Rc, sync::Arc, time::SystemTime}
 
 #[path = "workspace_tools.rs"]
 mod tool_review;
+#[path = "workspace_kits.rs"]
+mod kits_glue;
 #[path = "workspace_ext.rs"]
 mod ext_glue;
 #[path = "workspace_multibuffer.rs"]
@@ -140,6 +142,7 @@ actions!(
     [
         NewWindow,
         ReviewDevelopmentTools,
+        SetUpLanguages,
         InstallShellCommand,
         UninstallShellCommand,
         OpenFolder,
@@ -302,6 +305,7 @@ pub fn set_menus(cx: &mut App) {
                 MenuItem::action(tr("Toggle Light/Dark"), ToggleTheme),
                 MenuItem::action(tr("Edit settings.json"), OpenSettingsJson),
                 MenuItem::separator(),
+                MenuItem::action(tr("Set Up Languages…"), SetUpLanguages),
                 MenuItem::action(tr("Review Development Tools"), ReviewDevelopmentTools),
                 MenuItem::action(tr("Install 'qstar' Command in PATH"), InstallShellCommand),
                 MenuItem::separator(),
@@ -3029,7 +3033,10 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let missing = look.await;
             let _ = this.update_in(cx, |this, window, cx| match missing {
-                Some(missing) => this.tool_missing(missing, window, cx),
+                Some(missing) => match crate::kits::for_tool(missing.tool).filter(|k| !k.installed()) {
+                    Some(kit) => this.offer_kit(kit, Some(Box::new(then)), window, cx),
+                    None => this.tool_missing(missing, window, cx),
+                },
                 None => {
                     this.tools_changed(window, cx);
                     then(this, window, cx);
@@ -3396,6 +3403,7 @@ impl Workspace {
         }
         c.push(("AI: Set Up Assistant (Claude, ChatGPT, Gemini)", None, Box::new(SetupAi)));
         c.push(("New Window", Some("cmd-shift-n"), Box::new(NewWindow)));
+        c.push(("Setup: Set Up Languages…", None, Box::new(SetUpLanguages)));
         c.push(("Setup: Review Development Tools", None, Box::new(ReviewDevelopmentTools)));
         c.push(("Shell Command: Install 'qstar' Command in PATH", None, Box::new(InstallShellCommand)));
         c.push(("Shell Command: Uninstall 'qstar' Command from PATH", None, Box::new(UninstallShellCommand)));
@@ -4869,11 +4877,17 @@ impl Workspace {
                 .p_3()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child(if servers.is_empty() {
-                    "No problems. Install a language server (rust-analyzer, pyright, typescript-language-server, gopls, clangd…) to see errors and warnings here.".to_string()
-                } else {
-                    format!("No problems detected ({})", servers.join(", "))
+                .child(match self.kit_to_offer() {
+                    Some(kit) => format!("QStar isn't checking this file: {} isn't set up on {}.", kit.name, crate::util::THIS_COMPUTER),
+                    None if servers.is_empty() => "Errors and warnings show here once a file with a language server is open.".to_string(),
+                    None => format!("No problems detected ({})", servers.join(", ")),
                 })
+                .children(self.kit_to_offer().map(|kit| {
+                    div().mt_2().child(
+                        Button::new("problems-kit").small().primary().label(format!("Set Up {}", kit.name))
+                            .on_click(cx.listener(move |this, _, window, cx| this.offer_kit(kit, None, window, cx))),
+                    )
+                }))
                 .into_any_element();
         }
         div()
@@ -4995,6 +5009,18 @@ impl Workspace {
                     .child(gpui_kit::component::Icon::new(Lucide::Bug).size(px(12.)))
                     .child(label)
                     .on_click(cx.listener(|this, _, window, cx| this.dbg_show_panel(window, cx)))
+                    .into_any_element(),
+            );
+        }
+        if let Some((label, offer)) = self.kit_status() {
+            right.push(
+                item("sb-kit", label.clone())
+                    .child(gpui_kit::component::Icon::new(Lucide::Download).size(px(11.)))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, window, cx| match offer {
+                        Some(kit) => this.offer_kit(kit, None, window, cx),
+                        None => this.show_languages(window, cx),
+                    }))
                     .into_any_element(),
             );
         }
@@ -5361,6 +5387,7 @@ impl Render for Workspace {
             .text_color(theme.foreground)
             .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.open_folder_dialog(window, cx)))
             .on_action(cx.listener(|this, _: &ReviewDevelopmentTools, window, cx| this.review_tools(false, window, cx)))
+            .on_action(cx.listener(|this, _: &SetUpLanguages, window, cx| this.show_languages(window, cx)))
             .on_action(cx.listener(|_, _: &InstallShellCommand, window, cx| {
                 // The admin prompt (if needed) blocks; run it off the UI thread.
                 let task = cx.background_spawn(async move { crate::cli::install() });
