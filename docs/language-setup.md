@@ -25,7 +25,7 @@ A review of the code and the tools' own documentation, for 15 languages on macOS
 | Changes other programs | No | Yes, shared | Yes, shared | Yes, shared |
 | Removing it | One button deletes a folder | Per package | Per package | Per package |
 
-Tools you already have always come first. QStar only offers its own when none are found.
+Tools you already have always come first, in QStar's terminals too. QStar only offers its own when none are found.
 
 ## What it installs
 
@@ -33,7 +33,7 @@ Set up a language from the question that appears when something is missing, from
 
 | Language | What you get | Source |
 |---|---|---|
-| JavaScript, TypeScript, HTML, CSS, JSON, YAML, Svelte, shell | Node.js, language servers, Prettier, tsx | nodejs.org, npmjs.com |
+| JavaScript, TypeScript, HTML, CSS, JSON, YAML, Svelte, shell | Node.js, language servers, Prettier, tsx, pnpm, Yarn | nodejs.org, npmjs.com |
 | Python | Python 3.13, basedpyright, Ruff, debugpy | python-build-standalone, pypi.org |
 | Go | Go, gopls, Delve | go.dev |
 | Java | Temurin JDK 25, Eclipse JDT language server | adoptium.net, eclipse.org |
@@ -43,7 +43,7 @@ Set up a language from the question that appears when something is missing, from
 | PowerShell | PowerShell 7 | github.com/PowerShell |
 | Lua | lua-language-server | github.com/LuaLS |
 
-On macOS and Linux, C and C++ come from the system: Apple's command line tools through Apple's own installer, or `build-essential` through apt. Both are for the whole computer, and the question says so. PHP, Kotlin and SQL aren't covered; for those QStar shows the install command or the official page.
+On macOS and Linux, C and C++ come from the system: Apple's command line tools through Apple's own installer, or `build-essential` through apt. Both are for the whole computer, and the question says so. Debugging Go on a Mac needs Apple's tools as well. The Node.js version needs macOS 13.5 or newer, and Go needs macOS 13. PHP, Kotlin and SQL aren't covered; for those QStar shows the install command or the official page.
 
 ## How it stays safe
 
@@ -51,12 +51,14 @@ On macOS and Linux, C and C++ come from the system: Apple's command line tools t
 - Addresses, sizes and checksums are fixed in [src/kits](../src/kits) when QStar is built. No setting or project file can change them. A file that doesn't match is thrown away.
 - npm packages install from a lock file with checksums and can't run code while installing. Python packages need a listed checksum and must be ready-made wheels. Go checks its modules against Go's public checksum database.
 - A download that fails or is cancelled leaves nothing behind. Two windows never install at the same time.
+- When a new QStar brings a newer version, yours keeps working until you press Update. Older Pythons stay until you press Remove, because projects' `.venv` folders are made from them.
+- Usage reports of .NET and PowerShell are switched off for the copies QStar installs.
 - Only programs started from QStar see the tools. They live in `~/.qstar/tools` (macOS), `~/.local/share/qstar/tools` (Linux) or `%LOCALAPPDATA%\QStar\tools` (Windows).
 
 `script/update-kits.py` moves the versions forward. Review its diff like any other change.
 
 ## What is tested
 
-The installer's checks run against a local server with made-up archives: wrong checksum, wrong size, a cut-off download, a missing file, cancelling, a half-finished folder, four installs at once, a folder with a space in its name, and replacing an old version. The Windows version is compile-checked.
+The installer's checks run against a local server with made-up archives: wrong checksum, wrong size, a cut-off download, a missing file, cancelling, a half-finished folder, four installs at once, a folder with a space in its name, an archive without its programs, and replacing an old version. The Windows version is compile-checked.
 
 **Not tested yet:** the real downloads, and anything on a clean Windows or Linux Mint computer.

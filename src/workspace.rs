@@ -589,6 +589,10 @@ pub struct Workspace {
     /// frame, so the window is not kept waiting for it.
     terminal_starting: bool,
     runner_terminal: Option<EntityId>,
+    /// Kits this window waits for, and what goes on once each is there.
+    kit_waiting: Vec<(&'static crate::kits::Kit, Option<kits_glue::Waiting>)>,
+    /// Package installs you chose to run without: not asked again.
+    packages_skipped: std::collections::HashSet<String>,
     tool: Option<Tool>,
     browser: Option<Entity<BrowserPanel>>,
     http: Option<Entity<HttpPanel>>,
@@ -916,6 +920,8 @@ impl Workspace {
             terminal_visible: false,
             terminal_starting: false,
             runner_terminal: None,
+            kit_waiting: Vec::new(),
+            packages_skipped: Default::default(),
             tool: None,
             browser: None,
             http: None,
@@ -3006,8 +3012,8 @@ impl Workspace {
         let cwd = planned.dir.or(root).or_else(|| path.parent().map(Path::to_path_buf));
         let prepare = planned.prepare;
         self.with_tool(planned.tool, path, window, cx, move |this, window, cx| match prepare {
-            Some(prepare) => this.offer_packages(prepare, cwd, command, window, cx),
-            None => this.run_in_runner_terminal(cwd, command, window, cx),
+            Some(prepare) if !this.packages_skipped.contains(&prepare.command) => this.offer_packages(prepare, cwd, command, window, cx),
+            _ => this.run_in_runner_terminal(cwd, command, window, cx),
         });
     }
 
@@ -3033,7 +3039,11 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let missing = look.await;
             let _ = this.update_in(cx, |this, window, cx| match missing {
-                Some(missing) => match crate::kits::for_tool(missing.tool).filter(|k| !k.installed()) {
+                Some(missing) => match crate::kits::for_tool(missing.tool).filter(|k| {
+                    // With npm there, pnpm and yarn are one small install.
+                    let npm = matches!(missing.tool, "pnpm" | "yarn") && crate::formatter::find_tool("npm").is_some() && (!crate::util::MAC || crate::formatter::find_tool("brew").is_some());
+                    !npm && !k.installed()
+                }) {
                     Some(kit) => this.offer_kit(kit, Some(Box::new(then)), window, cx),
                     None => this.tool_missing(missing, window, cx),
                 },
@@ -3094,9 +3104,15 @@ impl Workspace {
     /// run without them.
     fn offer_packages(&mut self, prepare: crate::project::Prepare, cwd: Option<PathBuf>, command: String, window: &mut Window, cx: &mut Context<Self>) {
         let ws = cx.weak_entity();
+        let install_line = prepare.command.clone();
         let run = move |line: String, window: &mut Window, cx: &mut App| {
             window.close_dialog(cx);
-            let _ = ws.update(cx, |this, cx| this.run_in_runner_terminal(cwd.clone(), line, window, cx));
+            let _ = ws.update(cx, |this, cx| {
+                if line != install_line {
+                    this.packages_skipped.insert(install_line.clone());
+                }
+                this.run_in_runner_terminal(cwd.clone(), line, window, cx)
+            });
         };
         let run = Rc::new(run);
         window.open_alert_dialog(cx, move |dialog, _, _| {

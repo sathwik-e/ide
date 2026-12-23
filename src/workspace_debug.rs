@@ -1133,7 +1133,7 @@ impl Workspace {
                 }
             })
             .collect();
-        out.extend(crate::tasks::detect(root));
+        out.extend(crate::tasks::detect(root, self.remote_shell_line().is_none()));
         out
     }
 
@@ -1266,6 +1266,7 @@ impl Workspace {
                     let mut child = crate::util::cmd(program)
                         .args(&args)
                         .env("PATH", crate::util::login_path())
+                        .envs(crate::kits::env())
                         .stdin(std::process::Stdio::piped())
                         .stdout(std::process::Stdio::null())
                         .stderr(std::process::Stdio::piped())
@@ -1973,7 +1974,7 @@ impl Workspace {
                 Missing::JsDebug => debug::install_js_debug(&log_tx),
                 Missing::Delve => debug::install_delve(&log_tx),
                 Missing::Netcoredbg => debug::install_netcoredbg(&log_tx),
-                Missing::Jdtls => crate::java_debug::install(&log_tx),
+                Missing::Jdtls => crate::java_debug::install(&log_tx, &|| false),
                 _ => Ok(()),
             }
         });
@@ -2084,8 +2085,17 @@ impl Workspace {
                         .primary()
                         .label(format!("Set Up {}", kit.name))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            // Debugging starts by itself once it's there.
-                            this.offer_kit(kit, Some(Box::new(|this, window, cx| this.dbg_start_file(window, cx))), window, cx)
+                            // Debugging this file starts by itself once it's
+                            // there, whatever is in front by then.
+                            let file = this.active.and_then(|ix| this.buffers.get(ix)).and_then(|b| Some((b.path.clone()?, b.language.clone())));
+                            let then: Option<Box<dyn FnOnce(&mut Self, &mut Window, &mut Context<Self>)>> = match file {
+                                Some((file, language)) => Some(Box::new(move |this, window, cx| {
+                                    let plan = debug::plan(&file, &language, this.root(cx).as_deref());
+                                    this.dbg_run_plan(plan, file, window, cx);
+                                })),
+                                None => None,
+                            };
+                            this.offer_kit(kit, then, window, cx)
                         })),
                 )
             })

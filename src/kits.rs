@@ -77,6 +77,23 @@ pub struct Kit {
     parts: &'static [&'static str],
     /// Compiling needs the system's C tools (a linker, headers).
     pub needs_c: bool,
+    /// The oldest macOS its programs start on, as their publisher says.
+    macos: (u32, u32),
+}
+
+/// This Mac's version; a very new one when it can't be told (and elsewhere).
+fn macos() -> (u32, u32) {
+    static VERSION: OnceLock<(u32, u32)> = OnceLock::new();
+    *VERSION.get_or_init(|| {
+        let unknown = (u32::MAX, 0);
+        if !cfg!(target_os = "macos") {
+            return unknown;
+        }
+        let out = crate::util::cmd("/usr/bin/sw_vers").arg("-productVersion").output().ok();
+        let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let mut parts = text.trim().split('.').map_while(|p| p.parse().ok());
+        parts.next().map_or(unknown, |major| (major, parts.next().unwrap_or(0)))
+    })
 }
 
 const KITS: &[Kit] = &[
@@ -84,31 +101,34 @@ const KITS: &[Kit] = &[
         id: "node",
         name: "JavaScript and TypeScript",
         languages: &["javascript", "typescript", "tsx", "html", "css", "scss", "less", "json", "yaml", "bash", "svelte"],
-        tools: &["node", "npm", "npx", "tsx"],
+        tools: &["node", "npm", "npx", "tsx", "pnpm", "yarn"],
         about: "Node.js, plus completions, errors and formatting for JavaScript, TypeScript, HTML, CSS, JSON, YAML, Svelte and shell scripts",
         source: "nodejs.org and npmjs.com",
         parts: &["node"],
         needs_c: false,
+        macos: (13, 5),
     },
     Kit {
         id: "python",
         name: "Python",
         languages: &["python"],
-        tools: &["python3", "python"],
+        tools: &["python3", "python", "python3-venv"],
         about: "Python 3.13, plus completions, errors, formatting and the debugger",
         source: "python-build-standalone on GitHub and pypi.org",
         parts: &["python"],
         needs_c: false,
+        macos: (11, 0),
     },
     Kit {
         id: "go",
         name: "Go",
         languages: &["go"],
         tools: &["go", "gofmt"],
-        about: "Go, plus completions, errors and the debugger",
+        about: if cfg!(target_os = "macos") { "Go, plus completions and errors. Debugging also needs Apple's command line tools" } else { "Go, plus completions, errors and the debugger" },
         source: "go.dev",
         parts: &["go"],
         needs_c: false,
+        macos: (13, 0),
     },
     Kit {
         id: "java",
@@ -119,6 +139,7 @@ const KITS: &[Kit] = &[
         source: "adoptium.net, eclipse.org and Maven Central",
         parts: &["java"],
         needs_c: false,
+        macos: (11, 0),
     },
     Kit {
         id: "dotnet",
@@ -129,6 +150,7 @@ const KITS: &[Kit] = &[
         source: "microsoft.com and nuget.org",
         parts: &["dotnet", "csharp-ls"],
         needs_c: false,
+        macos: (12, 0),
     },
     Kit {
         id: "rust",
@@ -140,6 +162,7 @@ const KITS: &[Kit] = &[
         parts: &["rust"],
         // On Windows the toolchain brings its own linker.
         needs_c: !WINDOWS,
+        macos: (11, 0),
     },
     Kit {
         id: "c",
@@ -150,6 +173,7 @@ const KITS: &[Kit] = &[
         source: "winlibs.com on GitHub",
         parts: &["winlibs"],
         needs_c: !WINDOWS,
+        macos: (0, 0),
     },
     Kit {
         id: "powershell",
@@ -160,6 +184,7 @@ const KITS: &[Kit] = &[
         source: "github.com/PowerShell",
         parts: &["powershell"],
         needs_c: false,
+        macos: (12, 0),
     },
     Kit {
         id: "lua",
@@ -170,6 +195,7 @@ const KITS: &[Kit] = &[
         source: "github.com/LuaLS",
         parts: &["lua-ls"],
         needs_c: false,
+        macos: (11, 0),
     },
 ];
 
@@ -240,7 +266,7 @@ fn hex(bytes: &[u8]) -> String {
 impl Kit {
     fn available(&self) -> bool {
         // C comes from the system's own tools everywhere but on Windows.
-        (self.id == "c" && !WINDOWS) || self.parts.iter().all(|p| manifest().parts[*p].files.contains_key(&system()))
+        macos() >= self.macos && ((self.id == "c" && !WINDOWS) || self.parts.iter().all(|p| manifest().parts[*p].files.contains_key(&system())))
     }
 
     /// Whether it brings a formatter for its languages.
@@ -263,7 +289,7 @@ impl Kit {
             "node" => pieces.push(Piece { folder: format!("node_tools-{}", mark(NPM_LOCK)), make: Make::Npm }),
             // The environment points at its Python, so it goes with it.
             "python" => pieces.push(Piece { folder: format!("python_tools-{}", mark(&format!("{PIP}{}", pieces[0].folder))), make: Make::Pip }),
-            "go" => pieces.push(Piece { folder: format!("go_tools-{}", mark(&go_tools().join(" "))), make: Make::Go }),
+            "go" => pieces.push(Piece { folder: format!("go_tools-{}", mark(&format!("{}{}", go_tools().join(" "), pieces[0].folder))), make: Make::Go }),
             _ => {}
         }
         pieces
@@ -285,10 +311,14 @@ impl Kit {
             + if self.id == "java" && crate::java_debug::launcher().is_none() { 50_000_000 } else { 0 }
     }
 
-    /// Whether everything in it is there, in this version.
+    /// Whether it's there and works, in this version or an earlier one.
     pub fn installed(&self) -> bool {
-        let pieces = self.pieces();
-        self.c_ready() && pieces.iter().all(|p| ready(&root().join(&p.folder)))
+        self.c_ready() && self.pieces().iter().all(|p| newest(&root(), &p.folder).is_some())
+    }
+
+    /// Whether it's there, but this QStar brings a newer one.
+    pub fn outdated(&self) -> bool {
+        self.installed() && !self.pieces().iter().all(|p| ready(&root().join(&p.folder)))
     }
 
     /// Whether the system has the C tools it builds on, which QStar can't
@@ -310,12 +340,14 @@ impl Kit {
 
     /// Whether QStar has put anything of it on this computer.
     pub fn removable(&self) -> bool {
-        self.pieces().iter().any(|p| root().join(&p.folder).exists())
+        self.pieces().iter().any(|p| !versions(&root(), &p.folder).is_empty())
     }
 
-    /// Delete its folders, older versions too.
+    /// Delete its folders, older versions too. Takes a while: not for the
+    /// thread that draws.
     pub fn remove(&self) -> Result<(), String> {
-        let _lock = lock(&root(), &AtomicBool::new(false))?;
+        // Given up at once when something is being set up.
+        let _lock = lock(&root(), &AtomicBool::new(true)).map_err(|_| "Another language is being set up. Try again when it's done.".to_string())?;
         for piece in self.pieces() {
             for old in versions(&root(), &piece.folder) {
                 delete(&old).map_err(|e| format!("couldn't delete {}: {e}", old.display()))?;
@@ -352,6 +384,27 @@ fn versions(root: &Path, folder: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// `folder` if it's whole, else the last other version that is.
+fn newest(root: &Path, folder: &str) -> Option<PathBuf> {
+    let pinned = root.join(folder);
+    if ready(&pinned) {
+        return Some(pinned);
+    }
+    versions(root, folder).into_iter().filter(|d| ready(d)).max_by_key(|d| std::fs::metadata(d.join(READY)).and_then(|m| m.modified()).ok())
+}
+
+/// Windows refuses to rename a folder while a virus scanner still reads a
+/// new file in it, or a program from it is just ending: wait that out.
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    let started = std::time::Instant::now();
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e) if WINDOWS && e.kind() == std::io::ErrorKind::PermissionDenied && started.elapsed() < Duration::from_secs(30) => std::thread::sleep(Duration::from_millis(250)),
+            done => return done,
+        }
+    }
+}
+
 /// Remove a folder. It's renamed first, so a half-deleted one is never
 /// taken for a whole one.
 fn delete(dir: &Path) -> std::io::Result<()> {
@@ -360,7 +413,7 @@ fn delete(dir: &Path) -> std::io::Result<()> {
     }
     let gone = dir.with_file_name(format!(".old-{}-{}", dir.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
     let _ = std::fs::remove_dir_all(&gone);
-    std::fs::rename(dir, &gone)?;
+    rename(dir, &gone)?;
     // What a running program still holds open on Windows goes next time.
     let _ = std::fs::remove_dir_all(&gone);
     Ok(())
@@ -377,7 +430,7 @@ fn folder(name: &str) -> Option<&'static str> {
 
 /// The folder of a part, if installed.
 fn part(name: &str) -> Option<PathBuf> {
-    Some(root().join(folder(name)?)).filter(|d| ready(d))
+    newest(&root(), folder(name)?)
 }
 
 /// The program folder inside a part.
@@ -394,11 +447,32 @@ fn bin(name: &str, dir: &Path) -> PathBuf {
 
 /// The folders kits add to the PATH of what QStar starts. The Python tools'
 /// own `python` must not hide the real one, so that folder isn't among them.
-pub fn folders() -> Vec<PathBuf> {
+pub fn folders() -> Vec<(&'static str, PathBuf)> {
     ["node", "node_tools", "python", "go", "go_tools", "java", "dotnet", "rust", "winlibs", "powershell"]
         .into_iter()
-        .filter_map(|name| Some(bin(name, &part(name)?)))
+        .filter_map(|name| Some((name, bin(name, &part(name)?))))
         .collect()
+}
+
+/// What programs of the kits need in the environment, for the ones that are
+/// used (yours come first). Their makers' usage reports are off: QStar's
+/// users never chose them.
+pub fn env() -> Vec<(&'static str, std::ffi::OsString)> {
+    let used = |tool: &str, name: &str| part(name).filter(|dir| crate::util::find_program(tool).is_some_and(|p| p.starts_with(dir)));
+    let mut env: Vec<(&'static str, std::ffi::OsString)> = Vec::new();
+    if std::env::var_os("JAVA_HOME").is_none() && used("java", "java").is_some() {
+        env.extend(java_home().map(|h| ("JAVA_HOME", h.into())));
+    }
+    if let Some(dotnet) = used("dotnet", "dotnet") {
+        if std::env::var_os("DOTNET_ROOT").is_none() {
+            env.push(("DOTNET_ROOT", dotnet.into()));
+        }
+        env.extend([("DOTNET_CLI_TELEMETRY_OPTOUT", "1".into()), ("DOTNET_NOLOGO", "1".into())]);
+    }
+    if used("pwsh", "powershell").is_some() {
+        env.push(("POWERSHELL_TELEMETRY_OPTOUT", "1".into()));
+    }
+    env
 }
 
 /// How to start a language server from a kit: the program, and the
@@ -447,6 +521,13 @@ fn csharp_dll(package: &Path) -> Option<PathBuf> {
     Some(dir.join(entry)).filter(|p| p.is_file() && !entry.contains(['/', '\\']))
 }
 
+/// Where the kit's own Python is, or will be once it's set up; None if this
+/// computer can't have it.
+pub fn python() -> Option<PathBuf> {
+    let dir = part("python").or_else(|| Some(root().join(folder("python")?)))?;
+    Some(bin("python", &dir).join(if WINDOWS { "python.exe" } else { "python3" }))
+}
+
 /// The Python with debugpy, and tools of the kit's environment.
 pub fn python_tool(name: &str) -> Option<PathBuf> {
     let p = bin("python_tools", &part("python_tools")?).join(if WINDOWS { format!("{name}.exe") } else { name.to_string() });
@@ -468,21 +549,34 @@ pub struct Job {
     stage: Mutex<&'static str>,
     cancel: AtomicBool,
     result: Mutex<Option<Result<(), String>>>,
+    /// The language works, but something for the editor couldn't be added.
+    note: Mutex<Option<String>>,
 }
 
 pub const CANCELLED: &str = "Cancelled.";
 
 impl Job {
     fn new(kit: &'static Kit) -> Self {
-        Self { kit, done: AtomicU64::new(0), stage: Mutex::new("Starting"), cancel: AtomicBool::new(false), result: Mutex::new(None) }
+        Self { kit, done: AtomicU64::new(0), stage: Mutex::new("Starting"), cancel: AtomicBool::new(false), result: Mutex::new(None), note: Mutex::new(None) }
     }
 
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
 
+    pub fn note(&self) -> Option<String> {
+        self.note.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
     /// "Downloading 34%".
     pub fn progress(&self) -> String {
+        if self.cancelled() {
+            return "Cancelling".into();
+        }
         let stage = *self.stage.lock().unwrap_or_else(|e| e.into_inner());
         if stage != DOWNLOADING {
             return stage.to_string();
@@ -500,7 +594,7 @@ impl Job {
     }
 
     fn check(&self) -> Result<(), String> {
-        if self.cancel.load(Ordering::Relaxed) { Err(CANCELLED.into()) } else { Ok(()) }
+        if self.cancelled() { Err(CANCELLED.into()) } else { Ok(()) }
     }
 }
 
@@ -566,7 +660,12 @@ fn finish(job: &Job) -> Result<(), String> {
         job.check()?;
         job.stage(ADDING);
         let (log, _keep) = smol::channel::unbounded();
-        crate::java_debug::install(&log)?;
+        let done = crate::java_debug::install(&log, &|| job.cancelled());
+        job.check()?;
+        if let Err(e) = done {
+            // Java itself is there: don't keep a program from running.
+            *job.note.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
+        }
     }
     Ok(())
 }
@@ -617,7 +716,17 @@ fn install(root: &Path, pieces: &[Piece], job: &Job) -> Result<(), String> {
         });
         if let Err(e) = made {
             let _ = delete(&target);
-            return Err(e);
+            job.check()?;
+            // Without its editor tools a language still runs.
+            if matches!(piece.make, Make::Unpack(_)) {
+                return Err(e);
+            }
+            *job.note.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
+            continue;
+        }
+        // Virtualenvs made with an older Python link to its folder.
+        if piece.folder.starts_with("python-") {
+            continue;
         }
         for old in versions(root, &piece.folder).into_iter().filter(|p| *p != target) {
             let _ = delete(&old);
@@ -632,7 +741,9 @@ fn download(file: &File, to: &Path, job: &Job) -> Result<(), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(60)))
-        .timeout_recv_body(Some(Duration::from_secs(3 * 3600)))
+        // A lost connection ends it soon; a slow one may take its time.
+        .timeout_per_read(Some(Duration::from_secs(20)))
+        .timeout_recv_body(Some(Duration::from_secs(6 * 3600)))
         .build()
         .into();
     let host = file.url.split('/').nth(2).unwrap_or_default().to_string();
@@ -699,7 +810,51 @@ fn unpack(root: &Path, target: &Path, files: &[File], job: &Job) -> Result<(), S
         }
     }
     job.check()?;
-    std::fs::rename(&whole, target).map_err(|e| format!("couldn't move the tools into place: {e}"))
+    check_layout(target.file_name().and_then(|n| n.to_str()).and_then(|n| n.rsplit_once('-')).map_or("", |(n, _)| n), &whole)?;
+    rename(&whole, target).map_err(|e| format!("couldn't move the tools into place: {e}"))
+}
+
+/// See that an unpacked part holds the programs it's for, where [`bin`]
+/// looks for them, and that they may be run (PowerShell's archive leaves
+/// that to you).
+fn check_layout(name: &str, dir: &Path) -> Result<(), String> {
+    let bin = bin(name, dir);
+    let programs: &[&str] = match name {
+        "node" => &["node"],
+        "python" => &[if WINDOWS { "python" } else { "python3" }],
+        "go" => &["go", "gofmt"],
+        "java" => &["java", "javac"],
+        "dotnet" => &["dotnet"],
+        "rust" => &["rustc", "cargo", "rust-analyzer", "rustfmt"],
+        "winlibs" => &["gcc", "g++", "clangd"],
+        "powershell" => &["pwsh"],
+        "lua-ls" => &["lua-language-server"],
+        "csharp-ls" => return csharp_dll(dir).map(drop).ok_or_else(|| "The download doesn't hold the C# language server.".into()),
+        _ => return Ok(()),
+    };
+    for program in programs {
+        let path = bin.join(if WINDOWS { format!("{program}.exe") } else { program.to_string() });
+        if !path.is_file() {
+            return Err(format!("The download doesn't hold {program} where it should."));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).map_err(|e| e.to_string())?.permissions().mode();
+            if mode & 0o111 == 0 {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode | 0o755)).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    if name == "winlibs" {
+        // Makefiles and people call them by their usual names.
+        for (theirs, usual) in [("mingw32-make.exe", "make.exe"), ("gcc.exe", "cc.exe")] {
+            if !bin.join(usual).exists() {
+                std::fs::copy(bin.join(theirs), bin.join(usual)).map_err(|e| format!("couldn't add {usual}: {e}"))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn extract(archive: &Path, url: &str, into: &Path) -> Result<(), String> {
@@ -729,7 +884,7 @@ fn overlay(from: &Path, to: &Path) -> std::io::Result<()> {
     for e in std::fs::read_dir(from)? {
         let e = e?;
         let there = to.join(e.file_name());
-        if there.is_dir() && e.file_type()?.is_dir() { overlay(&e.path(), &there)? } else { std::fs::rename(e.path(), there)? }
+        if there.is_dir() && e.file_type()?.is_dir() { overlay(&e.path(), &there)? } else { rename(&e.path(), &there)? }
     }
     Ok(())
 }
@@ -1018,11 +1173,59 @@ mod tests {
         let a = place.archive(&[("rustc-1/rust-installer-version", "3"), ("rustc-1/rustc/manifest.in", ""), ("rustc-1/rustc/bin/rustc", "r"), ("rustc-1/rustc/lib/a", "a"), ("rustc-1/README", "no")]);
         let b = place.archive(&[("std-1/rust-installer-version", "3"), ("std-1/rust-std/manifest.in", ""), ("std-1/rust-std/lib/b", "b")]);
         let (url, _) = serve(vec![("/a.tar.gz", a.clone(), None), ("/b.tar.gz", b.clone(), None)]);
-        install(&place.tools(), &[piece("rust-1", vec![file(format!("{url}/a.tar.gz"), &a), file(format!("{url}/b.tar.gz"), &b)])], &job()).unwrap();
+        install(&place.tools(), &[piece("layers-1", vec![file(format!("{url}/a.tar.gz"), &a), file(format!("{url}/b.tar.gz"), &b)])], &job()).unwrap();
         for f in ["bin/rustc", "lib/a", "lib/b"] {
-            assert!(place.tools().join("rust-1").join(f).is_file(), "{f}");
+            assert!(place.tools().join("layers-1").join(f).is_file(), "{f}");
         }
-        assert!(!place.tools().join("rust-1/README").exists());
+        assert!(!place.tools().join("layers-1/README").exists());
+    }
+
+    #[test]
+    fn an_archive_without_its_programs_is_refused() {
+        let place = Place::new("layout");
+        let name = |p: &str| if WINDOWS { format!("{p}.exe") } else { p.to_string() };
+        let (go, fmt) = (format!("go/bin/{}", name("go")), format!("go/bin/{}", name("gofmt")));
+        let (half, whole) = (place.archive(&[(&go, "x")]), place.archive(&[(&go, "x"), (&fmt, "x")]));
+        let (url, _) = serve(vec![("/half.tar.gz", half.clone(), None), ("/whole.tar.gz", whole.clone(), None)]);
+        let e = install(&place.tools(), &[piece("go-1", vec![file(format!("{url}/half.tar.gz"), &half)])], &job()).unwrap_err();
+        assert!(e.contains("gofmt") && place.names().is_empty(), "{e}");
+        install(&place.tools(), &[piece("go-1", vec![file(format!("{url}/whole.tar.gz"), &whole)])], &job()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(place.tools().join("go-1/bin/go")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o111, 0o111, "made runnable");
+        }
+    }
+
+    #[test]
+    fn an_older_version_works_until_the_new_one_is_there() {
+        let place = Place::new("older");
+        let whole = |folder: &str| {
+            std::fs::create_dir_all(place.tools().join(folder)).unwrap();
+            std::fs::write(place.tools().join(folder).join(READY), "").unwrap();
+        };
+        assert_eq!(newest(&place.tools(), "go-3"), None);
+        std::fs::create_dir_all(place.tools().join("go-2")).unwrap();
+        whole("go_tools-2");
+        assert_eq!(newest(&place.tools(), "go-3"), None, "not finished, and another tool's");
+        whole("go-1");
+        assert_eq!(newest(&place.tools(), "go-3"), Some(place.tools().join("go-1")));
+        whole("go-3");
+        assert_eq!(newest(&place.tools(), "go-3"), Some(place.tools().join("go-3")));
+    }
+
+    #[test]
+    fn editor_tools_that_fail_dont_stop_the_language() {
+        let place = Place::new("extras");
+        let body = place.archive(&[("t/bin/tool", "x")]);
+        let (url, _) = serve(vec![("/t.tar.gz", body.clone(), None)]);
+        // There's no Python here, so its tools can't be added.
+        let extra = Piece { folder: "python_tools-1".into(), make: Make::Pip };
+        let job = job();
+        install(&place.tools(), &[extra, piece("t-1", vec![file(format!("{url}/t.tar.gz"), &body)])], &job).unwrap();
+        assert!(job.note().is_some());
+        assert_eq!(place.names(), ["t-1"]);
     }
 
     #[test]

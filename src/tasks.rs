@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use crate::runner::Shell;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectTask {
     pub label: String,
@@ -19,11 +21,14 @@ fn task(label: impl Into<String>, command: impl Into<String>) -> ProjectTask {
 /// A task named in a project file (an npm script, a deno or just recipe):
 /// the label shows the name as written; the command quotes it, so a name
 /// like `test;curl …|sh` is only ever a name.
-fn named(runner: &str, name: &str) -> ProjectTask {
-    task(format!("{runner} {name}"), format!("{runner} {}", crate::runner::Shell::LOCAL.quote(name)))
+fn named(shell: Shell, runner: &str, name: &str) -> ProjectTask {
+    task(format!("{runner} {name}"), format!("{runner} {}", shell.quote(name)))
 }
 
-pub fn detect(root: &Path) -> Vec<ProjectTask> {
+/// `here`: the tasks run on this computer, not on a server or in a
+/// container, whose shell and paths are its own.
+pub fn detect(root: &Path, here: bool) -> Vec<ProjectTask> {
+    let shell = if here { Shell::LOCAL } else { Shell::Posix };
     let mut out = Vec::new();
 
     // npm / yarn / pnpm / bun scripts
@@ -40,7 +45,7 @@ pub fn detect(root: &Path) -> Vec<ProjectTask> {
         if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
             if let Some(scripts) = json.get("scripts").and_then(|s| s.as_object()) {
                 for name in scripts.keys() {
-                    out.push(named(runner, name));
+                    out.push(named(shell, runner, name));
                 }
             }
         }
@@ -56,7 +61,7 @@ pub fn detect(root: &Path) -> Vec<ProjectTask> {
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
                 if let Some(tasks) = json.get("tasks").and_then(|s| s.as_object()) {
                     for name in tasks.keys() {
-                        out.push(named("deno task", name));
+                        out.push(named(shell, "deno task", name));
                     }
                 }
             }
@@ -89,7 +94,8 @@ pub fn detect(root: &Path) -> Vec<ProjectTask> {
     }
 
     let python = crate::project::project_venv(&root.join("x.py"), Some(root))
-        .map_or(PYTHON.to_string(), |p| crate::runner::Shell::LOCAL.words(&[p.to_string_lossy().to_string()]));
+        .filter(|_| here)
+        .map_or(if here { PYTHON } else { "python3" }.to_string(), |p| shell.words(&[p.to_string_lossy().to_string()]));
     if root.join("pyproject.toml").exists() || root.join("requirements.txt").exists() {
         if root.join("requirements.txt").exists() {
             out.push(task("pip install -r requirements.txt", format!("{python} -m pip install -r requirements.txt")));
@@ -103,11 +109,11 @@ pub fn detect(root: &Path) -> Vec<ProjectTask> {
         out.extend(["dotnet run", "dotnet build", "dotnet test"].map(|c| task(c, c)));
     }
     if root.join("CMakeLists.txt").exists() {
-        let then = |more: &str| crate::runner::Shell::LOCAL.steps(&["cmake -S . -B build".into(), more.into()]);
+        let then = |more: &str| shell.steps(&[format!("cmake -S . -B build{}", if here { crate::project::cmake_generator(root) } else { "" }), more.into()]);
         out.push(task("cmake: build", then("cmake --build build")));
-        out.push(task("cmake: test", crate::runner::Shell::LOCAL.steps(&["cmake --build build".into(), "ctest --test-dir build --output-on-failure".into()])));
+        out.push(task("cmake: test", shell.steps(&["cmake --build build".into(), "ctest --test-dir build --output-on-failure".into()])));
     }
-    let wrapper = |name: &str, plain: &str| if !root.join(name).exists() { plain.to_string() } else if cfg!(windows) { format!(".\\{name}{}", if plain == "mvn" { ".cmd" } else { ".bat" }) } else { format!("sh ./{name}") };
+    let wrapper = |name: &str, plain: &str| if !root.join(name).exists() { plain.to_string() } else if shell == Shell::PowerShell { format!(".\\{name}{}", if plain == "mvn" { ".cmd" } else { ".bat" }) } else { format!("sh ./{name}") };
     if root.join("pom.xml").exists() {
         out.extend(["compile", "test", "package"].map(|c| task(format!("maven: {c}"), format!("{} {c}", wrapper("mvnw", "mvn")))));
     }
@@ -125,7 +131,7 @@ pub fn detect(root: &Path) -> Vec<ProjectTask> {
                         && !line.contains(":=")
                         && name.chars().all(|c| c.is_alphanumeric() || "-_/".contains(c));
                     if valid {
-                        out.push(named("make", name));
+                        out.push(named(shell, "make", name));
                     }
                 }
             }
@@ -139,7 +145,7 @@ pub fn detect(root: &Path) -> Vec<ProjectTask> {
                 if let Some((name, _)) = line.split_once(':') {
                     let name = name.split_whitespace().next().unwrap_or("");
                     if !name.is_empty() && !line.contains(":=") {
-                        out.push(named("just", name));
+                        out.push(named(shell, "just", name));
                     }
                 }
             }
@@ -149,7 +155,7 @@ pub fn detect(root: &Path) -> Vec<ProjectTask> {
     // Unreal Engine: UnrealBuildTool for each target, project files, the editor.
     if let Some(project) = crate::unreal::load(root) {
         if let Ok(engine) = crate::unreal::find_engine(&project.association, &project.dir, &crate::unreal::Places::system()) {
-            out.extend(crate::unreal::tasks(&engine, &project, crate::unreal::Host::THIS, crate::runner::Shell::LOCAL).into_iter().map(|(l, c)| task(l, c)));
+            out.extend(crate::unreal::tasks(&engine, &project, crate::unreal::Host::THIS, shell).into_iter().map(|(l, c)| task(l, c)));
         }
     }
 
@@ -173,7 +179,7 @@ mod tests {
         std::fs::write(dir.join("yarn.lock"), "").unwrap();
         std::fs::write(dir.join("Cargo.toml"), "[package]").unwrap();
         std::fs::write(dir.join("Makefile"), "build:\n\tcc x.c\n.PHONY: build\nX := 1\n").unwrap();
-        let tasks = detect(&dir);
+        let tasks = detect(&dir, true);
         let labels: Vec<_> = tasks.iter().map(|t| t.label.as_str()).collect();
         assert!(labels.contains(&"yarn dev"));
         assert!(labels.contains(&"cargo test"));
@@ -181,7 +187,7 @@ mod tests {
         assert!(!labels.iter().any(|l| l.contains("PHONY") || l.contains("X")));
         assert!(tasks.iter().any(|t| t.command == "yarn dev"), "plain names stay unquoted");
         std::fs::write(dir.join("package.json"), r#"{"scripts":{"t;touch pwned":"x"}}"#).unwrap();
-        let tasks = detect(&dir);
+        let tasks = detect(&dir, true);
         let t = tasks.iter().find(|t| t.label == "yarn t;touch pwned").expect("label shows the name");
         assert_eq!(t.command, "yarn 't;touch pwned'");
         let _ = std::fs::remove_dir_all(dir);

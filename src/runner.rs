@@ -843,6 +843,7 @@ pub fn install_hint(tool: &str) -> Option<&'static str> {
     let (windows, mac, linux) = match tool {
         "python3" | "python" => (WINGET_PYTHON, "xcode-select --install", "sudo apt install python3 python3-venv"),
         "node" | "npm" | "npx" => (WINGET_NODE, "brew install node", "sudo apt install nodejs npm"),
+        "python3-venv" => ("", "", "sudo apt install python3-venv"),
         "pnpm" => ("npm.cmd install --global pnpm", "brew install pnpm", "npm install --global --prefix ~/.local pnpm"),
         "yarn" => ("npm.cmd install --global yarn", "brew install yarn", "npm install --global --prefix ~/.local yarn"),
         "bun" => ("winget install -e --id Oven-sh.Bun", "brew install oven-sh/bun/bun", ""),

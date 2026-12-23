@@ -44,19 +44,45 @@ fn registry_path(machine: bool) -> Option<String> {
     Some(text.trim_end_matches('\0').to_string())
 }
 
-/// `path` with the folders of the languages QStar set up. Your own tools come
-/// first; only the stand-ins that offer to install something come after.
+/// `path` with the folders of the languages QStar set up, at the end: your
+/// own tools always win. Only one that a stand-in would hide (macOS's
+/// `python3` without Apple's tools, Windows' Store shortcuts) goes before it.
 fn with_kits(path: String) -> String {
-    let kits: Vec<String> = crate::kits::folders().iter().map(|p| p.to_string_lossy().to_string()).collect();
-    if kits.is_empty() { path } else { put_before_stand_ins(&path, &kits) }
+    let kits = crate::kits::folders();
+    if kits.is_empty() {
+        return path;
+    }
+    let real = |bin: &str| candidates_in(&path, bin).into_iter().any(|p| p.is_file() && !is_apple_stand_in(&p) && !(cfg!(windows) && crate::runner::is_store_python_stub(&p)));
+    let kits: Vec<(String, bool)> = kits
+        .into_iter()
+        .map(|(name, dir)| {
+            let hidden = match name {
+                "python" if cfg!(windows) => !real("python"),
+                "python" => MAC && !real("python3"),
+                // Apple's /usr/bin/java only starts an installed JDK.
+                "java" => MAC && !mac_has_java() && !candidates_in(&path, "java").iter().any(|p| p.is_file() && !p.starts_with("/usr/bin")),
+                _ => false,
+            };
+            (dir.to_string_lossy().to_string(), hidden)
+        })
+        .collect();
+    add_kits(&path, &kits)
 }
 
-fn put_before_stand_ins(path: &str, kits: &[String]) -> String {
+/// Whether a JDK is installed where Apple's `java` looks.
+fn mac_has_java() -> bool {
+    let holds = |dir: std::path::PathBuf| std::fs::read_dir(dir.join("Library/Java/JavaVirtualMachines")).is_ok_and(|mut d| d.any(|e| e.is_ok_and(|e| e.path().join("Contents/Home").is_dir())));
+    holds("/".into()) || dirs::home_dir().is_some_and(holds)
+}
+
+/// `kits` (each with whether a stand-in would hide it) added to `path`.
+fn add_kits(path: &str, kits: &[(String, bool)]) -> String {
     let separator = if cfg!(windows) { ";" } else { ":" };
     let stand_ins = |dir: &str| if cfg!(windows) { dir.trim_end_matches('\\').to_ascii_lowercase().ends_with("microsoft\\windowsapps") } else { MAC && dir == "/usr/bin" };
-    let mut dirs: Vec<&str> = path.split(separator).filter(|d| !kits.iter().any(|k| k == d)).collect();
+    let mut dirs: Vec<&str> = path.split(separator).filter(|d| !kits.iter().any(|(k, _)| k == d)).collect();
     let at = dirs.iter().position(|d| stand_ins(d)).unwrap_or(dirs.len());
-    dirs.splice(at..at, kits.iter().map(String::as_str));
+    dirs.splice(at..at, kits.iter().filter(|(_, hidden)| *hidden).map(|(k, _)| k.as_str()));
+    dirs.extend(kits.iter().filter(|(_, hidden)| !hidden).map(|(k, _)| k.as_str()));
     dirs.join(separator)
 }
 
@@ -104,10 +130,13 @@ pub fn apple_tools() -> bool {
 }
 
 /// Look for tools afresh from now on: one may have just been installed.
+/// Asks the login shell, which can take a second or more, so never call this
+/// on the thread that draws. Until it answers, others keep the old PATH.
 pub fn forget_tools() {
     #[cfg(not(windows))]
-    if let Ok(mut path) = SHELL_PATH.lock() {
-        *path = None;
+    {
+        let fresh = shell_path();
+        *SHELL_PATH.lock().unwrap_or_else(|e| e.into_inner()) = Some(fresh);
     }
     crate::formatter::forget_tools();
     crate::lsp::forget_servers();
@@ -116,12 +145,16 @@ pub fn forget_tools() {
 /// Where `bin` would be on `login_path()`: each folder in turn, and on
 /// Windows also as `bin.exe`, `bin.cmd` and `bin.bat`.
 pub fn path_candidates(bin: &str) -> Vec<std::path::PathBuf> {
+    candidates_in(&login_path(), bin)
+}
+
+fn candidates_in(path: &str, bin: &str) -> Vec<std::path::PathBuf> {
     let names: Vec<String> = if cfg!(windows) && std::path::Path::new(bin).extension().is_none() {
         ["exe", "cmd", "bat"].iter().map(|e| format!("{bin}.{e}")).chain(std::iter::once(bin.to_string())).collect()
     } else {
         vec![bin.to_string()]
     };
-    std::env::split_paths(&login_path())
+    std::env::split_paths(path)
         .flat_map(|dir| names.iter().map(move |n| dir.join(n)).collect::<Vec<_>>())
         .collect()
 }
@@ -364,17 +397,17 @@ mod tests {
     }
 
     #[test]
-    fn kits_come_after_your_tools_and_before_stand_ins() {
-        let kits = ["/k/node/bin".to_string(), "/k/go/bin".to_string()];
+    fn kits_come_after_your_tools_unless_a_stand_in_hides_them() {
+        let kits = [("/k/python/bin".to_string(), true), ("/k/go/bin".to_string(), false)];
         if cfg!(windows) {
             let path = r"C:\nodejs;C:\Users\me\AppData\Local\Microsoft\WindowsApps;C:\x";
-            assert_eq!(super::put_before_stand_ins(path, &kits), r"C:\nodejs;/k/node/bin;/k/go/bin;C:\Users\me\AppData\Local\Microsoft\WindowsApps;C:\x");
+            assert_eq!(super::add_kits(path, &kits), r"C:\nodejs;/k/python/bin;C:\Users\me\AppData\Local\Microsoft\WindowsApps;C:\x;/k/go/bin");
             return;
         }
-        let path = "/opt/homebrew/bin:/usr/bin:/k/go/bin:/bin";
-        let want = if super::MAC { "/opt/homebrew/bin:/k/node/bin:/k/go/bin:/usr/bin:/bin" } else { "/opt/homebrew/bin:/usr/bin:/bin:/k/node/bin:/k/go/bin" };
-        assert_eq!(super::put_before_stand_ins(path, &kits), want);
-        assert_eq!(super::put_before_stand_ins(want, &kits), want, "twice is the same as once");
+        let path = "/opt/homebrew/bin:/usr/bin:/k/go/bin:/usr/local/go/bin";
+        let want = if super::MAC { "/opt/homebrew/bin:/k/python/bin:/usr/bin:/usr/local/go/bin:/k/go/bin" } else { "/opt/homebrew/bin:/usr/bin:/usr/local/go/bin:/k/python/bin:/k/go/bin" };
+        assert_eq!(super::add_kits(path, &kits), want);
+        assert_eq!(super::add_kits(want, &kits), want, "twice is the same as once");
     }
 
     use super::is_web_link;

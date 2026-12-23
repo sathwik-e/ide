@@ -166,34 +166,34 @@
    }
   },
   "csharp-ls": {
-   "version": "0.30.0",
+   "version": "0.28.0",
    "files": {
     "macos-aarch64": [
      {
-      "url": "https://api.nuget.org/v3-flatcontainer/csharp-ls/0.30.0/csharp-ls.0.30.0.nupkg",
-      "sha512": "5b1709b965fa09c6a9cb322cac2b4df097b3b8369e859b02379df3e84230f21d1be839574eea27901d544642dff1d96e816ceaa7a085c8eb18a8873f05c18c5f",
-      "size": 22339748
+      "url": "https://api.nuget.org/v3-flatcontainer/csharp-ls/0.28.0/csharp-ls.0.28.0.nupkg",
+      "sha512": "a138b9c8f9de9dd6343e9b0d0c8f4d51637bba7e38606b7c2b08b1d91e8eefa39f12123057f6625f425812b4361e52841bd2856704ec127ff50144ce05170a99",
+      "size": 21643814
      }
     ],
     "macos-x86_64": [
      {
-      "url": "https://api.nuget.org/v3-flatcontainer/csharp-ls/0.30.0/csharp-ls.0.30.0.nupkg",
-      "sha512": "5b1709b965fa09c6a9cb322cac2b4df097b3b8369e859b02379df3e84230f21d1be839574eea27901d544642dff1d96e816ceaa7a085c8eb18a8873f05c18c5f",
-      "size": 22339748
+      "url": "https://api.nuget.org/v3-flatcontainer/csharp-ls/0.28.0/csharp-ls.0.28.0.nupkg",
+      "sha512": "a138b9c8f9de9dd6343e9b0d0c8f4d51637bba7e38606b7c2b08b1d91e8eefa39f12123057f6625f425812b4361e52841bd2856704ec127ff50144ce05170a99",
+      "size": 21643814
      }
     ],
     "linux-x86_64": [
      {
-      "url": "https://api.nuget.org/v3-flatcontainer/csharp-ls/0.30.0/csharp-ls.0.30.0.nupkg",
-      "sha512": "5b1709b965fa09c6a9cb322cac2b4df097b3b8369e859b02379df3e84230f21d1be839574eea27901d544642dff1d96e816ceaa7a085c8eb18a8873f05c18c5f",
-      "size": 22339748
+      "url": "https://api.nuget.org/v3-flatcontainer/csharp-ls/0.28.0/csharp-ls.0.28.0.nupkg",
+      "sha512": "a138b9c8f9de9dd6343e9b0d0c8f4d51637bba7e38606b7c2b08b1d91e8eefa39f12123057f6625f425812b4361e52841bd2856704ec127ff50144ce05170a99",
+      "size": 21643814
      }
     ],
     "windows-x86_64": [
      {
-      "url": "https://api.nuget.org/v3-flatcontainer/csharp-ls/0.30.0/csharp-ls.0.30.0.nupkg",
-      "sha512": "5b1709b965fa09c6a9cb322cac2b4df097b3b8369e859b02379df3e84230f21d1be839574eea27901d544642dff1d96e816ceaa7a085c8eb18a8873f05c18c5f",
-      "size": 22339748
+      "url": "https://api.nuget.org/v3-flatcontainer/csharp-ls/0.28.0/csharp-ls.0.28.0.nupkg",
+      "sha512": "a138b9c8f9de9dd6343e9b0d0c8f4d51637bba7e38606b7c2b08b1d91e8eefa39f12123057f6625f425812b4361e52841bd2856704ec127ff50144ce05170a99",
+      "size": 21643814
      }
     ]
    }
@@ -436,7 +436,7 @@
   }
  },
  "packages": {
-  "npm": 35870484,
+  "npm": 38424189,
   "pip": 83548195
  },
  "go": {

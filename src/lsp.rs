@@ -361,6 +361,7 @@ impl LspClient {
             .args(extra_args)
             .current_dir(root)
             .env("PATH", crate::util::login_path())
+            .envs(crate::kits::env())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());

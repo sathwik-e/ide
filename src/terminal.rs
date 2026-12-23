@@ -130,21 +130,36 @@ impl EventEmitter<TerminalEvent> for TerminalView {}
 #[cfg(unix)]
 const KIT_PATH: &str = "QSTAR_TOOLS_PATH";
 
-/// How to start `shell` so that it finds the languages QStar set up: a login
-/// shell as always, which then becomes the interactive one. None when there
-/// are none, or for a shell this isn't known to work with.
+/// How to start `shell` so that it finds the languages QStar set up, with
+/// all your start-up files read as always: PATH is put right after them.
+/// None when there are none, or for a shell this isn't known to work with.
 #[cfg(unix)]
 fn with_kits(shell: &str) -> Option<(Vec<String>, String)> {
     if crate::kits::folders().is_empty() {
         return None;
     }
     let quoted = crate::runner::shell_quote(shell);
-    let script = match std::path::Path::new(shell).file_name()?.to_str()? {
-        "zsh" | "bash" => format!("export PATH=\"${KIT_PATH}\"; unset {KIT_PATH}; exec {quoted} -i"),
-        "fish" => format!("set -gx PATH (string split : -- ${KIT_PATH}); set -e {KIT_PATH}; exec {quoted} -i"),
+    let through_login = |script: String| vec!["-l".to_string(), "-c".to_string(), script];
+    let args = match std::path::Path::new(shell).file_name()?.to_str()? {
+        // A login shell that becomes the interactive one, which reads .zshrc.
+        "zsh" => through_login(format!("export PATH=\"${KIT_PATH}\"; unset {KIT_PATH}; exec {quoted} -i")),
+        "fish" => through_login(format!("set -gx PATH (string split : -- ${KIT_PATH}); set -e {KIT_PATH}; exec {quoted} -i")),
+        // Bash reads .bash_profile only as a login shell and .bashrc only as
+        // another one: this file stands for the login's.
+        "bash" => {
+            let file = crate::kits::root().join("bashrc");
+            let text = format!(
+                "[ -r /etc/profile ] && . /etc/profile\nfor f in ~/.bash_profile ~/.bash_login ~/.profile; do\n  if [ -r \"$f\" ]; then . \"$f\"; break; fi\ndone\nunset f\nexport PATH=\"${KIT_PATH}\"\nunset {KIT_PATH}\n"
+            );
+            if std::fs::read_to_string(&file).is_ok_and(|t| t == text) || std::fs::write(&file, text).is_ok() {
+                vec!["--rcfile".to_string(), file.to_string_lossy().to_string(), "-i".to_string()]
+            } else {
+                return None;
+            }
+        }
         _ => return None,
     };
-    Some((vec!["-l".into(), "-c".into(), script], crate::util::login_path()))
+    Some((args, crate::util::login_path()))
 }
 
 
@@ -191,6 +206,7 @@ impl TerminalView {
         // What was installed since QStar started works in a new terminal.
         #[cfg(windows)]
         env.insert("PATH".to_string(), crate::util::login_path());
+        env.extend(crate::kits::env().into_iter().map(|(name, value)| (name.to_string(), value.to_string_lossy().to_string())));
         env.insert("TERM".to_string(), "xterm-256color".to_string());
         env.insert("COLORTERM".to_string(), "truecolor".to_string());
         env.insert("TERM_PROGRAM".to_string(), "qstar".to_string());

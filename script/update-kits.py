@@ -11,7 +11,8 @@ import concurrent.futures, hashlib, json, os, re, shutil, subprocess, tempfile, 
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "kits")
 SYSTEMS = ["macos-aarch64", "macos-x86_64", "linux-x86_64", "windows-x86_64"]
-NPM = ["@vtsls/language-server", "vscode-langservers-extracted", "bash-language-server", "yaml-language-server", "svelte-language-server", "prettier", "tsx"]
+NPM = ["@vtsls/language-server", "vscode-langservers-extracted", "bash-language-server", "yaml-language-server", "svelte-language-server", "prettier", "tsx", "pnpm", "yarn"]
+DOTNET = "10.0"
 PIP = ["basedpyright", "nodejs-wheel-binaries", "ruff", "debugpy"]
 
 
@@ -87,16 +88,21 @@ def java():
 
 
 def dotnet():
-    sdk = js("https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json")["releases"][0]["sdk"]
+    sdk = js("https://builds.dotnet.microsoft.com/dotnet/release-metadata/%s/releases.json" % DOTNET)["releases"][0]["sdk"]
     files = {f["name"]: f for f in sdk["files"]}
     names = ["dotnet-sdk-osx-arm64.tar.gz", "dotnet-sdk-osx-x64.tar.gz", "dotnet-sdk-linux-x64.tar.gz", "dotnet-sdk-win-x64.zip"]
     return sdk["version"], pick(names, lambda n: [{"url": files[n]["url"], "sha512": files[n]["hash"].lower(), "size": get(files[n]["url"], "HEAD")}])
 
 
 def csharp_ls():
-    version = js("https://api.nuget.org/v3-flatcontainer/csharp-ls/index.json")["versions"][-1]
+    # The newest that runs on the SDK above: later ones need a later .NET.
+    for version in reversed(js("https://api.nuget.org/v3-flatcontainer/csharp-ls/index.json")["versions"]):
+        entry = js(js(f"https://api.nuget.org/v3/registration5-semver1/csharp-ls/{version}.json")["catalogEntry"])
+        if any(p["fullName"].startswith(f"tools/net{DOTNET}/") for p in entry["packageEntries"]):
+            break
+    else:
+        raise SystemExit(f"no csharp-ls for .NET {DOTNET}")
     url = f"https://api.nuget.org/v3-flatcontainer/csharp-ls/{version}/csharp-ls.{version}.nupkg"
-    entry = js(js(f"https://api.nuget.org/v3/registration5-semver1/csharp-ls/{version}.json")["catalogEntry"])
     assert entry["packageHashAlgorithm"] == "SHA512"
     import base64
     f = {"url": url, "sha512": base64.b64decode(entry["packageHash"]).hex(), "size": entry["packageSize"]}

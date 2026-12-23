@@ -300,6 +300,30 @@ fn rust_init_commands() -> Vec<String> {
 }
 
 /// Cargo flags that build the target `file` belongs to.
+/// The name of the program in `src/main.rs`, when the package has others
+/// too and cargo would ask which one.
+fn main_program(package: &Path) -> Option<String> {
+    let manifest = std::fs::read_to_string(package.join("Cargo.toml")).ok()?;
+    // Each table's header with its plain `key = "text"` lines.
+    let mut tables: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            tables.push((line.split('#').next().unwrap_or("").trim(), Vec::new()));
+        } else if let (Some((_, keys)), Some((key, value))) = (tables.last_mut(), line.split_once('='))
+            && let Some(text) = value.trim().strip_prefix(['"', '\'']).and_then(|v| v.split(['"', '\'']).next())
+        {
+            keys.push((key.trim(), text));
+        }
+    }
+    let get = |keys: &[(&str, &str)], name: &str| keys.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string());
+    let bins: Vec<_> = tables.iter().filter(|(t, _)| *t == "[[bin]]").collect();
+    if bins.is_empty() && !package.join("src/bin").is_dir() {
+        return None;
+    }
+    let named = bins.iter().find(|(_, keys)| get(keys, "path").as_deref() == Some("src/main.rs")).and_then(|(_, keys)| get(keys, "name"));
+    named.or_else(|| tables.iter().find(|(t, _)| *t == "[package]").and_then(|(_, keys)| get(keys, "name")))
+}
+
 pub fn cargo_target_args(package: &Path, file: &Path) -> Vec<String> {
     let Ok(rel) = file.strip_prefix(package) else { return Vec::new() };
     let parts: Vec<String> = rel.iter().map(|p| p.to_string_lossy().to_string()).collect();
@@ -307,8 +331,10 @@ pub fn cargo_target_args(package: &Path, file: &Path) -> Vec<String> {
     match parts.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["src", "bin", name] => vec!["--bin".into(), stem(name)],
         ["src", "bin", dir, "main.rs"] => vec!["--bin".into(), dir.to_string()],
+        ["src", "bin", dir, _, ..] if package.join("src/bin").join(dir).join("main.rs").is_file() => vec!["--bin".into(), dir.to_string()],
         ["examples", name] => vec!["--example".into(), stem(name)],
         ["examples", dir, "main.rs"] => vec!["--example".into(), dir.to_string()],
+        ["src", ..] if package.join("src/main.rs").is_file() => main_program(package).map_or_else(Vec::new, |name| vec!["--bin".into(), name]),
         _ => Vec::new(),
     }
 }
@@ -494,6 +520,10 @@ pub fn plan(file: &Path, language: &str, root: Option<&Path>) -> Result<Plan, Mi
                 "Install it from go.dev or with Homebrew (brew install go)."
             };
             find_tool("go").ok_or(Missing::Tool("Go", go_hint))?;
+            if cfg!(target_os = "macos") && !crate::util::apple_tools() {
+                // Delve starts programs through Apple's debugserver.
+                return Err(Missing::Tool("clang", "Debugging Go on a Mac needs Apple's command line tools (xcode-select --install)."));
+            }
             let dlv = dlv().ok_or(Missing::Delve)?;
             // In a module, debug the file's package; otherwise the file alone.
             let module = find_up(file, "go.mod", None);
@@ -801,6 +831,7 @@ pub fn run_build(build: &Build, log: &smol::channel::Sender<String>) -> Result<P
         .args(&build.args)
         .current_dir(&build.cwd)
         .env("PATH", crate::util::login_path())
+        .envs(crate::kits::env())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
