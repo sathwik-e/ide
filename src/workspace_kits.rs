@@ -17,6 +17,12 @@ pub(super) struct Waiting {
     then: Then,
 }
 
+impl Waiting {
+    fn still_fits(&self, ws: &Workspace, cx: &App) -> bool {
+        self.root == ws.root(cx) && self.remote == ws.remote_shell_line()
+    }
+}
+
 impl Workspace {
     /// Ask to set `kit` up, saying what is downloaded and from where. When
     /// it's done, `then` goes on with what needed it.
@@ -109,7 +115,7 @@ impl Workspace {
                             window.push_notification(Notification::warning(text).title(format!("{} is set up", job.kit.name)).id::<KitNotice>(), cx);
                         }
                         match waiting {
-                            Some(w) if w.root == this.root(cx) && w.remote == this.remote_shell_line() => (w.then)(this, window, cx),
+                            Some(w) if w.still_fits(this, cx) => (w.then)(this, window, cx),
                             Some(w) => {
                                 let text = format!("{} is ready. The project changed meanwhile, so nothing was started.", w.kit.name);
                                 window.push_notification(Notification::info(text).id::<KitNotice>(), cx);
@@ -121,10 +127,15 @@ impl Workspace {
                     Err(e) if e == kits::CANCELLED => {}
                     Err(e) => {
                         let (ws, kit) = (cx.weak_entity(), job.kit);
+                        // Trying again still goes on with what you asked for.
+                        let waiting = Rc::new(std::cell::RefCell::new(waiting));
                         let note = Notification::error(e).title(format!("Couldn't set up {}", kit.name)).id::<KitNotice>().action(move |_, _, _| {
-                            let ws = ws.clone();
+                            let (ws, waiting) = (ws.clone(), waiting.clone());
                             Button::new("kit-again").small().primary().label("Try Again").on_click(move |_, window, cx| {
-                                let _ = ws.update(cx, |this, cx| this.start_kit(kit, None, window, cx));
+                                let _ = ws.update(cx, |this, cx| {
+                                    let then = waiting.borrow_mut().take().filter(|w| w.still_fits(this, cx)).map(|w| w.then);
+                                    this.start_kit(kit, then, window, cx)
+                                });
                             })
                         });
                         window.push_notification(note, cx);
@@ -177,6 +188,87 @@ impl Workspace {
             Languages { workspace, busy: false, removing: None, error: None }
         });
         window.open_dialog(cx, move |dialog, window, _| dialog.title("Languages").w((window.viewport_size().width - px(48.)).min(px(620.))).child(view.clone()));
+    }
+}
+
+impl Workspace {
+    /// `--selftest-kits`: the offer, the list of languages, an update and a
+    /// removal, with made-up folders and no download. Writes
+    /// `$TMPDIR/qstar-kits-report.txt`; with QSTAR_SELFTEST_PAUSE set, stops
+    /// that many seconds at each thing to look at, named in
+    /// `$TMPDIR/qstar-kits-step`.
+    pub(super) fn kits_selftest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("qstar-kits-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("greet.lua");
+        std::fs::write(&file, "local function greet(name)\n  return \"Hello, \" .. name\nend\n\nprint(greet(\"world\"))\n").unwrap();
+        self.set_root(Some(dir.clone()), window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let mut report: Vec<(bool, String)> = Vec::new();
+            async fn until(this: &WeakEntity<Workspace>, cx: &mut AsyncWindowContext, f: impl Fn(&mut Workspace) -> bool) -> bool {
+                let started = Instant::now();
+                while started.elapsed() < Duration::from_secs(10) {
+                    if this.update(cx, |w, _| f(w)).unwrap_or(false) {
+                        return true;
+                    }
+                    smol::Timer::after(Duration::from_millis(50)).await;
+                }
+                false
+            }
+            async fn look(step: &str) {
+                let pause = std::env::var("QSTAR_SELFTEST_PAUSE").ok().and_then(|s| s.parse().ok()).unwrap_or(0.3);
+                smol::Timer::after(Duration::from_millis(600)).await;
+                let _ = std::fs::write(std::env::temp_dir().join("qstar-kits-step"), step);
+                smol::Timer::after(Duration::from_secs_f64(pause)).await;
+            }
+            let lua = kits::for_language("lua").unwrap();
+            let _ = this.update_in(cx, |w, window, cx| w.open_path(file.clone(), window, cx));
+            if lua.installed() || crate::formatter::find_tool("lua-language-server").is_some() {
+                report.push((true, "skipped: Lua is set up on this computer".into()));
+            } else {
+                let offered = until(&this, cx, |w| w.kit_status().is_some_and(|(t, k)| t == "Set Up Lua" && k == Some(lua))).await;
+                report.push((offered, "the status bar offers to set up the language in front".into()));
+                look("status").await;
+                let _ = this.update_in(cx, |w, window, cx| w.offer_kit(lua, Some(Box::new(|_, _, _| {})), window, cx));
+                let open = cx.update(|window, cx| window.has_active_dialog(cx)).unwrap_or(false);
+                report.push((open && kits::running().is_empty(), "it asks first, and nothing is downloaded meanwhile".into()));
+                look("offer").await;
+                let _ = cx.update(|window, cx| window.close_dialog(cx));
+
+                // An older version of it, then the one this QStar brings.
+                let folder = lua.folders().remove(0);
+                let old = folder.with_file_name(format!("{}-0.0.1", folder.file_name().unwrap().to_string_lossy().rsplit_once('-').unwrap().0));
+                std::fs::create_dir_all(old.join("bin")).unwrap();
+                std::fs::write(old.join(".ready"), "").unwrap();
+                report.push((lua.installed() && lua.outdated() && lua.removable(), "an older version counts, with a newer one to get".into()));
+                let _ = this.update_in(cx, |w, window, cx| w.show_languages(window, cx));
+                look("languages").await;
+                std::fs::create_dir_all(folder.join("bin")).unwrap();
+                std::fs::write(folder.join(".ready"), "").unwrap();
+                report.push((lua.installed() && !lua.outdated(), "the newer one replaces it".into()));
+
+                let view = this.update_in(cx, |w, _, cx| { let workspace = cx.weak_entity(); let _ = w; cx.new(|_| Languages { workspace, busy: false, removing: None, error: None }) });
+                if let Ok(view) = view {
+                    let started = Instant::now();
+                    let _ = view.update_in(cx, |v, window, cx| v.remove(lua, window, cx));
+                    report.push((started.elapsed() < Duration::from_millis(100), "removing doesn't hold the window up".into()));
+                    let gone = until(&this, cx, |_| !lua.removable()).await;
+                    let clean = view.update(cx, |v, _| v.error.is_none());
+                    report.push((gone && clean && !old.exists() && !folder.exists(), "removing deletes every version".into()));
+                }
+                look("removed").await;
+                let _ = cx.update(|window, cx| window.close_dialog(cx));
+            }
+            let failed = report.iter().filter(|(ok, _)| !ok).count();
+            let mut out: String = report.iter().map(|(ok, line)| format!("{} {line}\n", if *ok { "PASS" } else { "FAIL" })).collect();
+            out.push_str(&format!("{} passed, {failed} failed\n", report.len() - failed));
+            let _ = std::fs::write(std::env::temp_dir().join("qstar-kits-report.txt"), out);
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = cx.update(|window, cx| window.dispatch_action(Box::new(super::Quit), cx));
+        })
+        .detach();
     }
 }
 
@@ -255,6 +347,7 @@ impl Render for Languages {
                     None if kit.outdated() => format!("Newer version, {} MB", kit.size().div_ceil(1_000_000)),
                     None if installed => "Set up".into(),
                     None if kit.size() == 0 => "Uses the system's tools".into(),
+                    None if kit.yours() => "On this computer".into(),
                     None => format!("{} MB", kit.size().div_ceil(1_000_000)),
                 };
                 h_flex()
@@ -264,20 +357,19 @@ impl Render for Languages {
                     .border_color(theme.border)
                     .child(v_flex().flex_1().min_w_0().child(div().text_sm().child(kit.name)).child(div().text_xs().text_color(theme.muted_foreground).child(kit.about)))
                     .child(div().text_xs().text_color(theme.muted_foreground).child(state))
-                    .child(if let Some(job) = job {
-                        Button::new(SharedString::from(format!("kit-stop-{}", kit.id))).small().label("Cancel").on_click(move |_, _, _| job.cancel()).into_any_element()
+                    .children(if let Some(job) = job {
+                        Some(Button::new(SharedString::from(format!("kit-stop-{}", kit.id))).small().label("Cancel").on_click(move |_, _, _| job.cancel()))
                     } else if !installed || outdated {
-                        Button::new(SharedString::from(format!("kit-add-{}", kit.id)))
+                        Some(Button::new(SharedString::from(format!("kit-add-{}", kit.id)))
                             .small()
                             .label(if outdated { "Update" } else { "Set Up" })
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 // This dialog names the size and source, but
                                 // the question also says what else changes.
                                 let _ = this.workspace.update(cx, |ws, cx| ws.offer_kit(kit, None, window, cx));
-                            }))
-                            .into_any_element()
+                            })))
                     } else {
-                        div().into_any_element()
+                        None
                     })
                     .when(kit.removable(), |d| {
                         d.child(

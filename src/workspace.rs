@@ -1153,6 +1153,10 @@ impl Workspace {
                 this.terms_selftest(window, cx);
                 return;
             }
+            if restore && std::env::args().any(|a| a == "--selftest-kits") {
+                this.kits_selftest(window, cx);
+                return;
+            }
             if restore && std::env::args().any(|a| a == "--selftest-outline") {
                 this.outline_selftest(window, cx);
                 return;

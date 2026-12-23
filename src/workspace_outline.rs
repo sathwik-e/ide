@@ -429,7 +429,8 @@ impl Workspace {
             out.push_str(&format!("{} passed, {failed} failed\n", report.len() - failed));
             let _ = std::fs::write(std::env::temp_dir().join("qstar-outline-report.txt"), out);
             let _ = std::fs::remove_dir_all(&dir);
-            let _ = cx.update(|window, cx| window.dispatch_action(Box::new(super::Quit), cx));
+            // Not the Quit action: it asks about the edited file.
+            let _ = cx.update(|_, cx| cx.quit());
         })
         .detach();
     }

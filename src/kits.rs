@@ -169,7 +169,11 @@ const KITS: &[Kit] = &[
         name: "C and C++",
         languages: &["c", "cpp"],
         tools: &["gcc", "g++", "cc", "c++", "make"],
-        about: "GCC, plus completions, errors and the debugger",
+        about: if cfg!(target_os = "macos") {
+            "Apple's compiler, completions and debugger"
+        } else {
+            "GCC, plus completions, errors and the debugger"
+        },
         source: "winlibs.com on GitHub",
         parts: &["winlibs"],
         needs_c: !WINDOWS,
@@ -314,6 +318,16 @@ impl Kit {
     /// Whether it's there and works, in this version or an earlier one.
     pub fn installed(&self) -> bool {
         self.c_ready() && self.pieces().iter().all(|p| newest(&root(), &p.folder).is_some())
+    }
+
+    /// Whether you have this language's tools yourself.
+    pub fn yours(&self) -> bool {
+        self.tools.first().and_then(|t| crate::formatter::find_tool(t)).is_some_and(|p| !p.starts_with(root()))
+    }
+
+    /// The folders this QStar's versions go in.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        self.pieces().iter().map(|p| root().join(&p.folder)).collect()
     }
 
     /// Whether it's there, but this QStar brings a newer one.
