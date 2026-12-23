@@ -66,6 +66,13 @@ impl Target {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Planned {
+    No,
+    Now,
+    Later,
+}
+
 struct Frames {
     /// The view the layer belongs to. It owns the window's state, which owns
     /// this.
@@ -76,7 +83,9 @@ struct Frames {
     callback: Box<dyn Fn() -> Frame>,
     drawing: Cell<bool>,
     /// The next frame is on its way without the link.
-    planned: Cell<bool>,
+    planned: Cell<Planned>,
+    /// Counts the frames planned, so that one replaced by an earlier one knows.
+    plan: Cell<u64>,
     pace: Rc<RefCell<FramePace>>,
     resting: RefCell<RestingSurfaces>,
     looking_later: Cell<bool>,
@@ -85,20 +94,28 @@ struct Frames {
 impl Frames {
     fn want(self: &Rc<Self>) {
         // A frame being drawn says itself whether another is wanted.
-        if self.drawing.get() || self.planned.get() || self.is_linked() {
+        if self.drawing.get() || self.planned.get() == Planned::Now || self.is_linked() {
             return;
         }
         let next = self.pace.borrow().next(Instant::now(), self.refresh_interval());
+        // Only a key gets ahead of a frame that is already planned.
+        if self.planned.get() == Planned::Later && next != Next::Now {
+            return;
+        }
         let wait = match next {
             Next::Link => return self.set_linked(true),
             Next::Now => None,
             Next::After(wait) => Some(wait),
         };
-        self.planned.set(true);
+        self.planned.set(if wait.is_none() { Planned::Now } else { Planned::Later });
+        let plan = self.plan.get() + 1;
+        self.plan.set(plan);
         let this = Rc::downgrade(self);
         let draw = move || {
-            if let Some(this) = this.upgrade() {
-                this.planned.set(false);
+            if let Some(this) = this.upgrade()
+                && this.plan.get() == plan
+            {
+                this.planned.set(Planned::No);
                 this.draw();
             }
         };
@@ -195,7 +212,7 @@ impl Frames {
 
     /// See [`crate::fast::resting_surfaces`].
     fn look_at_surfaces(self: &Rc<Self>) {
-        if self.is_linked() || self.planned.get() || self.drawing.get() {
+        if self.is_linked() || self.planned.get() != Planned::No || self.drawing.get() {
             self.look_after(REST);
             return;
         }
@@ -266,7 +283,8 @@ impl MetalFrameSource {
             link: RefCell::new(None),
             callback: Box::new(callback),
             drawing: Cell::new(false),
-            planned: Cell::new(false),
+            planned: Cell::new(Planned::No),
+            plan: Cell::new(0),
             pace,
             resting: RefCell::new(RestingSurfaces::new(Instant::now())),
             looking_later: Cell::new(false),

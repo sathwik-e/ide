@@ -36,6 +36,10 @@ pub struct FramePace {
     in_a_row: u32,
     /// When a key was last pressed.
     typed: Option<Instant>,
+    /// No frame has shown what that key did yet.
+    unanswered: bool,
+    /// When the last frame that did so for a key began.
+    answered: Option<Instant>,
 }
 
 impl FramePace {
@@ -44,6 +48,9 @@ impl FramePace {
         let Some(began) = self.last.map(|(began, _)| began).max(self.put_off) else {
             return Next::Now;
         };
+        if self.is_due_for_key(now, refresh) {
+            return Next::Now;
+        }
         if self.in_a_row >= IN_A_ROW && self.follows(now, refresh) && !self.is_typing(now) {
             return Next::Link;
         }
@@ -56,6 +63,19 @@ impl FramePace {
     /// A key was pressed.
     pub fn typed(&mut self, now: Instant) {
         self.typed = Some(now);
+        self.unanswered = true;
+    }
+
+    /// A key doesn't wait because some other change was drawn just before it.
+    /// Only one frame per refresh gets ahead like this, and not one that was
+    /// put off since the key.
+    fn is_due_for_key(&self, now: Instant, refresh: Duration) -> bool {
+        self.unanswered
+            && self.is_typing(now)
+            && self.put_off.is_none_or(|put_off| Some(put_off) < self.typed)
+            && self
+                .answered
+                .is_none_or(|began| now.saturating_duration_since(began) >= refresh)
     }
 
     fn is_typing(&self, now: Instant) -> bool {
@@ -68,6 +88,10 @@ impl FramePace {
         self.in_a_row = if self.follows(began, refresh) { self.in_a_row + 1 } else { 1 };
         self.last = Some((began, ended));
         self.put_off = None;
+        if self.unanswered && self.typed <= Some(began) {
+            self.unanswered = false;
+            self.answered = Some(began);
+        }
     }
 
     /// A frame was drawn outside the frame source, for AppKit during a resize.

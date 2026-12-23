@@ -83,6 +83,33 @@ fn an_animation_moves_to_the_link() {
 }
 
 #[test]
+fn a_key_does_not_wait_for_the_frame_before_it() {
+    let mut w = Window::new();
+    // Something else is drawn, and a key comes 2 ms later.
+    w.drew(0., 1.);
+    assert!(matches!(w.next(2.), Next::After(_)));
+    w.pace.typed(w.start + ms(2.));
+    assert_eq!(w.next(2.5), Next::Now);
+    w.drew(2.5, 1.);
+    // What follows it waits its turn, and so does a second key that soon.
+    assert!(matches!(w.next(4.), Next::After(_)));
+    w.pace.typed(w.start + ms(5.));
+    assert_eq!(w.next(5.), Next::After(REFRESH - ms(2.5)));
+    assert_eq!(w.next(19.5), Next::Now);
+}
+
+#[test]
+fn a_key_that_cannot_be_drawn_yet_asks_once_a_refresh() {
+    let mut w = Window::new();
+    w.drew(0., 1.);
+    w.pace.typed(w.start + ms(2.));
+    assert_eq!(w.next(2.), Next::Now);
+    // No surface is free, or frames are held back to save power.
+    w.nothing(2., true);
+    assert_eq!(w.next(2.), Next::After(REFRESH));
+}
+
+#[test]
 fn frames_that_follow_letters_are_no_animation() {
     // Three or four frames per letter, 50 ms apart: never a pause between them.
     let mut w = Window::new();

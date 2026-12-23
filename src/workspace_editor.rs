@@ -631,13 +631,13 @@ impl Workspace {
                 let at = large.find(after).unwrap() + after.len();
                 set(cx, at..at);
                 wait(100).await;
-                let took = this
-                    .update_in(cx, |w, window, cx| {
-                        let Some(e) = ed(w) else { return Duration::ZERO };
+                let editor = this.update(cx, |w, _| ed(w)).ok().flatten();
+                let took = cx
+                    .update(|window, cx| {
                         let started = Instant::now();
                         if typed == "enter" {
                             window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
-                        } else {
+                        } else if let Some(e) = &editor {
                             e.update(cx, |e, cx| gpui_kit::EntityInputHandler::replace_text_in_range(e, None, typed, window, cx));
                         }
                         started.elapsed()
