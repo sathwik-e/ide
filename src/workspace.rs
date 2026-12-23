@@ -636,6 +636,9 @@ pub struct Workspace {
     demand_frame: Option<(&'static str, std::time::Instant)>,
     cursor_idle: Option<Task<()>>,
     unused_servers: HashMap<&'static str, std::time::Instant>,
+    /// Servers that said their colors (`true`) or type hints changed, and when.
+    server_refreshes: Vec<(std::sync::Weak<lsp::LspClient>, bool, std::time::Instant)>,
+    server_refresh_wait: Option<Task<()>>,
     todo_list: ext_glue::TodoList,
     /// HEAD commit last seen, to refresh git gutters after commits.
     last_head: Option<String>,
@@ -819,6 +822,8 @@ impl Workspace {
                     for id in ids {
                         this.ext_set_completions(id, cx);
                     }
+                    // The path decides whether a file has tests.
+                    this.refresh_crumbs(cx);
                     cx.notify();
                 }
             }),
@@ -875,6 +880,9 @@ impl Workspace {
                     lsp::ServerEvent::ApplyEdit(edit) => this.update_in(cx, |this, window, cx| {
                         this.apply_workspace_edit(&edit, "Quick Fix", window, cx);
                     }),
+                    lsp::ServerEvent::Refresh { client, colors } => {
+                        this.update_in(cx, |this, window, cx| this.ext_server_refresh(client, colors, window, cx))
+                    }
                 };
                 if ok.is_err() {
                     break;
@@ -944,6 +952,8 @@ impl Workspace {
             demand_frame: None,
             cursor_idle: None,
             unused_servers: HashMap::new(),
+            server_refreshes: Vec::new(),
+            server_refresh_wait: None,
             todo_list: ext_glue::TodoList::default(),
             prompt_items: None,
             prompt_answer: None,
@@ -2454,6 +2464,7 @@ impl Workspace {
                             this.buffers[ix].path = Some(path.clone());
                             this.buffers[ix].language = language;
                             this.ext_setup(id, window, cx);
+                            this.refresh_crumbs(cx);
                             this.save_buffer(ix, false, window, cx);
                             this.explorer.update(cx, |e, cx| e.set_active_file(Some(path), cx));
                         }
@@ -4435,7 +4446,7 @@ impl Workspace {
 
     /// Recompute the breadcrumbs' symbols for the active file (on tab switch
     /// and after edits settle).
-    fn refresh_crumbs(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_crumbs(&mut self, cx: &mut Context<Self>) {
         self.crumb_task = None;
         let active = self.active.and_then(|ix| self.buffers.get(ix));
         let Some((b, editor)) = active.filter(|_| Settings::get(cx).breadcrumbs)
@@ -4478,7 +4489,7 @@ impl Workspace {
 
     /// Above the editor: the file's folders (each opens Go to File in that
     /// folder), its name and the symbols around the cursor (Go to Symbol).
-    pub(super) fn render_crumbs(&self, ix: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_crumbs(&self, ix: usize, workspace: &WeakEntity<Self>, cx: &App) -> Option<AnyElement> {
         if !Settings::get(cx).breadcrumbs {
             return None;
         }
@@ -4511,6 +4522,13 @@ impl Workspace {
             ),
             _ => (Vec::new(), None),
         };
+        type Click = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
+        let on_click = |click: Click| {
+            let workspace = workspace.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let _ = workspace.update(cx, |this, cx| click(this, window, cx));
+            }
+        };
         let sep = || gpui_kit::component::Icon::new(IconName::ChevronRight).size(px(11.)).text_color(theme.muted_foreground.opacity(0.5));
         let crumb = |id: SharedString, label: String, strong: bool| {
             div()
@@ -4536,13 +4554,14 @@ impl Workspace {
                 row = row.child(div().px_1().whitespace_nowrap().text_color(theme.muted_foreground).child(name.clone()));
             } else if i < dirs {
                 let folder = parts[..=i].join("/");
-                row = row.child(crumb(SharedString::from(format!("crumb-dir-{i}")), name.clone(), false).on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_palette(&format!("{folder}/"), window, cx)
-                })));
+                let workspace = workspace.clone();
+                row = row.child(crumb(SharedString::from(format!("crumb-dir-{i}")), name.clone(), false).on_click(move |_, window, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.open_palette(&format!("{folder}/"), window, cx));
+                }));
             } else {
                 row = row.child(
                     crumb("crumb-file".into(), name.clone(), around.is_empty())
-                        .on_click(cx.listener(|this, _, window, cx| this.open_palette("@", window, cx))),
+                        .on_click(on_click(|this, window, cx| this.open_palette("@", window, cx))),
                 );
             }
         }
@@ -4551,7 +4570,7 @@ impl Workspace {
             let name = s.name.trim_start_matches('#').trim().to_string();
             row = row.child(sep()).child(
                 crumb(SharedString::from(format!("crumb-sym-{i}")), name, i + 1 == last)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_palette("@", window, cx))),
+                    .on_click(on_click(|this, window, cx| this.open_palette("@", window, cx))),
             );
         }
         if let Some(name) = test {
@@ -4563,7 +4582,7 @@ impl Workspace {
                     .icon(Lucide::Play)
                     .label("Run test")
                     .tooltip(format!("Run {name}  {key}"))
-                    .on_click(cx.listener(|this, _, window, cx| this.run_tests(false, window, cx))),
+                    .on_click(on_click(|this, window, cx| this.run_tests(false, window, cx))),
             );
         }
         Some(row.into_any_element())

@@ -263,6 +263,9 @@ pub enum ServerEvent {
     /// The server asked QStar to change files (`workspace/applyEdit`),
     /// usually while running a quick fix's command.
     ApplyEdit(WorkspaceEdit),
+    /// The server would give other colors (`colors`) or type hints now, say
+    /// because it finished loading the project or another file changed.
+    Refresh { client: std::sync::Weak<LspClient>, colors: bool },
 }
 
 type Pending = Arc<Mutex<HashMap<u64, smol::channel::Sender<Result<Value, String>>>>>;
@@ -437,6 +440,11 @@ impl LspClient {
                                     let sent = edit.is_some_and(|e| events.try_send(ServerEvent::ApplyEdit(e)).is_ok());
                                     json!({ "applied": sent })
                                 }
+                                "workspace/semanticTokens/refresh" | "workspace/inlayHint/refresh" => {
+                                    let colors = method == "workspace/semanticTokens/refresh";
+                                    let _ = events.try_send(ServerEvent::Refresh { client: weak.clone(), colors });
+                                    Value::Null
+                                }
                                 _ => Value::Null,
                             };
                             if let Some(client) = weak.upgrade() {
@@ -476,7 +484,8 @@ impl LspClient {
                         "applyEdit": true,
                         "workspaceEdit": { "documentChanges": true },
                         "symbol": {},
-                        "inlayHint": { "refreshSupport": false },
+                        "inlayHint": { "refreshSupport": true },
+                        "semanticTokens": { "refreshSupport": true },
                         "fileOperations": { "willRename": true, "didRename": true }
                     },
                     "textDocument": {
@@ -753,6 +762,10 @@ impl SemanticTokens {
 }
 
 impl DocumentRangeSemanticTokensProvider for SemanticTokens {
+    fn answers_parts(&self) -> bool {
+        self.range
+    }
+
     fn legend(&self) -> lsp_types::SemanticTokensLegend {
         self.legend.clone()
     }
@@ -1310,8 +1323,11 @@ mod tests {
         let got = smol::block_on(async {
             smol::future::or(
                 async {
-                    while let Ok(ServerEvent::Diagnostics { uri, diagnostics }) = rx.recv().await {
-                        if uri.ends_with("main.c") && !diagnostics.is_empty() {
+                    while let Ok(event) = rx.recv().await {
+                        if let ServerEvent::Diagnostics { uri, diagnostics } = event
+                            && uri.ends_with("main.c")
+                            && !diagnostics.is_empty()
+                        {
                             return Some(diagnostics);
                         }
                     }
@@ -1356,8 +1372,11 @@ mod tests {
         let diagnostics = smol::block_on(async {
             smol::future::or(
                 async {
-                    while let Ok(ServerEvent::Diagnostics { uri, diagnostics }) = rx.recv().await {
-                        if uri.ends_with("app.py") && !diagnostics.is_empty() {
+                    while let Ok(event) = rx.recv().await {
+                        if let ServerEvent::Diagnostics { uri, diagnostics } = event
+                            && uri.ends_with("app.py")
+                            && !diagnostics.is_empty()
+                        {
                             return Some(diagnostics);
                         }
                     }

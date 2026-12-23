@@ -78,6 +78,8 @@ const CURSOR_REST: Duration = Duration::from_millis(75);
 const EDIT_REST: Duration = Duration::from_millis(250);
 /// Typing rests this long before inlay hints are asked for again.
 const HINTS_REST: Duration = Duration::from_millis(400);
+/// How often to ask a server that wouldn't answer for the same hints again.
+const HINTS_REFUSALS: u32 = 5;
 
 /// The project-wide TODO list shown in the bottom panel.
 #[derive(Default)]
@@ -479,9 +481,13 @@ impl Workspace {
         }
         self.ext_annotate(id, cx);
         // New diagnostics mean the server has looked at the latest text. They
-        // keep coming while you type; an answer for a text that changes again
-        // is thrown away, and working one out for a long file takes the server
-        // most of a second. So ask once typing rests.
+        // keep coming while you type, and an answer for a text that changes
+        // again is thrown away. So ask once typing rests.
+        self.ext_hints_after_rest(id, cx);
+    }
+
+    /// Ask for type hints again once typing has rested.
+    fn ext_hints_after_rest(&mut self, id: u64, cx: &mut Context<Self>) {
         let wait = cx.spawn(async move |this, cx| loop {
             let left = this.update(cx, |this, _| this.ext_until_rest(id, HINTS_REST)).ok().flatten();
             match left {
@@ -497,6 +503,55 @@ impl Workspace {
         }
     }
 
+    /// The language server would answer differently now (see
+    /// [`lsp::ServerEvent::Refresh`]). Servers say so in bursts, and some
+    /// after every edit, so gather them for a moment.
+    pub(super) fn ext_server_refresh(&mut self, client: std::sync::Weak<lsp::LspClient>, colors: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let now = std::time::Instant::now();
+        self.server_refreshes.retain(|r| !(r.1 == colors && r.0.ptr_eq(&client)));
+        self.server_refreshes.push((client, colors, now));
+        self.server_refresh_wait = Some(cx.spawn_in(window, async move |this, cx| {
+            smol::Timer::after(Duration::from_millis(150)).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                for (client, colors, said) in std::mem::take(&mut this.server_refreshes) {
+                    if let Some(client) = client.upgrade() {
+                        this.ext_refresh_from(&client, colors, said, window, cx);
+                    }
+                }
+            });
+        }));
+    }
+
+    /// Ask `client` again about the files on screen, unless they were asked
+    /// about since it `said` its answers changed. The other tabs' turn comes
+    /// when they are shown.
+    fn ext_refresh_from(&mut self, client: &std::sync::Arc<lsp::LspClient>, colors: bool, said: std::time::Instant, window: &mut Window, cx: &mut Context<Self>) {
+        let theirs: Vec<(u64, Entity<EditorState>)> = self
+            .buffers
+            .iter()
+            .filter(|b| b.doc.as_ref().is_some_and(|d| std::sync::Arc::ptr_eq(&d.client, client)))
+            .filter_map(|b| Some((b.id, b.editor()?.clone())))
+            .collect();
+        for (id, editor) in theirs {
+            let on_screen = self.is_showing(id);
+            if colors {
+                editor.update(cx, |e, cx| {
+                    if e.semantic_tokens_asked_at().is_some_and(|asked| asked > said) {
+                    } else if on_screen {
+                        e.refresh_lsp_decorations(window, cx);
+                    } else {
+                        e.stale_semantic_tokens();
+                    }
+                });
+            } else if self.ext.get(&id).is_none_or(|s| s.hints_asked.is_some_and(|asked| asked > said)) {
+            } else if on_screen {
+                self.ext_hints_after_rest(id, cx);
+            } else {
+                editor.update(cx, |e, _| e.stale_hint_parts());
+            }
+        }
+    }
+
     /// How long until tab `id` has gone `rest` without an edit; `None` when
     /// it already has.
     fn ext_until_rest(&self, id: u64, rest: Duration) -> Option<Duration> {
@@ -504,47 +559,106 @@ impl Workspace {
         rest.checked_sub(edited.elapsed()).filter(|left| !left.is_zero())
     }
 
-    /// Ask the buffer's language server for inlay hints and show the type
-    /// hints at the end of their lines.
+    /// Ask the buffer's language server for inlay hints again and show the
+    /// type hints at the end of their lines. The old ones stay until the
+    /// answer comes.
     pub(super) fn ext_inlay_hints(&mut self, id: u64, cx: &mut Context<Self>) {
         let enabled = Settings::get(cx).extensions.inlay_hints;
         let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
-        let (Some(editor), doc) = (b.editor().cloned(), b.doc.clone()) else { return };
+        let (Some(editor), has_server) = (b.editor().cloned(), b.doc.is_some()) else { return };
         let Some(state) = self.ext.get_mut(&id) else { return };
-        state.hints_gen += 1;
-        let generation = state.hints_gen;
-        let Some(doc) = doc.filter(|_| enabled) else {
+        state.hints_task = None;
+        if !enabled || !has_server {
+            editor.update(cx, |e, _| e.clear_hint_parts());
             if !state.hints.is_empty() {
                 state.hints.clear();
                 self.ext_annotate(id, cx);
             }
             return;
+        }
+        let this = cx.weak_entity();
+        editor.update(cx, |e, _| {
+            e.stale_hint_parts();
+            e.on_hints_needed(move |_, cx| {
+                let _ = this.update(cx, |this, cx| this.ext_hints_needed(id, cx));
+            });
+        });
+        self.ext_ask_hints(id, cx);
+    }
+
+    /// Lines without their hints came into view.
+    fn ext_hints_needed(&mut self, id: u64, cx: &mut Context<Self>) {
+        // While typing, and when an answer is on its way, the next part is
+        // asked for afterwards anyway.
+        let asking = self.ext.get(&id).is_none_or(|s| s.hints_task.is_some());
+        if asking || !Settings::get(cx).extensions.inlay_hints {
+            return;
+        }
+        if self.ext_until_rest(id, HINTS_REST).is_some() {
+            self.ext_hints_after_rest(id, cx);
+        } else {
+            self.ext_ask_hints(id, cx);
+        }
+    }
+
+    /// Ask for the hints of what is on screen, then of what is around it,
+    /// until nothing near is missing.
+    fn ext_ask_hints(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(b) = self.buffers.iter().find(|b| b.id == id) else { return };
+        let (Some(editor), Some(doc)) = (b.editor().cloned(), b.doc.clone()) else { return };
+        let Some(state) = self.ext.get_mut(&id) else { return };
+        let e = editor.read(cx);
+        let Some(part) = e.next_hint_part() else {
+            state.hints_task = None;
+            return;
         };
-        let text = editor.read(cx).text().to_string();
+        let rope = e.text().clone();
+        let revision = e.hint_revision();
+        let text = rope.to_string();
+        let (start, end) = (lsp::to_position(&text, part.start), lsp::to_position(&text, part.end));
+        let rows = start.line..end.line + u32::from(end.character > 0);
         doc.sync(&text);
-        let end = lsp::to_position(&text, text.len());
+        state.hints_asked = Some(std::time::Instant::now());
         let params = serde_json::json!({
             "textDocument": {"uri": doc.uri},
-            "range": {"start": {"line": 0, "character": 0}, "end": {"line": end.line, "character": end.character}},
+            "range": {"start": start, "end": end},
         });
         let client = doc.client.clone();
-        cx.spawn(async move |this, cx| {
-            let Ok(value) = client.request("textDocument/inlayHint", params).await else { return };
+        state.hints_task = Some(cx.spawn(async move |this, cx| {
+            let hints = match client.request("textDocument/inlayHint", params).await {
+                Ok(value) => Some(cx.background_spawn(async move { ext::inlay_hint_lines(&text, &value) }).await),
+                Err(_) => None,
+            };
             let _ = this.update(cx, |this, cx| {
                 let Some(state) = this.ext.get_mut(&id) else { return };
-                if state.hints_gen != generation {
-                    return;
-                }
                 // Only for the text they were computed for.
-                if editor.read(cx).text().to_string() != text {
+                if editor.read(cx).hint_revision() != revision {
+                    state.hints_task = None;
                     return;
                 }
-                state.hints = ext::inlay_hint_lines(&text, &value);
-                state.hints_lines = editor.read(cx).text().lines_len();
-                this.ext_annotate(id, cx);
+                // Servers refuse while they load a project: ask again soon.
+                if hints.is_none() && state.hints_refused < HINTS_REFUSALS {
+                    state.hints_refused += 1;
+                    let wait = HINTS_REST * state.hints_refused;
+                    state.hints_task = Some(cx.spawn(async move |this, cx| {
+                        smol::Timer::after(wait).await;
+                        let _ = this.update(cx, |this, cx| this.ext_ask_hints(id, cx));
+                    }));
+                    return;
+                }
+                if hints.is_some() {
+                    state.hints_refused = 0;
+                }
+                editor.update(cx, |e, _| e.hint_part_answered(&part));
+                if let Some(hints) = hints
+                    && ext::replace_hints(&mut state.hints, &rows, hints)
+                {
+                    state.hints_lines = rope.lines_len();
+                    this.ext_annotate(id, cx);
+                }
+                this.ext_ask_hints(id, cx);
             });
-        })
-        .detach();
+        }));
     }
 
     /// Highlight the other uses of the symbol at `offset`: the language
@@ -592,14 +706,9 @@ impl Workspace {
         let client = doc.client.clone();
         cx.spawn(async move |this, cx| {
             let result = client.request("textDocument/documentHighlight", params).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.ext.get(&id).is_none_or(|s| s.highlight_gen != generation) {
-                    return;
-                }
-                if editor.read(cx).text().to_string() != text {
-                    return;
-                }
-                let ranges = match result {
+            // Off the main thread: in a long file each place takes a moment to find.
+            let ranges = cx.background_spawn(async move {
+                match result {
                     Ok(value) if value.is_array() => value
                         .as_array()
                         .into_iter()
@@ -611,7 +720,12 @@ impl Workspace {
                         .collect(),
                     // No answer (or the server doesn't do it): same word.
                     _ => ext::word_occurrences(&text, offset),
-                };
+                }
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.ext.get(&id).is_none_or(|s| s.highlight_gen != generation) || *editor.read(cx).text() != snapshot {
+                    return;
+                }
                 paint(ranges, cx);
             });
         })

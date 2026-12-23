@@ -127,6 +127,7 @@ impl InputModeKind for EditorMode {
 
     fn reset_language_features(state: &mut InputBaseState<Self>) {
         state.extras.lsp.reset();
+        state.extras.hint_parts.clear();
     }
 
     fn reset_language_features_for_composition(state: &mut InputBaseState<Self>) {
@@ -160,6 +161,8 @@ impl InputModeKind for EditorMode {
         state.extras.decorations.adjust_for_edit(range, new_len);
         let text = state.text.clone();
         state.extras.lsp.adjust_semantic_tokens_for_edit(range, new_len, &text);
+        state.extras.lsp.token_parts.edited(range, new_len);
+        state.extras.hint_parts.edited(range, new_len);
         state
             .extras
             .range_decorations
@@ -184,6 +187,14 @@ impl InputModeKind for EditorMode {
     ) {
         let text = state.text().clone();
         state.extras.lsp.update(&text, window, cx);
+    }
+
+    fn laid_out(
+        state: &mut InputBaseState<Self>,
+        window: &mut Window,
+        cx: &mut gpui::Context<InputBaseState<Self>>,
+    ) {
+        state.check_parts(window, cx);
     }
 
     fn accept_inline_completion(
@@ -379,9 +390,89 @@ impl EditorState {
         self.extras.lsp.update(&text, window, cx);
     }
 
+    /// The rows to have language server answers for: those on screen, or
+    /// around the cursor while the editor hasn't been.
+    fn rows_of_interest(&self) -> Vec<usize> {
+        match self.shown_rows() {
+            Some(rows) if !rows.is_empty() => rows.to_vec(),
+            _ => {
+                let row = crate::input::RopeExt::offset_to_point(self.text(), self.cursor()).row;
+                (row.saturating_sub(40)..row + 40).collect()
+            }
+        }
+    }
+
+    pub(crate) fn next_token_part(&self) -> Option<std::ops::Range<usize>> {
+        let whole = !self.extras.lsp.semantic_tokens_provider.as_ref()?.answers_parts();
+        self.extras.lsp.token_parts.next(&self.rows_of_interest(), self.text(), whole)
+    }
+
+    /// Ask for what came into view and has no answer yet.
+    fn check_parts(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
+        let revisions = (self.extras.lsp.token_parts.revision(), self.extras.hint_parts.revision());
+        let view = self.shown_rows().and_then(|rows| {
+            Some((*rows.first()?, *rows.last()?, rows.len(), revisions.0, revisions.1))
+        });
+        if view.is_none() || view == self.extras.checked_view {
+            return;
+        }
+        self.extras.checked_view = view;
+        if !self.extras.lsp.tokens_busy && self.next_token_part().is_some() {
+            self.extras.lsp.ask_for_semantic_tokens(std::time::Duration::ZERO, window, cx);
+        }
+        if let Some(needed) = self.extras.hints_needed.clone()
+            && self.next_hint_part().is_some()
+        {
+            window.defer(cx, move |window, cx| needed(window, cx));
+        }
+    }
+
+    /// QStar patch: the part of the text (bytes, whole lines) to ask the
+    /// language server for type hints about next. `None`: nothing near what
+    /// is on screen is missing.
+    pub fn next_hint_part(&self) -> Option<std::ops::Range<usize>> {
+        self.extras.hint_parts.next(&self.rows_of_interest(), self.text(), false)
+    }
+
+    /// The hints of `part` arrived, or the server said it has none.
+    pub fn hint_part_answered(&mut self, part: &std::ops::Range<usize>) {
+        self.extras.hint_parts.answered(part);
+    }
+
+    /// The server may have other hints now: ask again for what is looked at.
+    pub fn stale_hint_parts(&mut self) {
+        self.extras.hint_parts.stale();
+    }
+
+    /// Goes up when hints on their way would be for another text.
+    pub fn hint_revision(&self) -> u64 {
+        self.extras.hint_parts.revision()
+    }
+
+    /// The hints were taken away.
+    pub fn clear_hint_parts(&mut self) {
+        self.extras.hint_parts.clear();
+    }
+
+    /// Call `needed` when scrolling or a jump shows lines without their hints.
+    pub fn on_hints_needed(&mut self, needed: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static) {
+        self.extras.hints_needed = Some(std::rc::Rc::new(needed));
+    }
+
+    /// The server may have other colors now: ask again when this is next shown.
+    pub fn stale_semantic_tokens(&mut self) {
+        self.extras.lsp.token_parts.stale();
+    }
+
+    /// When the server was last asked for colors.
+    pub fn semantic_tokens_asked_at(&self) -> Option<instant::Instant> {
+        self.extras.lsp.tokens_asked
+    }
+
     /// Forget the cached semantic tokens (after removing their provider).
     pub fn clear_semantic_tokens(&mut self) {
         self.extras.lsp.semantic_tokens.clear();
+        self.extras.lsp.token_parts.clear();
     }
 
     /// How many semantic tokens are cached (for tests).

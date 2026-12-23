@@ -281,6 +281,14 @@ pub trait InputModeKind: sealed::Sealed + Sized + 'static {
     ) {
     }
 
+    /// QStar patch: the text was laid out, maybe with other rows in view.
+    fn laid_out(
+        _state: &mut InputBaseState<Self>,
+        _window: &mut Window,
+        _cx: &mut gpui::Context<InputBaseState<Self>>,
+    ) {
+    }
+
     /// Takes the pending inline completion, when Tab should accept it.
     fn accept_inline_completion(
         _state: &mut InputBaseState<Self>,
@@ -476,6 +484,13 @@ pub struct EditorExtras {
     pub(crate) hover_popover: Option<HoverPopoverState>,
     pub(crate) hover_definition: HoverDefinition,
     pub(crate) context_menu_task: Task<anyhow::Result<()>>,
+    /// QStar patch: which parts of the text the application has type hints for.
+    pub(crate) hint_parts: super::lsp::Parts,
+    /// QStar patch: called when what is shown came to need type hints.
+    pub(crate) hints_needed: Option<std::rc::Rc<dyn Fn(&mut Window, &mut gpui::App)>>,
+    /// QStar patch: what was last checked against `token_parts` and
+    /// `hint_parts`: first and last row, how many, and their revisions.
+    pub(crate) checked_view: Option<(usize, usize, usize, u64, u64)>,
     /// QStar patch: the snippet whose places Tab is moving between.
     pub(crate) snippet: Option<super::snippet::SnippetSession>,
     /// QStar patch: answers snippet variables for completion snippets.
@@ -499,6 +514,9 @@ impl Default for EditorExtras {
             hover_popover: None,
             hover_definition: HoverDefinition::default(),
             context_menu_task: Task::ready(Ok(())),
+            hint_parts: Default::default(),
+            hints_needed: None,
+            checked_view: None,
             snippet: None,
             snippet_variables: None,
         }

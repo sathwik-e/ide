@@ -4236,6 +4236,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 });
             state.last_layout = Some(last_layout.clone());
             state.last_bounds = Some(bounds);
+            M::laid_out(state, window, cx);
             state.last_cursor = Some(state.cursor());
             state.set_input_bounds(input_bounds, cx);
             state.last_selected_range = Some(selected_range);

@@ -11,6 +11,7 @@ mod definitions;
 mod document_colors;
 mod hover;
 mod overlay;
+mod parts;
 mod semantic_tokens;
 
 pub use code_actions::*;
@@ -19,6 +20,7 @@ pub use definitions::*;
 pub use document_colors::*;
 pub use hover::*;
 pub use overlay::*;
+pub(crate) use parts::Parts;
 pub use semantic_tokens::*;
 
 /// Host hook to show a document when following an LSP location
@@ -70,6 +72,11 @@ pub struct Lsp {
     /// Color is resolved from the name at paint time so theme switches take
     /// effect without a refetch.
     pub(crate) semantic_tokens: Vec<(std::ops::Range<usize>, SharedString)>,
+    /// QStar patch: which parts of the text `semantic_tokens` covers.
+    pub(crate) token_parts: Parts,
+    /// QStar patch: a request for tokens is waiting or on its way.
+    pub(crate) tokens_busy: bool,
+    pub(crate) tokens_asked: Option<instant::Instant>,
     pub(crate) _hover_task: Task<Result<()>>,
     pub(crate) _definition_task: Task<Result<()>>,
     pub(crate) _document_color_task: Task<()>,
@@ -90,6 +97,9 @@ impl Default for Lsp {
             show_document: None,
             document_colors: vec![],
             semantic_tokens: vec![],
+            token_parts: Parts::default(),
+            tokens_busy: false,
+            tokens_asked: None,
             _hover_task: Task::ready(Ok(())),
             _definition_task: Task::ready(Ok(())),
             _document_color_task: Task::ready(()),
@@ -125,7 +135,7 @@ impl Lsp {
         cx: &mut Context<InputBaseState<EditorMode>>,
     ) {
         self.update_document_colors(text, window, cx);
-        self.update_semantic_tokens(text, window, cx);
+        self.update_semantic_tokens(window, cx);
     }
 
     /// A step of an input method's composition: answers in flight were asked
@@ -134,8 +144,11 @@ impl Lsp {
     /// while composing.
     pub(crate) fn reset_for_composition(&mut self) {
         let tokens = std::mem::take(&mut self.semantic_tokens);
+        let parts = std::mem::take(&mut self.token_parts);
         self.reset();
         self.semantic_tokens = tokens;
+        self.token_parts = parts;
+        self.token_parts.stale();
     }
 
     /// Reset all LSP states.
@@ -146,6 +159,8 @@ impl Lsp {
         self._definition_task = Task::ready(Ok(()));
         self._document_color_task = Task::ready(());
         self._semantic_tokens_task = Task::ready(());
+        self.token_parts.clear();
+        self.tokens_busy = false;
     }
 }
 

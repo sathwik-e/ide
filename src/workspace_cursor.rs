@@ -50,7 +50,7 @@ impl Workspace {
             _ => (Vec::new(), None),
         };
         let active = self.active.and_then(|ix| self.buffers.get(ix)).is_some_and(|b| b.id == id);
-        let outline = (active && self.sidebar_mode == SidebarMode::Outline)
+        let outline = (active && self.sidebar_visible && self.sidebar_mode == SidebarMode::Outline)
             .then(|| super::outline_glue::current(self.outline_items_now(), line))
             .flatten();
         LineView { crumbs, test, outline }
@@ -177,9 +177,11 @@ pub(super) struct Crumbs {
 
 impl Render for Crumbs {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Only read: an update while drawing would have the whole window drawn
+        // again at the next frame.
         let shown = self.workspace.upgrade().and_then(|workspace| {
-            let ix = workspace.read(cx).buffers.iter().position(|b| b.id == self.id)?;
-            workspace.update(cx, |ws, cx| ws.render_crumbs(ix, cx))
+            let ws = workspace.read(cx);
+            ws.render_crumbs(ws.buffers.iter().position(|b| b.id == self.id)?, &self.workspace, cx)
         });
         shown.unwrap_or_else(|| div().into_any_element())
     }

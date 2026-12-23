@@ -3,10 +3,15 @@ use std::ops::Range;
 use anyhow::Result;
 use gpui::{App, Context, HighlightStyle, SharedString, Task, Window};
 use instant::Duration;
-use lsp_types::{Position, SemanticTokens, SemanticTokensLegend};
+use lsp_types::{SemanticTokens, SemanticTokensLegend};
 use ropey::Rope;
 
 use crate::input::{EditorMode, HighlightStyleResolver, InputBaseState, Lsp, RopeExt};
+
+/// How often a provider that fails is asked for the same part again, and how
+/// long after the first failure. Each next one waits that much longer.
+const REFUSALS: u32 = 5;
+const ASK_AGAIN: Duration = Duration::from_millis(200);
 
 /// A provider of semantic highlighting tokens, layered on top of the
 /// built-in tree-sitter [`SyntaxHighlighter`](crate::highlighter::SyntaxHighlighter).
@@ -52,6 +57,12 @@ pub trait DocumentRangeSemanticTokensProvider {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<SemanticTokens>>;
+
+    /// QStar patch: whether the server can answer for part of a file. If not,
+    /// the range asked for is always the whole text.
+    fn answers_parts(&self) -> bool {
+        true
+    }
 }
 
 impl Lsp {
@@ -146,54 +157,118 @@ impl Lsp {
         self.semantic_tokens.append(&mut tail);
     }
 
+    /// The text changed, or the server would answer differently now: ask for
+    /// the colors again once typing pauses.
     pub(crate) fn update_semantic_tokens(
         &mut self,
-        text: &Rope,
         window: &mut Window,
         cx: &mut Context<InputBaseState<EditorMode>>,
     ) {
-        let Some(provider) = self.semantic_tokens_provider.as_ref() else {
+        if self.semantic_tokens_provider.is_none() {
             return;
-        };
+        }
+        self.token_parts.stale();
+        self.ask_for_semantic_tokens(Duration::from_millis(100), window, cx);
+    }
 
-        let provider = provider.clone();
-        let legend = provider.legend();
-        let text = text.clone();
-        // Fetch the whole document; results are cached and filtered to the
-        // viewport at paint time (mirrors `update_document_colors`), so a
-        // scroll never needs a refetch.
-        let range = 0..text.len();
-        let input_state = cx.entity();
-
-        // debounce timer 100ms
-        self._semantic_tokens_task = cx.spawn_in(window, async move |_, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(100))
-                .await;
-
-            let task_result = cx
-                .update(|window, cx| provider.semantic_tokens(&text, range, window, cx))
-                .ok();
-
-            if let Some(task) = task_result {
-                if let Ok(tokens) = task.await {
-                    // Positions refer to the text the request was made for. A
-                    // long file has 100,000 tokens, each looked up in the text:
-                    // off the main thread, so no keystroke waits for it. An edit
-                    // meanwhile drops this task, and with it the answer.
-                    let decoded = cx
-                        .background_executor()
-                        .spawn(async move { decode_semantic_tokens(&tokens, &legend, &text) })
-                        .await;
-                    let _ = input_state.update(cx, |input_state, cx| {
-                        if decoded != input_state.extras.lsp.semantic_tokens {
-                            input_state.extras.lsp.semantic_tokens = decoded;
+    /// Ask for the colors of what is on screen, then of what is around it,
+    /// one part after another until nothing near is missing. An edit replaces
+    /// the task, and with it drops an answer on its way.
+    pub(crate) fn ask_for_semantic_tokens(
+        &mut self,
+        wait: Duration,
+        window: &mut Window,
+        cx: &mut Context<InputBaseState<EditorMode>>,
+    ) {
+        self.tokens_busy = true;
+        self._semantic_tokens_task = cx.spawn_in(window, async move |state, cx| {
+            if !wait.is_zero() {
+                cx.background_executor().timer(wait).await;
+            }
+            let mut refused = 0;
+            // What to ask for is decided when asking: the view may have moved.
+            while let Ok(Some((part, revision, text, legend, answer))) =
+                state.update_in(cx, |state, window, cx| {
+                    let part = state.next_token_part()?;
+                    let provider = state.extras.lsp.semantic_tokens_provider.clone()?;
+                    let text = state.text().clone();
+                    state.extras.lsp.tokens_asked = Some(instant::Instant::now());
+                    let answer = provider.semantic_tokens(&text, part.clone(), window, cx);
+                    let revision = state.extras.lsp.token_parts.revision();
+                    Some((part, revision, text, provider.legend(), answer))
+                })
+            {
+                // Positions refer to the text the request was made for. A
+                // whole file can have thousands of tokens, each looked up in
+                // the text: off the main thread, so no keystroke waits for it.
+                let tokens = match answer.await {
+                    Ok(tokens) => Some(
+                        cx.background_executor()
+                            .spawn(async move { decode_semantic_tokens(&tokens, &legend, &text) })
+                            .await,
+                    ),
+                    // Servers refuse while they load a project. The text is
+                    // the same (an edit would have dropped this), so ask again.
+                    Err(_) if refused < REFUSALS => {
+                        refused += 1;
+                        cx.background_executor().timer(ASK_AGAIN * refused).await;
+                        continue;
+                    }
+                    Err(_) => None,
+                };
+                if tokens.is_some() {
+                    refused = 0;
+                }
+                let shown = state.update(cx, |state, cx| {
+                    if state.extras.lsp.token_parts.revision() == revision {
+                        state.extras.lsp.token_parts.answered(&part);
+                        if let Some(tokens) = tokens
+                            && state.extras.lsp.set_semantic_tokens_in(&part, tokens)
+                            && state.is_shown(&part)
+                        {
                             cx.notify();
                         }
-                    });
+                    }
+                });
+                if shown.is_err() {
+                    return;
                 }
             }
+            let _ = state.update(cx, |state, _| state.extras.lsp.tokens_busy = false);
         });
+    }
+
+    /// Replace the tokens of `part`, which is made of whole lines. Returns
+    /// whether that changed any.
+    fn set_semantic_tokens_in(
+        &mut self,
+        part: &Range<usize>,
+        mut tokens: Vec<(Range<usize>, SharedString)>,
+    ) -> bool {
+        // Servers may answer for a little more than they were asked about.
+        tokens.retain_mut(|(range, _)| {
+            range.end = range.end.min(part.end);
+            range.start >= part.start && range.start < range.end
+        });
+        let from = self
+            .semantic_tokens
+            .partition_point(|(range, _)| range.start < part.start);
+        let to = self
+            .semantic_tokens
+            .partition_point(|(range, _)| range.start < part.end);
+        // A token that an edit stretched over a line break.
+        let mut changed = false;
+        if let Some((range, _)) = from.checked_sub(1).and_then(|ix| self.semantic_tokens.get_mut(ix))
+            && range.end > part.start
+        {
+            range.end = part.start;
+            changed = true;
+        }
+        if self.semantic_tokens[from..to] != tokens[..] {
+            self.semantic_tokens.splice(from..to, tokens);
+            changed = true;
+        }
+        changed
     }
 }
 
@@ -252,8 +327,16 @@ fn decode_semantic_tokens(
             continue;
         };
 
-        let start = text.position_to_offset(&Position::new(line, character));
-        let end = text.position_to_offset(&Position::new(line, character + token.length));
+        if line as usize >= text.lines_len() {
+            break;
+        }
+        // Columns count UTF-16 units, as everything the server sends does.
+        let line_start = text.line_start_offset(line as usize);
+        let line_text = text.slice_line(line as usize);
+        let units = line_text.len_utf16();
+        let column = |units_in: u32| line_start + line_text.utf16_to_byte_idx((units_in as usize).min(units));
+        let start = column(character);
+        let end = column(character.saturating_add(token.length));
         if start < end {
             out.push((start..end, name.clone()));
         }
@@ -492,6 +575,186 @@ mod tests {
         lsp.adjust_semantic_tokens_for_edit(&(1..1), 1, &text);
         let ranges: Vec<_> = lsp.semantic_tokens.iter().map(|t| t.0.clone()).collect();
         assert_eq!(ranges, vec![0..2, 2..3]);
+    }
+
+    #[test]
+    fn test_replacing_the_tokens_of_a_part() {
+        let token = |range: Range<usize>, name: &str| (range, SharedString::from(name.to_string()));
+        let mut lsp = Lsp::default();
+        lsp.semantic_tokens = vec![token(0..4, "a"), token(8..14, "b"), token(15..18, "c"), token(20..24, "d")];
+        // Lines 10..20: the token before is cut where the part begins, the
+        // one after stays, and what the server says beyond the part is left out.
+        assert!(lsp.set_semantic_tokens_in(&(10..20), vec![token(5..7, "x"), token(12..13, "y"), token(18..22, "z"), token(21..23, "w")]));
+        assert_eq!(lsp.semantic_tokens, [token(0..4, "a"), token(8..10, "b"), token(12..13, "y"), token(18..20, "z"), token(20..24, "d")]);
+        assert!(!lsp.set_semantic_tokens_in(&(10..20), vec![token(12..13, "y"), token(18..20, "z")]), "nothing changed");
+    }
+
+    #[test]
+    fn test_columns_count_utf16_units() {
+        let token = |delta_start, length| SemanticToken { delta_line: 0, delta_start, length, token_type: 0, token_modifiers_bitset: 0 };
+        // 🚀 is two UTF-16 units and four bytes.
+        let tokens = SemanticTokens { result_id: None, data: vec![token(3, 3), token(4, 90)] };
+        let decoded = decode_semantic_tokens(&tokens, &legend(), &Rope::from("🚀 let x\n"));
+        assert_eq!(decoded[0].0, 5..8);
+        assert_eq!(decoded[1].0, 9..10);
+    }
+
+    struct TestEditor(gpui::Entity<crate::input::EditorState>);
+
+    impl gpui::Render for TestEditor {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+            use gpui::{ParentElement as _, Styled as _};
+            gpui::div().size_full().child(crate::input::Editor::new(&self.0))
+        }
+    }
+
+    /// Answers with one token per line asked about, and notes what was asked.
+    struct TestServer(std::rc::Rc<std::cell::RefCell<Vec<Range<usize>>>>);
+
+    impl DocumentRangeSemanticTokensProvider for TestServer {
+        fn legend(&self) -> SemanticTokensLegend {
+            legend()
+        }
+
+        fn semantic_tokens(&self, text: &Rope, range: Range<usize>, _: &mut Window, _: &mut App) -> Task<Result<SemanticTokens>> {
+            let rows = text.offset_to_point(range.start).row..text.offset_to_point(range.end).row;
+            self.0.borrow_mut().push(rows.clone());
+            let data = rows
+                .clone()
+                .map(|row| SemanticToken {
+                    delta_line: if row == rows.start { row as u32 } else { 1 },
+                    delta_start: 0,
+                    length: 4,
+                    token_type: 0,
+                    token_modifiers_bitset: 0,
+                })
+                .collect();
+            Task::ready(Ok(SemanticTokens { result_id: None, data }))
+        }
+    }
+
+    #[gpui::test]
+    fn test_a_long_file_is_colored_where_it_is_looked_at(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, px, size};
+        cx.update(crate::init);
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let text = "line 6789\n".repeat(9000);
+        let mut editor = None;
+        let window = cx.open_window(size(px(400.), px(400.)), |window, cx| {
+            let state = cx.new(|cx| crate::input::EditorState::new(window, cx).default_value(text));
+            editor = Some(state.clone());
+            TestEditor(state)
+        });
+        let editor = editor.unwrap();
+        let settle = |cx: &mut gpui::TestAppContext| {
+            for _ in 0..4 {
+                cx.executor().advance_clock(Duration::from_millis(150));
+                cx.run_until_parked();
+            }
+        };
+        window
+            .update(cx, |_, window, cx| {
+                editor.update(cx, |state, cx| {
+                    state.lsp_mut().semantic_tokens_provider = Some(std::rc::Rc::new(TestServer(asked.clone())));
+                    state.refresh_lsp_decorations(window, cx);
+                })
+            })
+            .unwrap();
+        settle(cx);
+        let first = asked.take();
+        assert!(!first.is_empty() && first[0].start == 0 && first.iter().all(|r| r.end < 400), "{first:?}");
+        let shown = |cx: &mut gpui::TestAppContext| {
+            editor.read_with(cx, |state, _| {
+                let rows = state.visible_row_range().unwrap();
+                let bytes = rows.start * 10..rows.end.min(9000) * 10;
+                (rows, state.semantic_tokens().iter().filter(|(r, _)| bytes.contains(&r.start)).count())
+            })
+        };
+        let (rows, colored) = shown(cx);
+        assert_eq!(colored, rows.len(), "every line on screen has its color");
+
+        // A jump: the new place is colored, without a wait and without the rest.
+        window
+            .update(cx, |_, _, cx| editor.update(cx, |state, cx| state.set_scroll_y_f64(-100_000., cx)))
+            .unwrap();
+        cx.run_until_parked();
+        let (rows, colored) = shown(cx);
+        assert!(rows.start > 2000, "{rows:?}");
+        assert_eq!(colored, rows.len());
+        let jump = asked.take();
+        assert!(jump[0].start <= rows.start && jump[0].end >= rows.end.min(9000), "{jump:?} {rows:?}");
+        assert!(jump.iter().map(|r| r.len()).sum::<usize>() < 600, "{jump:?}");
+
+        // Drawing again asks nothing.
+        window.update(cx, |_, window, _| window.refresh()).unwrap();
+        settle(cx);
+        assert_eq!(asked.take(), Vec::<Range<usize>>::new());
+
+        // An edit asks again for what is on screen, and keeps the rest.
+        let count = editor.read_with(cx, |state, _| state.semantic_token_count());
+        window
+            .update(cx, |_, window, cx| {
+                editor.update(cx, |state, cx| {
+                    use gpui::EntityInputHandler as _;
+                    state.set_selected_range(rows.start * 10 + 9..rows.start * 10 + 9, cx);
+                    state.replace_text_in_range(None, "x", window, cx);
+                })
+            })
+            .unwrap();
+        settle(cx);
+        let again = asked.take();
+        assert!(!again.is_empty() && again.iter().map(|r| r.len()).sum::<usize>() < 300, "{again:?}");
+        assert_eq!(editor.read_with(cx, |state, _| state.semantic_token_count()), count);
+    }
+
+    /// Like a server that is loading: refuses as many times as it says.
+    struct BusyServer(TestServer, std::cell::Cell<usize>);
+
+    impl DocumentRangeSemanticTokensProvider for BusyServer {
+        fn legend(&self) -> SemanticTokensLegend {
+            legend()
+        }
+
+        fn semantic_tokens(&self, text: &Rope, range: Range<usize>, window: &mut Window, cx: &mut App) -> Task<Result<SemanticTokens>> {
+            let answer = self.0.semantic_tokens(text, range, window, cx);
+            if self.1.get() == 0 {
+                return answer;
+            }
+            self.1.set(self.1.get() - 1);
+            Task::ready(Err(anyhow::anyhow!("content modified")))
+        }
+    }
+
+    #[gpui::test]
+    fn test_a_busy_server_is_asked_again_but_not_forever(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, px, size};
+        cx.update(crate::init);
+        for (refusals, colored, most) in [(3, true, 6), (usize::MAX, false, 9)] {
+            let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let mut editor = None;
+            let window = cx.open_window(size(px(400.), px(400.)), |window, cx| {
+                let state = cx.new(|cx| crate::input::EditorState::new(window, cx).default_value("line 6789\n".repeat(9000)));
+                editor = Some(state.clone());
+                TestEditor(state)
+            });
+            let editor = editor.unwrap();
+            window
+                .update(cx, |_, window, cx| {
+                    editor.update(cx, |state, cx| {
+                        let server = BusyServer(TestServer(asked.clone()), std::cell::Cell::new(refusals));
+                        state.lsp_mut().semantic_tokens_provider = Some(std::rc::Rc::new(server));
+                        state.refresh_lsp_decorations(window, cx);
+                    })
+                })
+                .unwrap();
+            for _ in 0..100 {
+                cx.executor().advance_clock(Duration::from_millis(100));
+                cx.run_until_parked();
+            }
+            assert_eq!(editor.read_with(cx, |state, _| state.semantic_token_count() > 0), colored);
+            let asked = asked.take();
+            assert!(asked.len() > 3 && asked.len() <= most, "{asked:?}");
+        }
     }
 
     #[test]

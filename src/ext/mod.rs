@@ -53,7 +53,11 @@ pub struct BufferExt {
     pub highlight_gen: u64,
     /// Inlay hints by line: (0-based line, text).
     pub hints: Vec<(u32, String)>,
-    pub hints_gen: u64,
+    /// Asking the language server for hints, one part of the file at a time.
+    pub hints_task: Option<gpui_kit::Task<()>>,
+    pub hints_asked: Option<std::time::Instant>,
+    /// How often in a row the server wouldn't answer.
+    pub hints_refused: u32,
     /// How many lines the text had when `hints` was last lined up with it.
     pub hints_lines: usize,
     /// Waiting for typing to rest before asking for inlay hints.
@@ -100,7 +104,9 @@ impl BufferExt {
                 highlight_at: None,
                 highlight_gen: 0,
                 hints: Vec::new(),
-                hints_gen: 0,
+                hints_task: None,
+                hints_asked: None,
+                hints_refused: 0,
                 hints_lines: 0,
                 hints_wait: None,
                 edited: None,
@@ -528,6 +534,20 @@ pub fn shift_hints(hints: &mut Vec<(u32, String)>, before: usize, after: usize, 
     }
 }
 
+/// Put the `new` hints of `rows` in place of the old ones there. Returns
+/// whether that changed anything.
+pub fn replace_hints(hints: &mut Vec<(u32, String)>, rows: &Range<u32>, mut new: Vec<(u32, String)>) -> bool {
+    // Servers may answer for a little more than they were asked about.
+    new.retain(|(line, _)| rows.contains(line));
+    let from = hints.partition_point(|(line, _)| *line < rows.start);
+    let to = hints.partition_point(|(line, _)| *line < rows.end);
+    if hints[from..to] == new[..] {
+        return false;
+    }
+    hints.splice(from..to, new);
+    true
+}
+
 /// Inlay hints as end-of-line notes: the type hints (`total: i32`) of each
 /// line, in order. Parameter-name hints are left out: away from their
 /// arguments they'd only be noise.
@@ -617,6 +637,19 @@ mod hint_tests {
         let mut h = hints(&[1, 3]);
         shift_hints(&mut h, 20, 20, 3, false);
         assert_eq!(lines(&h), "1=1 3=3");
+    }
+
+    #[core::prelude::v1::test]
+    fn hints_of_a_part_replace_the_old_ones_there() {
+        let hints = |v: &[(u32, &str)]| v.iter().map(|(l, t)| (*l, t.to_string())).collect::<Vec<_>>();
+        let mut have = hints(&[(1, "a"), (5, "b"), (7, "c"), (9, "d")]);
+        assert!(replace_hints(&mut have, &(5..9), hints(&[(4, "outside"), (6, "x"), (9, "outside")])));
+        assert_eq!(have, hints(&[(1, "a"), (6, "x"), (9, "d")]));
+        assert!(!replace_hints(&mut have, &(5..9), hints(&[(6, "x")])));
+        assert!(replace_hints(&mut have, &(9..50), Vec::new()));
+        assert_eq!(have, hints(&[(1, "a"), (6, "x")]));
+        assert!(replace_hints(&mut have, &(50..60), hints(&[(55, "y")])));
+        assert_eq!(have.last().unwrap().0, 55);
     }
 
     #[core::prelude::v1::test]

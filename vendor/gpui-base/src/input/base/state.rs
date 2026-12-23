@@ -3782,6 +3782,18 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.last_layout.as_ref().map(|l| l.visible_range.clone())
     }
 
+    /// The rows on screen that aren't folded away, `None` before first layout.
+    pub(crate) fn shown_rows(&self) -> Option<&[usize]> {
+        self.last_layout.as_ref().map(|l| &l.visible_buffer_lines[..])
+    }
+
+    /// Whether any of `part` (bytes) was on screen in the last layout.
+    pub(crate) fn is_shown(&self, part: &std::ops::Range<usize>) -> bool {
+        self.last_layout
+            .as_ref()
+            .is_some_and(|l| l.visible_range_offset.start <= part.end && part.start <= l.visible_range_offset.end)
+    }
+
     /// Current scroll offset of the editor viewport.
     pub fn scroll_offset(&self) -> gpui::Point<gpui::Pixels> {
         let mut offset = self.scroll_handle.offset();
