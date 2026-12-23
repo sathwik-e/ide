@@ -83,6 +83,27 @@ fn an_animation_moves_to_the_link() {
 }
 
 #[test]
+fn frames_that_follow_letters_are_no_animation() {
+    // Three or four frames per letter, 50 ms apart: never a pause between them.
+    let mut w = Window::new();
+    let mut at = 0.;
+    for letter in 0..40 {
+        w.pace.typed(w.start + ms(at));
+        for frame in 0..3 {
+            assert_ne!(w.next(at), Next::Link, "letter {letter}, frame {frame}");
+            w.drew(at, 1.);
+            at += 16.7;
+        }
+    }
+    // An animation goes on after the last letter: it gets the link, later.
+    for _ in 0..16 {
+        w.drew(at, 1.);
+        at += 16.7;
+    }
+    assert_eq!(w.next(at - 15.), Next::Link);
+}
+
+#[test]
 fn frames_slower_than_the_display_move_to_the_link_too() {
     let mut w = Window::new();
     let mut at = 0.;

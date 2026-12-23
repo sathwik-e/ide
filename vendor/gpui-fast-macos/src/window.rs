@@ -2948,6 +2948,12 @@ extern "C" fn handle_key_event(
                 return Bool::NO;
             }
 
+            if let FrameSource::Metal(metal_frames) = &lock.frame_source {
+                metal_frames
+                    .pace
+                    .borrow_mut()
+                    .typed(std::time::Instant::now());
+            }
             drop(lock);
 
             let is_composing =

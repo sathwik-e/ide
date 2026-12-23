@@ -5,12 +5,17 @@
 //! as soon as the change is made, it shows up to a refresh sooner. And for
 //! 100 to 200 ms after an app has used a display link, macOS hands it its key
 //! events only at each refresh, so using one per letter would hold up the next
-//! letter too.
+//! letter too. A letter often has a few frames after it, for what the language
+//! server says about it, so frames in a row are no animation while someone types.
 
 use std::time::{Duration, Instant};
 
 /// This many frames in a row are an animation, scrolling or dragging.
 const IN_A_ROW: u32 = 3;
+/// Whoever typed this recently is likely to type again. Longer than between two
+/// letters at a brisk pace. Until then frames keep to the refresh interval, but
+/// by the clock.
+const TYPING: Duration = Duration::from_millis(250);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Next {
@@ -29,6 +34,8 @@ pub struct FramePace {
     put_off: Option<Instant>,
     /// Frames that drew something, each right after the other.
     in_a_row: u32,
+    /// When a key was last pressed.
+    typed: Option<Instant>,
 }
 
 impl FramePace {
@@ -37,13 +44,23 @@ impl FramePace {
         let Some(began) = self.last.map(|(began, _)| began).max(self.put_off) else {
             return Next::Now;
         };
-        if self.in_a_row >= IN_A_ROW && self.follows(now, refresh) {
+        if self.in_a_row >= IN_A_ROW && self.follows(now, refresh) && !self.is_typing(now) {
             return Next::Link;
         }
         match refresh.checked_sub(now.saturating_duration_since(began)) {
             Some(left) if !left.is_zero() => Next::After(left),
             _ => Next::Now,
         }
+    }
+
+    /// A key was pressed.
+    pub fn typed(&mut self, now: Instant) {
+        self.typed = Some(now);
+    }
+
+    fn is_typing(&self, now: Instant) -> bool {
+        self.typed
+            .is_some_and(|typed| now.saturating_duration_since(typed) < TYPING)
     }
 
     /// A frame drew something.
