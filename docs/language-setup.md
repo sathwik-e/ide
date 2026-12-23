@@ -61,4 +61,25 @@ On macOS and Linux, C and C++ come from the system: Apple's command line tools t
 
 The installer's checks run against a local server with made-up archives: wrong checksum, wrong size, a cut-off download, a missing file, cancelling, a half-finished folder, four installs at once, a folder with a space in its name, an archive without its programs, and replacing an old version. The Windows version is compile-checked.
 
-**Not tested yet:** the real downloads, and anything on a clean Windows or Linux Mint computer.
+On 23 December 2026 every kit was also downloaded from its real source, used and removed on an Apple silicon Mac, with [script/try-kits.sh](../script/try-kits.sh). The Mac's own tools were hidden, nothing outside a test folder could be changed, and after the download the network was off. Each language ran a starter project, showed an error, completed code, formatted it where the table says so, and stopped at a breakpoint in Python, Go and Java.
+
+| Kit | Set-up time besides downloading files |
+|---|---|
+| Lua, PowerShell | Under 1 second |
+| Rust | 1 second |
+| C# | 4 seconds |
+| JavaScript and TypeScript | 7 seconds, npm's packages included |
+| Java | 30 seconds, the language server's 50 MB included |
+| Python | 2 minutes 20 seconds, 83 MB of packages included |
+| Go | 3 minutes 30 seconds, building its tools and their downloads included |
+
+These are single runs with several downloads sharing one connection, so expect them to vary.
+
+It found four faults that made-up archives couldn't, all fixed:
+
+- npm refused QStar's options, so JavaScript, TypeScript and the web languages got no completions or formatting.
+- CSS files, and styles and scripts in HTML, never showed errors, with your own tools too: the servers gave up on QStar's answer about settings.
+- A C# file without a project downloaded a package from nuget.org before its first run, or failed offline.
+- .NET's first run made a certificate for local web servers.
+
+**Not tested yet:** a Mac that never had developer tools, an Intel Mac, and anything on Windows or Linux Mint. C# debugging needs a separate download and wasn't part of this.

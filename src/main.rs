@@ -30,6 +30,8 @@ mod explorer;
 mod ext;
 #[cfg(test)]
 mod fold_scan_tests;
+#[cfg(all(test, unix))]
+mod kits_real_tests;
 mod find;
 mod formatter;
 mod git;

@@ -314,6 +314,17 @@ fn write_message(w: &mut impl Write, value: &Value) -> std::io::Result<()> {
     w.flush()
 }
 
+/// What a server gets when it asks for the settings in `section`. QStar has
+/// none, which is `null`; but the CSS and HTML servers read on inside it, and
+/// then report no errors at all.
+fn setting(server: &str, section: &str) -> Value {
+    match (server, section) {
+        ("html", "js/ts") => json!({ "implicitProjectConfig": {} }),
+        ("css" | "html", _) => json!({}),
+        _ => Value::Null,
+    }
+}
+
 /// Largest message a language server may send (diagnostics and semantic
 /// tokens for huge files stay far below this).
 const MAX_MESSAGE: usize = 128 * 1024 * 1024;
@@ -456,8 +467,8 @@ impl LspClient {
                             // Server → client request: reply so it doesn't stall.
                             let result = match method {
                                 "workspace/configuration" => {
-                                    let n = msg.pointer("/params/items").and_then(|i| i.as_array()).map_or(1, |a| a.len());
-                                    Value::Array(vec![Value::Null; n])
+                                    let items = msg.pointer("/params/items").and_then(Value::as_array);
+                                    items.map_or(json!([null]), |i| i.iter().map(|i| setting(spec.name, i["section"].as_str().unwrap_or_default())).collect())
                                 }
                                 "workspace/applyEdit" => {
                                     let edit = msg
@@ -1286,6 +1297,15 @@ fn parse_uri(s: &str) -> Option<lsp_types::Uri> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn css_and_html_servers_get_settings_they_can_read() {
+        // On `null` both stop checking, and show no errors: see `setting`.
+        assert_eq!(super::setting("css", "css"), serde_json::json!({}));
+        assert_eq!(super::setting("html", "css"), serde_json::json!({}));
+        assert!(super::setting("html", "js/ts")["implicitProjectConfig"].is_object());
+        assert!(super::setting("basedpyright", "python").is_null());
+    }
+
     #[test]
     fn web_addresses_under_the_cursor() {
         let rope = super::Rope::from("fn a() {}\n// see https://example.com/docs/a_(b). and more\n");

@@ -169,9 +169,11 @@ fn csharp(file: &Path, root: Option<&Path>, shell: Shell) -> Option<Step> {
         return step(project.parent()?, words(shell, &["dotnet", "run", "--project", &project.to_string_lossy()]), "dotnet");
     }
     // Without a project: `dotnet run file.cs` (.NET 10 and later), unless
-    // the older `dotnet script` is installed.
+    // the older `dotnet script` is installed. .NET prepares such a file for
+    // publishing as native code, and to do that downloads a package before
+    // the first run. Running it has no use for that.
     let path = file.to_string_lossy();
-    let line = if crate::formatter::find_tool("dotnet-script").is_some() { words(shell, &["dotnet", "script", &path]) } else { words(shell, &["dotnet", "run", &path]) };
+    let line = if crate::formatter::find_tool("dotnet-script").is_some() { words(shell, &["dotnet", "script", &path]) } else { format!("dotnet run --property:PublishAot=false {}", shell.quote(&path)) };
     step(file.parent()?, line, "dotnet")
 }
 
@@ -721,6 +723,7 @@ mod tests {
                 ("go/lib/a.go", "package lib\n"),
                 ("cs/App/App.csproj", "<Project/>"),
                 ("cs/App/Program.cs", ""),
+                ("alone/tool.cs", ""),
                 ("mvn/pom.xml", ""),
                 ("mvn/src/main/java/com/x/Main.java", "package com.x;\nclass Main { public static void main(String[] a) {} }"),
                 ("mvn/src/main/java/com/x/Util.java", "package com.x;\nclass Util {}"),
@@ -732,6 +735,10 @@ mod tests {
         );
         assert_eq!(f.command("go/cmd/srv/main.go"), at("go/cmd/srv", "go run ."));
         assert_eq!(f.command("go/lib/a.go"), at("go", "go run ."));
+        if crate::formatter::find_tool("dotnet-script").is_none() {
+            let (_, line) = f.command("alone/tool.cs");
+            assert!(line.starts_with("dotnet run --property:PublishAot=false ") && line.contains("tool.cs"), "{line}");
+        }
         let (dir, line) = f.command("cs/App/Program.cs");
         assert_eq!(dir, Path::new("cs/App"));
         assert!(line.starts_with("dotnet run --project '") && line.ends_with("App.csproj'"), "{line}");

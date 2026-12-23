@@ -128,13 +128,13 @@ impl EventEmitter<TerminalEvent> for TerminalView {}
 
 /// Carries the PATH past the shell's start-up files.
 #[cfg(unix)]
-const KIT_PATH: &str = "QSTAR_TOOLS_PATH";
+pub(crate) const KIT_PATH: &str = "QSTAR_TOOLS_PATH";
 
 /// How to start `shell` so that it finds the languages QStar set up, with
 /// all your start-up files read as always: PATH is put right after them.
 /// None when there are none, or for a shell this isn't known to work with.
 #[cfg(unix)]
-fn with_kits(shell: &str) -> Option<(Vec<String>, String)> {
+pub(crate) fn with_kits(shell: &str) -> Option<(Vec<String>, String)> {
     if crate::kits::folders().is_empty() {
         return None;
     }

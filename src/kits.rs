@@ -481,7 +481,9 @@ pub fn env() -> Vec<(&'static str, std::ffi::OsString)> {
         if std::env::var_os("DOTNET_ROOT").is_none() {
             env.push(("DOTNET_ROOT", dotnet.into()));
         }
-        env.extend([("DOTNET_CLI_TELEMETRY_OPTOUT", "1".into()), ("DOTNET_NOLOGO", "1".into())]);
+        // Its first run would also put a certificate for local web servers in
+        // your keychain. `dotnet dev-certs https` makes one when you want it.
+        env.extend([("DOTNET_CLI_TELEMETRY_OPTOUT", "1".into()), ("DOTNET_NOLOGO", "1".into()), ("DOTNET_GENERATE_ASPNET_CERTIFICATE", "false".into())]);
     }
     if used("pwsh", "powershell").is_some() {
         env.push(("POWERSHELL_TELEMETRY_OPTOUT", "1".into()));
@@ -969,7 +971,8 @@ fn npm(root: &Path, target: &Path, job: &Job) -> Result<(), String> {
     // `ci` installs exactly the lock file, checking each package's checksum.
     // No package may run code while installing.
     c.arg(cli).args(["ci", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error", "--registry=https://registry.npmjs.org/", "--cache"]).arg(&cache.0);
-    c.arg("--userconfig").arg(cache.0.join("none")).arg("--globalconfig").arg(cache.0.join("none"));
+    // Neither exists. npm stops if they are the same file.
+    c.arg("--userconfig").arg(cache.0.join("no-user-config")).arg("--globalconfig").arg(cache.0.join("no-global-config"));
     run(&mut c, job)
 }
 
