@@ -90,7 +90,7 @@ The first three rounds with this build had one clear loss for QStar. The tool he
 
 - **Why it was changed.** When a key reaches an editor so late that its press and release arrive together, GPUI draws the change at the release without logging a frame, and the key is then paired with the next key's frame. A traced run of `f02ef0f`, the build just before, caught one: the page was drawn after 28 ms and logged after 62 ms. With 35 ms, drawn and logged agreed for all 160 page keys of two more traced runs.
 - **Checked on the screen itself.** That traced key was the first of its series, while the slow ones in the rounds came in the middle. So `pages.sh` watched the screen while each editor turned 80 pages, four runs each in turn, with the old 20 ms. The log put two QStar keys in the middle of a run at 57.5 and 57.3 ms. Their pages were on the screen after 48.8 and 50.8 ms, and a page can't be seen before it is drawn: the log had paired those keys with a later frame.
-- **What it costs.** The release now comes shortly before the next press, and macOS hands that press over later: 5.4 ms after it was sent instead of 1 ms. That is why QStar's typical key takes 7.5 ms here and 3.1 ms with 20 ms. From the key's arrival to the finished frame QStar takes 2.0 ms in both.
+- **What it may cost.** In these rounds QStar's typical key took 7.5 ms with the 35 ms hold and 3.1 ms with 20 ms. In traced runs macOS handed the next press over later with the longer hold, 5.4 ms after it was sent instead of 1 ms, while QStar itself needed 2.0 ms in both. That is not the whole story: marked with the 15.5 SDK, the same program took 2.2 ms with the same 35 ms hold. Why hasn't been traced.
 
 What the screen showed in those four runs, from the key being sent to the page being visible (this includes the display's own delay, and a 60 Hz screen changes every 16.7 ms):
 
@@ -594,6 +594,7 @@ The scripts are in [`script/compare-zed/`](../script/compare-zed):
 - `runs.sh`: alternating runs, with bad ones redone.
 - `analyze.py` and `table.py`: the numbers.
 - `keys.swift`, `win.swift`, `cpu.swift`: input, window and kernel readings.
+- `pages.swift`, `pages.sh`, `pages.py`: page through the project while the screen is watched, and score it. `runs.sh` builds the tools the first time; to run `pages.sh` on its own, build `pages` with `swiftc -O pages.swift -o pages` first.
 
 Raw files stay in `$TMPDIR/qstar-vs-zed/<run>/` (`frames.txt`, `marks.txt`, `keys-*.txt`, `cpu-*.txt`), so any number can be checked by hand.
 
