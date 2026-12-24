@@ -361,6 +361,8 @@ brew trust --cask sathwik-e/qstar/qstar
 brew install --cask qstar
 ```
 
+If you installed QStar before its repository was renamed from `ide` to `qstar`, updates stop with "Refusing to load cask … from untrusted tap": Homebrew trusted the old address. Run the same `brew trust` line once, then `brew upgrade --cask qstar`.
+
 That installs QStar.app and the `qstar` terminal command. QStar offers new versions itself (see Updates above); `brew upgrade --cask qstar` also works. Releases are built and tested by GitHub Actions when a `v*` tag is pushed (`.github/workflows/release.yml`); `script/publish-release.sh vX.Y.Z` then publishes them and updates `Casks/qstar.rb`.
 
 Or download `QStar-<version>-macos-universal.zip` from [Releases](https://github.com/sathwik-e/qstar/releases). Read the next section first: macOS will block it.

@@ -53,6 +53,8 @@ pub struct Updater {
     announced: Option<String>,
     /// Title of the last update notice shown (the self-test reads it).
     pub last_notice: Option<&'static str>,
+    /// The cask Homebrew won't load until it is trusted.
+    untrusted: Option<String>,
 }
 impl Global for Updater {}
 
@@ -67,7 +69,7 @@ fn set_state(cx: &mut App, state: State) {
 
 impl Default for Updater {
     fn default() -> Self {
-        Self { state: State::Idle, announced: None, last_notice: None }
+        Self { state: State::Idle, announced: None, last_notice: None, untrusted: None }
     }
 }
 
@@ -200,6 +202,10 @@ pub fn install_kind() -> Install {
         };
     }
     let Some(app) = running_bundle() else { return Install::Unbundled };
+    // Tests: a stand-in for Homebrew, too.
+    if let (Some(_), Some(brew)) = (std::env::var_os("QSTAR_UPDATE_APP"), std::env::var_os("QSTAR_UPDATE_BREW")) {
+        return Install::Homebrew { brew: brew.into() };
+    }
     if std::env::var_os("QSTAR_UPDATE_APP").is_some() {
         return Install::Bundle(app);
     }
@@ -456,33 +462,98 @@ fn install_linux_with(release: &Release, dir: &Path, version_of: impl Fn(&Path) 
     result
 }
 
-/// `brew upgrade --cask qstar`, then check the new version is in place.
-fn install_homebrew(release: &Release, brew: &Path) -> Result<(), String> {
+/// Why an update couldn't be installed.
+#[derive(Debug, PartialEq)]
+enum Failure {
+    /// Homebrew has to be told to trust this cask (its full name) first.
+    Untrusted(String),
+    Other(String),
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Failure::Other(message)
+    }
+}
+
+fn run_homebrew(brew: &Path, args: &[&str]) -> Result<std::process::Output, String> {
     let prefix = brew.parent().map(|p| p.display().to_string()).unwrap_or_default();
-    let run = |args: &[&str]| {
-        crate::util::cmd(brew)
-            .args(args)
-            .env("PATH", format!("{prefix}:/usr/bin:/bin:/usr/sbin:/sbin"))
-            .env("HOMEBREW_NO_AUTOREMOVE", "1")
-            .env("HOMEBREW_NO_ENV_HINTS", "1")
-            .env("NONINTERACTIVE", "1")
-            .output()
-            .map_err(|e| format!("Couldn't run Homebrew: {e}"))
-    };
+    crate::util::cmd(brew)
+        .args(args)
+        .env("PATH", format!("{prefix}:/usr/bin:/bin:/usr/sbin:/sbin"))
+        .env("HOMEBREW_NO_AUTOREMOVE", "1")
+        .env("HOMEBREW_NO_ENV_HINTS", "1")
+        .env("NONINTERACTIVE", "1")
+        .output()
+        .map_err(|e| format!("Couldn't run Homebrew: {e}"))
+}
+
+/// The QStar cask Homebrew says it won't load, as `user/tap/qstar`. It keeps
+/// trust by a source's address, and follows a repository that was renamed: whoever
+/// trusted QStar at its old address (sathwik-e/ide) gets this at the new one.
+fn refused_cask(output: &str) -> Option<&str> {
+    let (_, rest) = output.split_once("Refusing to load cask ")?;
+    let (name, _) = rest.split_once(" from untrusted tap ")?;
+    let parts: Vec<&str> = name.split('/').collect();
+    let plain = |part: &&str| !part.is_empty() && !part.starts_with('-') && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+    (parts.len() == 3 && parts[2] == "qstar" && parts.iter().all(plain)).then_some(name)
+}
+
+/// Whether `remote` is where QStar is published.
+fn is_our_repository(remote: &str) -> bool {
+    let remote = remote.trim().trim_end_matches('/').to_ascii_lowercase();
+    remote.strip_suffix(".git").unwrap_or(&remote) == "https://github.com/sathwik-e/qstar"
+}
+
+/// Whether `cask` comes from QStar's own repository. Only that is offered to
+/// be trusted.
+fn is_our_cask(brew: &Path, cask: &str) -> bool {
+    let Some((tap, _)) = cask.rsplit_once('/') else { return false };
+    let Ok(out) = run_homebrew(brew, &["--repo", tap]) else { return false };
+    let folder = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() || folder.is_empty() {
+        return false;
+    }
+    let remote = crate::util::cmd("/usr/bin/git").args(["-C", &folder, "remote", "get-url", "origin"]).output();
+    remote.is_ok_and(|out| out.status.success() && is_our_repository(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// Let Homebrew load this one cask, not all of its source.
+fn trust_cask(brew: &Path, cask: &str) -> Result<(), String> {
+    if !is_our_cask(brew, cask) {
+        return Err(format!("{cask} is not from QStar's repository."));
+    }
+    let out = run_homebrew(brew, &["trust", "--cask", cask])?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(format!("brew trust --cask {cask}: {}", String::from_utf8_lossy(&out.stderr).trim()))
+}
+
+/// `brew upgrade --cask qstar`, then check the new version is in place.
+fn install_homebrew(release: &Release, brew: &Path) -> Result<(), Failure> {
+    let run = |args: &[&str]| run_homebrew(brew, args);
+    let app = std::env::var_os("QSTAR_UPDATE_APP").map_or_else(|| PathBuf::from("/Applications/QStar.app"), PathBuf::from);
     // Homebrew only refreshes taps once a day on its own.
     let _ = run(&["update", "--quiet"]);
     let out = run(&["upgrade", "--cask", "qstar"])?;
-    let installed = bundle_version(Path::new("/Applications/QStar.app"));
+    let installed = bundle_version(&app);
     if installed.as_deref() == Some(release.version.as_str()) {
         return Ok(());
     }
     let text = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
+    if let Some(cask) = refused_cask(&text)
+        && is_our_cask(brew, cask)
+    {
+        return Err(Failure::Untrusted(cask.to_string()));
+    }
     let tail: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).rev().take(3).collect();
     Err(if tail.is_empty() {
         format!("Homebrew didn't install {} yet. Try again later, or run: brew upgrade --cask qstar", release.version)
     } else {
         format!("brew upgrade --cask qstar: {}", tail.into_iter().rev().collect::<Vec<_>>().join(" · "))
-    })
+    }
+    .into())
 }
 
 // ----------------------------------------------------------------------- UI
@@ -574,6 +645,47 @@ fn announce_ready(cx: &mut App, release: &Release) {
     );
 }
 
+fn announce_untrusted(cx: &mut App, release: &Release) {
+    notify(
+        cx,
+        "Homebrew needs your OK",
+        Notification::warning(format!(
+            "Homebrew only installs from pages you trust, and QStar's page on GitHub has a new name. This trusts QStar only, then installs {}.",
+            release.version
+        ))
+        .action(button("update-trust", "Trust and Update", trust_and_install)),
+    );
+}
+
+/// Trust QStar's cask in Homebrew, because the user said so, and go on with
+/// the update.
+pub fn trust_and_install(cx: &mut App) {
+    let cask = cx.default_global::<Updater>().untrusted.take();
+    let (Some(cask), Install::Homebrew { brew }) = (cask, install_kind()) else {
+        return install(cx);
+    };
+    let State::Available(release) = state(cx) else { return };
+    set_state(cx, State::Installing(release.clone()));
+    let task = cx.background_spawn(async move { trust_cask(&brew, &cask) });
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        let _ = cx.update(|cx| {
+            set_state(cx, State::Available(release));
+            match result {
+                Ok(()) => {
+                    log::info!("update: Homebrew trusts QStar's cask now");
+                    install(cx);
+                }
+                Err(err) => {
+                    log::warn!("update: {err}");
+                    notify(cx, "Update failed", Notification::warning(err).action(button("update-retry", "Try again", install)));
+                }
+            }
+        });
+    })
+    .detach();
+}
+
 /// Install the available update.
 pub fn install(cx: &mut App) {
     install_now(cx, false);
@@ -602,9 +714,9 @@ fn install_now(cx: &mut App, quiet: bool) {
     let task = cx.background_spawn(async move {
         match &kind {
             Install::Homebrew { brew } => install_homebrew(&r, brew),
-            Install::Bundle(app) => install_bundle(&r, app),
-            Install::Exe(exe) => install_exe(&r, exe),
-            Install::LinuxDir(dir) => install_linux(&r, dir),
+            Install::Bundle(app) => install_bundle(&r, app).map_err(Failure::from),
+            Install::Exe(exe) => install_exe(&r, exe).map_err(Failure::from),
+            Install::LinuxDir(dir) => install_linux(&r, dir).map_err(Failure::from),
             Install::Unbundled => Ok(()),
         }
     });
@@ -616,7 +728,18 @@ fn install_now(cx: &mut App, quiet: bool) {
                 set_state(cx, State::Ready(release.clone()));
                 announce_ready(cx, &release);
             }
-            Err(err) => {
+            Err(Failure::Untrusted(cask)) => {
+                log::warn!("update: Homebrew doesn't trust {cask}");
+                set_state(cx, State::Available(release.clone()));
+                let updater = cx.default_global::<Updater>();
+                // Told apart from "Update available", which may have been shown.
+                let first = updater.untrusted.replace(cask).is_none();
+                if !quiet || first {
+                    updater.announced = Some(release.version.clone());
+                    announce_untrusted(cx, &release);
+                }
+            }
+            Err(Failure::Other(err)) => {
                 log::warn!("update: install failed: {err}");
                 set_state(cx, State::Available(release.clone()));
                 let updater = cx.default_global::<Updater>();
@@ -743,6 +866,39 @@ mod tests {
         let release = Release { version: version.clone(), page: String::new(), zip: String::new(), sha: String::new() };
         install_homebrew(&release, &brew).unwrap();
         assert_eq!(bundle_version(Path::new("/Applications/QStar.app")), Some(version));
+    }
+
+    /// What the real Homebrew says, with nothing trusted. Run with an empty
+    /// `XDG_CONFIG_HOME` of its own, so that nobody's settings change.
+    #[test]
+    #[ignore]
+    fn homebrew_refuses_then_trusts_the_cask() {
+        assert!(std::env::var_os("XDG_CONFIG_HOME").is_some(), "set XDG_CONFIG_HOME to an empty folder");
+        let Install::Homebrew { brew } = install_kind_for(Path::new("/Applications/QStar.app")) else {
+            panic!("QStar isn't installed with Homebrew");
+        };
+        let release = Release { version: "9.9.9".into(), page: String::new(), zip: String::new(), sha: String::new() };
+        let Err(Failure::Untrusted(cask)) = install_homebrew(&release, &brew) else { panic!("Homebrew didn't refuse") };
+        assert_eq!(cask, "sathwik-e/qstar/qstar");
+        trust_cask(&brew, &cask).unwrap();
+        // There is no 9.9.9, but nothing is refused.
+        assert!(matches!(install_homebrew(&release, &brew), Err(Failure::Other(_))));
+    }
+
+    #[test]
+    fn only_qstars_own_cask_is_offered_to_be_trusted() {
+        let said = |name: &str| format!("==> Updating\nError: Refusing to load cask {name} from untrusted tap a/b.\nRun `brew trust --cask {name}` or `brew trust a/b` to trust it.");
+        assert_eq!(refused_cask(&said("sathwik-e/qstar/qstar")), Some("sathwik-e/qstar/qstar"));
+        assert_eq!(refused_cask(&said("sathwik-e/ide/qstar")), Some("sathwik-e/ide/qstar"));
+        for name in ["sathwik-e/qstar/other", "qstar", "--all/x/qstar", "a b/c/qstar", "a//qstar", "a/b/c/qstar"] {
+            assert_eq!(refused_cask(&said(name)), None, "{name}");
+        }
+        assert_eq!(refused_cask("Error: Cask 'qstar' is not installed."), None);
+        assert!(is_our_repository("https://github.com/sathwik-e/qstar.git\n"));
+        assert!(is_our_repository("https://github.com/Sathwik-E/qstar"));
+        for other in ["https://github.com/someone/qstar", "https://github.com/sathwik-e/qstar-evil", "https://example.com/sathwik-e/qstar", ""] {
+            assert!(!is_our_repository(other), "{other}");
+        }
     }
 
     #[test]

@@ -449,6 +449,21 @@ impl Workspace {
                 update::check(cx, false);
             });
             let s = until(cx, 20, |s| matches!(s, State::Installing(_) | State::Ready(_))).await;
+            // A Homebrew that doesn't trust QStar: it is asked for, not done.
+            if std::env::var_os("QSTAR_UPDATE_BREW").is_some() {
+                let s = until(cx, 20, |s| matches!(s, State::Available(_) | State::Ready(_))).await;
+                smol::Timer::after(Duration::from_millis(1500)).await;
+                let notice = cx.update(|_, cx| cx.global::<update::Updater>().last_notice).ok().flatten();
+                let trusted = app.with_file_name("trusted").exists();
+                report.push((
+                    matches!(s, State::Available(_)) && notice == Some("Homebrew needs your OK") && !trusted,
+                    format!("a cask Homebrew doesn't trust is asked about first ({s:?}, notice {notice:?}, trusted {trusted})"),
+                ));
+                smol::Timer::after(Duration::from_secs(std::env::var("QSTAR_UPDATE_LOOK").ok().and_then(|s| s.parse().ok()).unwrap_or(0))).await;
+                let _ = cx.update(|_, cx| cx.defer(update::trust_and_install));
+                until(cx, 20, |s| matches!(s, State::Ready(_))).await;
+                report.push((app.with_file_name("trusted").exists(), "Trust and Update trusts it and goes on".into()));
+            }
             report.push((matches!(s, State::Installing(_) | State::Ready(_)), format!("with automatic installs on, the check installs it by itself ({s:?})")));
             let s = until(cx, 120, |s| matches!(s, State::Ready(_))).await;
             let version = update::bundle_version(&app);
