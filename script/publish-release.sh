@@ -35,7 +35,9 @@ for need in macos-universal.zip windows-x64.zip windows-x64-setup.exe linux-x64.
 done
 
 if ! gh release view "$TAG" >/dev/null 2>&1; then
-  gh release create "$TAG" --verify-tag --title "QStar $TAG" --generate-notes --notes-file .github/release-notice.md
+  # What's new in this version (docs/releases/<tag>.md, if there is one) comes first.
+  cat $(ls "docs/releases/$TAG.md" 2>/dev/null) .github/release-notice.md > "$WORK/notes.md"
+  gh release create "$TAG" --verify-tag --title "QStar $TAG" --generate-notes --notes-file "$WORK/notes.md"
 fi
 # Builds aren't reproducible: a file that's already on the release stays
 # (people may have it, and the cask may pin it).
