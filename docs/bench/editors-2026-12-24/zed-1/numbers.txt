@@ -1,0 +1,5 @@
+processes 1
+memory 229 MB
+idle_cpu 1527.1 1318.9
+page_cpu 4465.6 1527.1
+type_cpu 7486.5 4491.6

@@ -39,6 +39,31 @@ Build `006d8e6`, marked with the published app's SDK (15.5), against Zed 1.33.0,
 
 **A problem these rounds uncovered.** The first three rounds with the new colours (build `71220f4`) had a burst of up to eight frames in a row that took 6 to 9 ms, at the same moment in each round. The slowest 1% of typing frames was 4.82 ms, against 2.21 for Zed. The frames did no extra work. QStar was waiting for the display to give a picture back, because one more than needed was queued and nothing shortened the queue while someone typed. `006d8e6` leaves one frame out when that happens. The older builds could do this too: the three slow frames after keys 131 and 132 mentioned below look the same.
 
+## The released 0.9.7 next to four others, with Sublime Text, 24 December 2026
+
+The app people download, measured from outside like the round below it, on the same MacBook Air M4. The external display was set to look like 2560 × 1440 (60 Hz) this time, so these figures don't mix with older ones. Three rounds, a different order each round. Middle value, with the three runs in brackets; lower is better. No run was thrown out and no key was missed.
+
+| Measure | QStar 0.9.7 | QStar 0.9.6 | Zed 1.33.0 | VS Code 1.148.0 | Sublime Text 4215 |
+|---|---|---|---|---|---|
+| Start to window (ms) | 259.1 (259.1, 262.6, 257.8) | 348.8 (365, 348.8, 292.9) | 256.1 (256.1, 437.1, 253.8) | 309.1 (555.2, 308.8, 309.1) | 366.3 (366.3, 360.8, 408.8) |
+| Typed letter on screen, median (ms) | 33.45 (33.45, 31.25, 34.3) | 59.8 (59.2, 59.95, 59.8) | 40.55 (40.55, 40.55, 41.75) | 42.9 (42.9, 43.45, 39.55) | 39.6 (40.85, 39.6, 38.45) |
+| Typed letter on screen, slowest 5% (ms) | 41.4 (41.4, 40.2, 41.7) | 72 (74.5, 72, 71.4) | 62.1 (57.4, 62.1, 64.7) | 58.7 (58.7, 66.5, 57.8) | 58.5 (63.8, 51.4, 58.5) |
+| Page on screen, median (ms) | 35.55 (34.2, 37.15, 35.55) | 61.6 (60.65, 62.75, 61.6) | 42.65 (42.65, 42.8, 42.2) | 48.8 (48.8, 47.4, 50.25) | 34.5 (34, 34.5, 34.5) |
+| Page on screen, slowest 5% (ms) | 56.9 (50.7, 58.9, 56.9) | 81 (79.6, 81, 82.6) | 59.8 (62.3, 59.8, 56.6) | 65.1 (65.1, 61.8, 68.8) | 52.3 (50.5, 58.2, 52.3) |
+| CPU for the whole typing test (ms) | 2775 (2744, 2834, 2775) | 3626 (3626, 3551, 3691) | 3017 (2995, 3094, 3017) | 3798 (3804, 3798, 3781) | 539.4 (539.4, 521.4, 541.5) |
+| CPU per page (ms) | 11.03 (10.88, 11.42, 11.03) | 17.42 (17.42, 17.16, 17.91) | 36.73 (36.73, 36.77, 36.45) | 61.12 (61.12, 61.67, 60.66) | 10.14 (9.928, 11.5, 10.14) |
+| CPU while idle, per second (ms) | 9.99 (10.46, 9.99, 9.69) | 15.27 (16.23, 15.27, 13.94) | 20.68 (20.82, 18.23, 20.68) | 69.06 (67.69, 69.06, 73.64) | 0.48 (0.44, 0.5, 0.48) |
+| Memory, whole app (MB) | 179 (178, 179, 181) | 222 (223, 221, 222) | 229 (229, 229, 231) | 1005 (1005, 1014, 994) | 246 (247, 246, 245) |
+| Processes | 2 (2, 2, 2) | 2 (2, 2, 2) | 1 (1, 1, 1) | 8 (8, 8, 8) | 2 (2, 2, 2) |
+
+- **QStar is ahead on typed letters and memory.** Launch is a tie with Zed (3 ms), turning a page a tie with Sublime Text (1 ms).
+- **Sublime Text does far less work**: a fifth of QStar's processor time in the typing test with its suggestions off, and about a twentieth while idle. With suggestions on, as it ships, two single trials took about 890 ms, a third of QStar's. Its slowest pages are 5 ms quicker.
+- **Sublime Text needed two settings.** `scroll_speed` is 0, because it glides between pages and then has no moment when a page arrives. `auto_complete` is off, because no other editor here opens suggestions for the letter typed.
+- Sublime Text shows a typed letter in 44 ms and clears a deleted one in 32, one refresh apart. A picture-by-picture check showed each in one clean step. The others take about the same time for both. The table has the middle of all 40 keys.
+- The raw results are in [bench/editors-2026-12-24](bench/editors-2026-12-24).
+
+**Mistakes found on the way**, all before these rounds: Sublime Text first got `main.rs:6000:1` as the name of a new, empty file, and the tool first watched a strip to the right of where its text starts, so it timed the suggestion list instead of the letter.
+
 ## QStar, Zed and VS Code, watched on the screen, 24 December 2026
 
 VS Code keeps no log of its frames, so this test measures everything from outside, the same way for each editor (`threeway.sh` runs one editor once, `threeway.py` makes the table). Everything ran on an external 1920 × 1080 display at 60 Hz, not the Mac's own screen. Each opens the 12,000-line project alone, with a fresh profile, no extensions, no AI and **no language server**. Three rounds, the order changed each round. Middle value, with the three runs in brackets; lower is better. No run was thrown out.
