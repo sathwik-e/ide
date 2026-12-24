@@ -65,5 +65,9 @@ else sleep 18; fi
   c=$(sum); sleep 10; echo "idle_cpu $(sum) $c"
   c=$(sum); "$S/pages" $P 480 200 600 420 20 150 > "$D/pages.txt"; echo "page_cpu $(sum) $c"
   sleep 1.5; c=$(sum); "$S/shown" $P $X 140 900 560 40 > "$D/typed.txt"; echo "type_cpu $(sum) $c"
+  # What an editor puts off until the typing rests counts too, and at a slower
+  # hand it may come after every key.
+  sleep 3; echo "typed_cpu $(sum) $c"
+  c=$(sum); "$S/shown" $P $X 140 900 560 40 400 > "$D/slow.txt"; sleep 3; echo "slow_cpu $(sum) $c"
 } > "$D/numbers.txt"
 [ "$(osascript -e 'tell application "System Events" to unix id of first process whose frontmost is true')" = "$P" ] && touch "$D/ok" || echo "not in front at the end"

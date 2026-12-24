@@ -1,16 +1,17 @@
-// shown <pid> <x> <y> <width> <height> <keys>: how long after a key press the
+// shown <pid> <x> <y> <width> <height> <keys> [pause]: how long after a key press the
 // display shows the letter. On the empty line above the cursor it types a
 // letter and takes it back, over and over, at uneven moments, and watches that
 // part of the screen (points from the top left of the main display) through
 // ScreenCaptureKit, which says when each picture went to the display. First it
 // learns which pixels are the letter's, so nothing else on screen counts.
 // The same for any app. Prints one line per key: milliseconds, or "missed",
-// and when it was pressed.
+// and when it was pressed. Keys come [pause] to [pause] + 60 ms apart, 180 if
+// not given.
 import AppKit
 import ScreenCaptureKit
 
 let a = CommandLine.arguments
-let pid = pid_t(a[1])!, area = CGRect(x: Double(a[2])!, y: Double(a[3])!, width: Double(a[4])!, height: Double(a[5])!), count = Int(a[6])!
+let pid = pid_t(a[1])!, area = CGRect(x: Double(a[2])!, y: Double(a[3])!, width: Double(a[4])!, height: Double(a[5])!), count = Int(a[6])!, pause = a.count > 7 ? UInt32(a[7])! * 1000 : 180_000
 
 var base = mach_timebase_info_data_t(); mach_timebase_info(&base)
 func ms(_ ticks: UInt64) -> Double { Double(ticks) * Double(base.numer) / Double(base.denom) / 1e6 }
@@ -88,7 +89,7 @@ type(true); usleep(200_000); type(false); usleep(200_000) // a first change of s
 for i in 0..<count {
   let pressed = mach_absolute_time(), at = Date().timeIntervalSince1970
   type(i % 2 == 0)
-  usleep(useconds_t(180_000 + UInt32.random(in: 0..<60_000)))
+  usleep(useconds_t(pause + UInt32.random(in: 0..<60_000)))
   print(watcher.shown(i % 2 == 0, after: pressed).map { String(format: "%.1f", ms($0 - pressed)) } ?? "missed", String(format: "%.4f", at))
 }
 key(53, nil); usleep(300_000)
