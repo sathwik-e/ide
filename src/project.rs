@@ -271,7 +271,7 @@ fn cmake(file: &Path, root: Option<&Path>, shell: Shell) -> Option<Step> {
     // Where CMake puts it: a folder per list.
     if let Some((rel, program)) = cmake_program(&texts, file).and_then(|(d, n)| Some((d.strip_prefix(top).ok()?.to_path_buf(), n))).filter(|_| !moved) {
         steps.push(match shell {
-            Shell::Posix => words(shell, &[&format!("./{}", Path::new("build").join(rel).join(&program).display())]),
+            Shell::Posix => words(shell, &[&format!("./{}", Path::new("build").join(rel).join(&program).display()).replace(std::path::MAIN_SEPARATOR, "/")]),
             // Visual Studio's build goes in a Debug folder, Ninja's doesn't.
             Shell::PowerShell => {
                 let at = |dir: &str| {
@@ -742,7 +742,7 @@ mod tests {
         let (dir, line) = f.command("cs/App/Program.cs");
         assert_eq!(dir, Path::new("cs/App"));
         assert!(line.starts_with("dotnet run --project '") && line.ends_with("App.csproj'"), "{line}");
-        assert_eq!(f.command("cs/App/App.csproj").1, line);
+        assert_eq!(f.command("cs/App/App.csproj").1.replace('\\', "/"), line.replace('\\', "/"));
         let main = at("mvn", "mvn -q compile exec:java -Dexec.mainClass=com.x.Main");
         assert_eq!(f.command("mvn/src/main/java/com/x/Main.java"), main);
         assert_eq!(f.command("mvn/src/main/java/com/x/Util.java"), main, "a file without main starts the project's");

@@ -728,3 +728,22 @@ Semantic highlighting	सिमेंटिक हाइलाइटिंग
 Color names by what the language server says they are: parameters, types, macros	भाषा सर्वर के अनुसार नामों को उनके प्रकार से रंगें: पैरामीटर, टाइप, मैक्रो
 A folder can't go inside itself.	कोई फ़ोल्डर अपने ही अंदर नहीं जा सकता।
 “{}” already exists there.	“{}” वहाँ पहले से मौजूद है।
+Extensions: Browse Gallery…	एक्सटेंशन: गैलरी देखें…
+Helix mode (preview)	Helix मोड (प्रीव्यू)
+Helix: Toggle Selection Mode (Preview)	Helix: चयन मोड चालू/बंद करें (प्रीव्यू)
+Open a file in any common language. If its tools aren't on your computer, QStar offers to set them up in one step.	किसी भी आम भाषा की फ़ाइल खोलें। अगर उसके टूल आपके कंप्यूटर पर नहीं हैं, तो QStar उन्हें एक ही चरण में सेट अप करने का विकल्प देता है।
+Open terminal on startup	शुरू होने पर टर्मिनल खोलें
+Problems: Edit in One Tab	समस्याएँ: एक ही टैब में एडिट करें
+Results: Jump to Source	परिणाम: मूल जगह पर जाएँ
+Review Development Tools	डेवलपमेंट टूल जाँचें
+Search: Edit Results in One Tab	खोज: परिणाम एक ही टैब में एडिट करें
+Select a word with w or a line with x, then d to delete or c to change. Press i to type.	w से शब्द या x से लाइन चुनें, फिर मिटाने के लिए d या बदलने के लिए c दबाएँ। टाइप करने के लिए i दबाएँ।
+Set Up Languages…	भाषाएँ सेट अप करें…
+Setup: Review Development Tools	सेटअप: डेवलपमेंट टूल जाँचें
+Setup: Set Up Languages…	सेटअप: भाषाएँ सेट अप करें…
+Start a shell with each window. Otherwise use the terminal shortcut when needed.	हर विंडो के साथ एक शेल शुरू करता है। नहीं तो ज़रूरत होने पर टर्मिनल का शॉर्टकट इस्तेमाल करें।
+{} was still loading the project, so check the places that refer to it.	{} अभी प्रोजेक्ट लोड कर रहा था, इसलिए उन जगहों की जाँच करें जो इसका ज़िक्र करती हैं।
+Go to file  ·  > commands  ·  @ symbols  ·  : line	फ़ाइल पर जाएँ  ·  > कमांड  ·  @ सिंबल  ·  : लाइन
+No tasks found in this folder (package.json, Cargo.toml, Makefile, justfile, go.mod…)	इस फ़ोल्डर में कोई टास्क नहीं मिला (package.json, Cargo.toml, Makefile, justfile, go.mod…)
+Type a line number, e.g. :42 or :42:8	लाइन नंबर लिखें, जैसे :42 या :42:8
+No symbols in this file	इस फ़ाइल में कोई सिंबल नहीं है

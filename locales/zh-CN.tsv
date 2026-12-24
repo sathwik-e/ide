@@ -728,3 +728,22 @@ Semantic highlighting	语义高亮
 Color names by what the language server says they are: parameters, types, macros	按语言服务器给出的类别为名称着色：参数、类型、宏
 A folder can't go inside itself.	文件夹不能移到它自身里面。
 “{}” already exists there.	“{}”在那里已存在。
+Extensions: Browse Gallery…	扩展：浏览扩展库…
+Helix mode (preview)	Helix 模式（预览）
+Helix: Toggle Selection Mode (Preview)	Helix：切换选择模式（预览）
+Open a file in any common language. If its tools aren't on your computer, QStar offers to set them up in one step.	打开任何常用语言的文件。如果电脑上没有所需工具，QStar 可以一步完成设置。
+Open terminal on startup	启动时打开终端
+Problems: Edit in One Tab	问题：在一个标签页中编辑
+Results: Jump to Source	结果：跳转到源位置
+Review Development Tools	检查开发工具
+Search: Edit Results in One Tab	搜索：在一个标签页中编辑结果
+Select a word with w or a line with x, then d to delete or c to change. Press i to type.	按 w 选择单词，按 x 选择整行，再按 d 删除或按 c 修改。按 i 开始输入。
+Set Up Languages…	设置语言…
+Setup: Review Development Tools	设置向导：检查开发工具
+Setup: Set Up Languages…	设置向导：设置语言…
+Start a shell with each window. Otherwise use the terminal shortcut when needed.	每个窗口都启动一个 shell。否则请在需要时使用终端快捷键。
+{} was still loading the project, so check the places that refer to it.	{} 当时仍在加载项目，请检查引用它的位置。
+Go to file  ·  > commands  ·  @ symbols  ·  : line	转到文件  ·  > 命令  ·  @ 符号  ·  : 行
+No tasks found in this folder (package.json, Cargo.toml, Makefile, justfile, go.mod…)	此文件夹中没有找到任务 (package.json, Cargo.toml, Makefile, justfile, go.mod…)
+Type a line number, e.g. :42 or :42:8	输入行号，例如 :42 或 :42:8
+No symbols in this file	此文件中没有符号

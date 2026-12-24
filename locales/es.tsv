@@ -728,3 +728,22 @@ Semantic highlighting	Resaltado semántico
 Color names by what the language server says they are: parameters, types, macros	Colorea los nombres según lo que el servidor de lenguaje dice que son: parámetros, tipos, macros
 A folder can't go inside itself.	Una carpeta no puede ir dentro de sí misma.
 “{}” already exists there.	“{}” ya existe allí.
+Extensions: Browse Gallery…	Extensiones: Explorar la galería…
+Helix mode (preview)	Modo Helix (versión preliminar)
+Helix: Toggle Selection Mode (Preview)	Helix: Activar o desactivar el modo de selección (versión preliminar)
+Open a file in any common language. If its tools aren't on your computer, QStar offers to set them up in one step.	Abre un archivo de cualquier lenguaje común. Si sus herramientas no están en tu equipo, QStar te ofrece configurarlas en un solo paso.
+Open terminal on startup	Abrir el terminal al iniciar
+Problems: Edit in One Tab	Problemas: Editar en una sola pestaña
+Results: Jump to Source	Resultados: Ir al origen
+Review Development Tools	Revisar las herramientas de desarrollo
+Search: Edit Results in One Tab	Buscar: Editar los resultados en una sola pestaña
+Select a word with w or a line with x, then d to delete or c to change. Press i to type.	Selecciona una palabra con w o una línea con x; luego d para borrar o c para cambiar. Pulsa i para escribir.
+Set Up Languages…	Configurar lenguajes…
+Setup: Review Development Tools	Configuración: Revisar las herramientas de desarrollo
+Setup: Set Up Languages…	Configuración: Configurar lenguajes…
+Start a shell with each window. Otherwise use the terminal shortcut when needed.	Inicia un shell con cada ventana. Si no, usa el atajo del terminal cuando lo necesites.
+{} was still loading the project, so check the places that refer to it.	{} aún estaba cargando el proyecto, así que revisa los lugares que lo mencionan.
+Go to file  ·  > commands  ·  @ symbols  ·  : line	Ir a un archivo  ·  > comandos  ·  @ símbolos  ·  : línea
+No tasks found in this folder (package.json, Cargo.toml, Makefile, justfile, go.mod…)	No se encontraron tareas en esta carpeta (package.json, Cargo.toml, Makefile, justfile, go.mod…)
+Type a line number, e.g. :42 or :42:8	Escribe un número de línea, p. ej. :42 o :42:8
+No symbols in this file	No hay símbolos en este archivo

@@ -728,3 +728,22 @@ Semantic highlighting	Realce semântico
 Color names by what the language server says they are: parameters, types, macros	Colore os nomes conforme o que o servidor de linguagem diz que eles são: parâmetros, tipos, macros
 A folder can't go inside itself.	Uma pasta não pode ir para dentro de si mesma.
 “{}” already exists there.	“{}” já existe lá.
+Extensions: Browse Gallery…	Extensões: Explorar a galeria…
+Helix mode (preview)	Modo Helix (prévia)
+Helix: Toggle Selection Mode (Preview)	Helix: Ativar/desativar o modo de seleção (prévia)
+Open a file in any common language. If its tools aren't on your computer, QStar offers to set them up in one step.	Abra um arquivo em qualquer linguagem comum. Se as ferramentas não estiverem no seu computador, o QStar oferece configurá-las em um só passo.
+Open terminal on startup	Abrir o terminal ao iniciar
+Problems: Edit in One Tab	Problemas: Editar em uma única aba
+Results: Jump to Source	Resultados: Ir para a origem
+Review Development Tools	Revisar ferramentas de desenvolvimento
+Search: Edit Results in One Tab	Busca: Editar os resultados em uma única aba
+Select a word with w or a line with x, then d to delete or c to change. Press i to type.	Selecione uma palavra com w ou uma linha com x; depois d para excluir ou c para alterar. Pressione i para digitar.
+Set Up Languages…	Configurar linguagens…
+Setup: Review Development Tools	Configuração: Revisar ferramentas de desenvolvimento
+Setup: Set Up Languages…	Configuração: Configurar linguagens…
+Start a shell with each window. Otherwise use the terminal shortcut when needed.	Inicia um shell com cada janela. Caso contrário, use o atalho do terminal quando precisar.
+{} was still loading the project, so check the places that refer to it.	{} ainda estava carregando o projeto, então confira os lugares que fazem referência a ele.
+Go to file  ·  > commands  ·  @ symbols  ·  : line	Ir para arquivo  ·  > comandos  ·  @ símbolos  ·  : linha
+No tasks found in this folder (package.json, Cargo.toml, Makefile, justfile, go.mod…)	Nenhuma tarefa encontrada nesta pasta (package.json, Cargo.toml, Makefile, justfile, go.mod…)
+Type a line number, e.g. :42 or :42:8	Digite um número de linha, p. ex. :42 ou :42:8
+No symbols in this file	Nenhum símbolo neste arquivo
