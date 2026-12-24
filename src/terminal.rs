@@ -11,7 +11,7 @@ use alacritty_terminal::{
     sync::FairMutex,
     term::{Config, Term, TermMode, cell::Flags, search::{Match, RegexIter, RegexSearch}},
     tty,
-    vte::ansi::{Color, NamedColor, Rgb},
+    vte::ansi::{Color, NamedColor, Processor, Rgb},
 };
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{
@@ -106,7 +106,8 @@ pub enum TerminalEvent {
 pub struct TerminalView {
     first_wakeup: Option<std::time::Instant>,
     term: Arc<FairMutex<Term<Listener>>>,
-    notifier: Notifier,
+    /// None when no shell would start: the terminal then only says why.
+    notifier: Option<Notifier>,
     focus_handle: FocusHandle,
     pub title: SharedString,
     pub exited: bool,
@@ -116,7 +117,7 @@ pub struct TerminalView {
     selecting: bool,
     cwd: PathBuf,
     #[cfg(unix)]
-    pid: u32,
+    pid: Option<u32>,
     /// The shell's working directory, and when it was last asked.
     shell_cwd: Option<(std::time::Instant, PathBuf)>,
     find: Option<TermFind>,
@@ -162,6 +163,48 @@ pub(crate) fn with_kits(shell: &str) -> Option<(Vec<String>, String)> {
     Some((args, crate::util::login_path()))
 }
 
+/// Windows' own program `name` in System32, by its full path: PATH may lack
+/// the folder, or have another program of that name.
+#[cfg(windows)]
+fn system_program(name: &str) -> String {
+    let path = std::env::var_os("SystemRoot").map(|root| PathBuf::from(root).join("System32").join(name)).filter(|p| p.is_file());
+    path.map_or_else(|| name.rsplit('\\').next().unwrap_or(name).to_string(), |p| p.to_string_lossy().to_string())
+}
+
+/// The plain shell for when the usual one doesn't start.
+fn backup_shell() -> tty::Shell {
+    #[cfg(windows)]
+    return tty::Shell::new(system_program("cmd.exe"), Vec::new());
+    #[cfg(unix)]
+    tty::Shell::new("/bin/sh".to_string(), Vec::new())
+}
+
+fn backup_shell_name() -> String {
+    if cfg!(windows) { "cmd.exe".into() } else { "sh".into() }
+}
+
+/// Start `shell`, else `backup`, in `options`' folder, else in the home
+/// folder. The shell that started, or what was wrong with the first.
+fn start_shell(options: &tty::Options, size: WindowSize, shell: (String, Vec<String>), backup: Option<tty::Shell>) -> Result<(tty::Pty, bool), String> {
+    let first = tty::Shell::new(shell.0.clone(), shell.1);
+    let home = dirs::home_dir();
+    let mut problem = None;
+    for (backed_up, program) in std::iter::once((false, first)).chain(backup.map(|b| (true, b))) {
+        for dir in [&options.working_directory, &home] {
+            let options = tty::Options { shell: Some(program.clone()), working_directory: dir.clone(), ..options.clone() };
+            match tty::new(&options, size, 0) {
+                Ok(pty) => {
+                    if let Some(problem) = &problem {
+                        log::warn!("the usual terminal didn't start ({problem}); another did (backup shell: {backed_up})");
+                    }
+                    return Ok((pty, backed_up));
+                }
+                Err(e) => _ = problem.get_or_insert(format!("{}: {e}", shell.0)),
+            }
+        }
+    }
+    Err(problem.unwrap_or_default())
+}
 
 impl TerminalView {
     pub fn new(cwd: Option<PathBuf>, setup: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -175,7 +218,7 @@ impl TerminalView {
         let term = Arc::new(FairMutex::new(term));
 
         #[cfg(unix)]
-        let (shell, shell_args) = (std::env::var("SHELL").unwrap_or_else(|_| crate::util::default_shell().into()), vec!["-l".to_string()]);
+        let (shell, shell_args) = (crate::util::user_shell(), vec!["-l".to_string()]);
         // The languages QStar set up are for its own programs only, and a
         // shell's start-up files set PATH anew: put them back after those.
         #[cfg(unix)]
@@ -187,9 +230,11 @@ impl TerminalView {
         // blocks the npm.ps1 and npx.ps1 that Node installs; this one, for
         // this terminal only, runs scripts that are local or signed.
         #[cfg(windows)]
-        let (shell, shell_args) = ("powershell.exe".to_string(), ["-NoLogo", "-ExecutionPolicy", "RemoteSigned"].map(str::to_string).to_vec());
+        let (shell, shell_args) = (system_program("WindowsPowerShell\\v1.0\\powershell.exe"), ["-NoLogo", "-ExecutionPolicy", "RemoteSigned"].map(str::to_string).to_vec());
         // Pass a fixed script directly to the local shell. Never paste a
         // multi-line install into the user's interactive or remote session.
+        // An installation is written for this one shell.
+        let backup = setup.is_none().then(backup_shell);
         #[cfg(unix)]
         let (shell, shell_args) = if let Some(script) = setup {
             ("/bin/bash".to_string(), vec!["-c".to_string(), script])
@@ -212,7 +257,7 @@ impl TerminalView {
         env.insert("TERM_PROGRAM".to_string(), "qstar".to_string());
         let start_dir = cwd.filter(|p| p.is_dir()).or_else(dirs::home_dir);
         let options = tty::Options {
-            shell: Some(tty::Shell::new(shell.clone(), shell_args)),
+            shell: None,
             working_directory: start_dir.clone(),
             drain_on_exit: true,
             env,
@@ -225,17 +270,32 @@ impl TerminalView {
             cell_width: 8,
             cell_height: 16,
         };
-        let pty = tty::new(&options, window_size, 0).expect("failed to open a pty");
         #[cfg(unix)]
-        let pid = pty.child().id();
-        #[cfg(unix)]
-        log::info!("terminal shell {shell} started as pid {}", pty.child().id());
-        #[cfg(windows)]
-        log::info!("terminal shell {shell} started");
-        let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)
-            .expect("failed to start terminal");
-        let notifier = Notifier(event_loop.channel());
-        event_loop.spawn();
+        let mut pid = None;
+        let started = start_shell(&options, window_size, (shell.clone(), shell_args), backup).and_then(|(pty, backed_up)| {
+            let name = if backed_up { backup_shell_name() } else { shell.clone() };
+            #[cfg(unix)]
+            {
+                pid = Some(pty.child().id());
+                log::info!("terminal shell {name} started as pid {}", pty.child().id());
+            }
+            #[cfg(windows)]
+            log::info!("terminal shell {name} started");
+            let event_loop = EventLoop::new(term.clone(), listener, pty, true, false).map_err(|e| e.to_string())?;
+            let notifier = Notifier(event_loop.channel());
+            event_loop.spawn();
+            Ok((notifier, name))
+        });
+        let (notifier, shell) = match started {
+            Ok((notifier, name)) => (Some(notifier), name),
+            Err(problem) => {
+                log::error!("no terminal: {problem}");
+                let text = format!("QStar couldn't start a terminal.\r\n{problem}\r\n\r\nCheck that this shell is installed, then open a new terminal.\r\n");
+                let mut parser: Processor = Processor::new();
+                parser.advance(&mut *term.lock(), text.as_bytes());
+                (None, shell)
+            }
+        };
 
         let events = cx.spawn_in(window, async move |this, cx| {
             while let Ok(event) = rx.recv().await {
@@ -337,7 +397,9 @@ impl TerminalView {
     }
 
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
-        self.notifier.notify(bytes);
+        if let Some(notifier) = &self.notifier {
+            notifier.notify(bytes);
+        }
     }
 
     /// Run a shell command line in this terminal, as if typed.
@@ -362,7 +424,9 @@ impl TerminalView {
             self.size = next;
             self.term.lock().resize(next);
             let ws = self.window_size();
-            self.notifier.on_resize(ws);
+            if let Some(notifier) = &mut self.notifier {
+                notifier.on_resize(ws);
+            }
         }
     }
 
@@ -548,12 +612,12 @@ impl TerminalView {
 
     #[cfg(target_os = "linux")]
     fn ask_shell_dir(&self) -> Option<PathBuf> {
-        std::fs::read_link(format!("/proc/{}/cwd", self.pid)).ok()
+        std::fs::read_link(format!("/proc/{}/cwd", self.pid?)).ok()
     }
 
     #[cfg(target_os = "macos")]
     fn ask_shell_dir(&self) -> Option<PathBuf> {
-        let out = std::process::Command::new("lsof").args(["-a", "-p", &self.pid.to_string(), "-d", "cwd", "-Fn"]).output().ok()?;
+        let out = std::process::Command::new("lsof").args(["-a", "-p", &self.pid?.to_string(), "-d", "cwd", "-Fn"]).output().ok()?;
         String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.strip_prefix('n').map(PathBuf::from))
     }
 
@@ -1178,5 +1242,37 @@ impl Render for TerminalView {
                     .children(cursor_el),
             )
             .children(find_bar)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(windows)]
+    use super::system_program;
+    use super::{WindowSize, backup_shell, start_shell, tty};
+
+    /// A shell that is gone (or not on PATH) once took all of QStar down.
+    #[test]
+    fn a_missing_shell_is_replaced_or_explained() {
+        let size = WindowSize { num_lines: 24, num_cols: 80, cell_width: 8, cell_height: 16 };
+        let missing = || ("no-such-shell-for-qstar".to_string(), Vec::new());
+        let options = tty::Options { working_directory: Some(std::env::temp_dir()), ..Default::default() };
+        let (pty, backed_up) = start_shell(&options, size, missing(), Some(backup_shell())).expect("the backup starts");
+        assert!(backed_up);
+        drop(pty);
+        let problem = start_shell(&options, size, missing(), None).err().unwrap();
+        assert!(problem.starts_with("no-such-shell-for-qstar: "), "{problem}");
+        // A folder that is gone doesn't cost you the usual shell.
+        let gone = tty::Options { working_directory: Some(std::env::temp_dir().join("qstar-no-such-folder")), ..Default::default() };
+        let usual = backup_shell();
+        let (_pty, backed_up) = start_shell(&gone, size, (if cfg!(windows) { system() } else { "/bin/sh".into() }, Vec::new()), Some(usual)).unwrap();
+        assert!(!backed_up);
+    }
+
+    fn system() -> String {
+        #[cfg(windows)]
+        return system_program("WindowsPowerShell\\v1.0\\powershell.exe");
+        #[cfg(unix)]
+        String::new()
     }
 }

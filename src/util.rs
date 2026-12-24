@@ -191,7 +191,7 @@ pub fn login_path() -> String {
 /// The PATH your login shell sets up.
 #[cfg(not(windows))]
 fn shell_path() -> String {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| default_shell().into());
+    let shell = user_shell();
     crate::util::cmd(&shell)
         .args(["-ilc", "printf '%s' \"$PATH\""])
         .output()
@@ -207,6 +207,13 @@ fn shell_path() -> String {
 #[cfg(not(windows))]
 pub fn default_shell() -> &'static str {
     if MAC { "/bin/zsh" } else { "/bin/bash" }
+}
+
+/// Your shell, `$SHELL`, unless it names a program that isn't there.
+#[cfg(not(windows))]
+pub fn user_shell() -> String {
+    let there = |s: &String| !s.is_empty() && (!s.contains('/') || std::path::Path::new(s).is_file());
+    std::env::var("SHELL").ok().filter(there).unwrap_or_else(|| default_shell().into())
 }
 
 /// Whether this is the Mac build. Everywhere else the Mac's ⌘ is Ctrl.
