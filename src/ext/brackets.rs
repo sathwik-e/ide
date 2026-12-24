@@ -3,7 +3,9 @@
 
 use std::ops::Range;
 
-use super::lexer::{self, Cursor, Syntax};
+#[cfg(test)]
+use super::lexer;
+use super::lexer::{Cursor, Region};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bracket {
@@ -14,9 +16,14 @@ pub enum Bracket {
 }
 
 /// Brackets in `text` with their colors. Skips comments and strings.
-pub fn scan(text: &str, syn: &Syntax) -> Vec<(Range<usize>, Bracket)> {
-    let regions = lexer::regions(text, syn);
-    let mut cursor = Cursor::new(&regions);
+#[cfg(test)]
+pub fn scan(text: &str, syn: &lexer::Syntax) -> Vec<(Range<usize>, Bracket)> {
+    scan_in(text, &lexer::regions(text, syn))
+}
+
+/// The same, when the comments and strings are known.
+pub fn scan_in(text: &str, regions: &[(Range<usize>, Region)]) -> Vec<(Range<usize>, Bracket)> {
+    let mut cursor = Cursor::new(regions);
     let mut out: Vec<(Range<usize>, Bracket)> = Vec::new();
     // (byte offset, the closer it expects, index into `out`)
     let mut stack: Vec<(u8, usize)> = Vec::new();

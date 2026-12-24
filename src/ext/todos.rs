@@ -3,7 +3,7 @@
 
 use std::{ops::Range, path::{Path, PathBuf}};
 
-use super::lexer::{self, Region};
+use super::lexer::{self, Region, Syntax};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tag {
@@ -62,14 +62,16 @@ fn is_word(b: u8) -> bool {
 /// Find tags in `text` for language `lang`.
 pub fn scan(text: &str, lang: &str) -> Vec<Hit> {
     let syn = lexer::syntax_for(lang);
+    let regions = if syn.prose { Vec::new() } else { lexer::regions(text, &syn) };
+    scan_in(text, &syn, &regions)
+}
+
+/// The same, when the comments and strings are known. Prose needs none.
+pub fn scan_in(text: &str, syn: &Syntax, regions: &[(Range<usize>, Region)]) -> Vec<Hit> {
     let spans: Vec<Range<usize>> = if syn.prose {
         vec![0..text.len()]
     } else {
-        lexer::regions(text, &syn)
-            .into_iter()
-            .filter(|(_, k)| *k == Region::Comment)
-            .map(|(r, _)| r)
-            .collect()
+        regions.iter().filter(|(_, k)| *k == Region::Comment).map(|(r, _)| r.clone()).collect()
     };
     let bytes = text.as_bytes();
     let mut out = Vec::new();

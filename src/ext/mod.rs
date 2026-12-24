@@ -147,11 +147,15 @@ pub fn scan(text: &str, lang: &str, ext: &Extensions, head: Option<&str>) -> Sca
     if ext.color_highlight && small {
         out.colors = colors::scan(text, lang);
     }
+    let syntax = lexer::syntax_for(lang);
+    let brackets = ext.bracket_colors && small && has_brackets(lang);
+    // Both skip strings or comments, and finding those is most of the work.
+    let regions = if brackets || ext.todo_highlight && !syntax.prose { lexer::regions(text, &syntax) } else { Vec::new() };
     if ext.todo_highlight {
-        out.todos = todos::scan(text, lang);
+        out.todos = todos::scan_in(text, &syntax, &regions);
     }
-    if ext.bracket_colors && small && has_brackets(lang) {
-        out.brackets = brackets::scan(text, &lexer::syntax_for(lang));
+    if brackets {
+        out.brackets = brackets::scan_in(text, &regions);
     }
     if ext.git_gutter
         && let Some(head) = head
@@ -258,18 +262,17 @@ pub fn apply(state: &mut BufferExt, scan: &Scan, dark: bool, bookmarks_color: Hs
 
     let palette = bracket_palette(dark);
     let unmatched: Hsla = gpui_kit::rgb(0xFF4D4D).into();
-    let brackets: Vec<TextDecoration> = scan
-        .brackets
-        .iter()
-        .map(|(range, kind)| {
-            let color = match kind {
-                brackets::Bracket::Depth(d) => palette[d % palette.len()],
-                brackets::Bracket::Unmatched => unmatched,
-            };
-            TextDecoration::new(range.clone(), HighlightStyle { color: Some(color), ..Default::default() })
-        })
-        .collect();
-    state.brackets.set(brackets, cx);
+    let brackets = scan.brackets.iter().map(|(range, kind)| {
+        let color = match kind {
+            brackets::Bracket::Depth(d) => palette[d % palette.len()],
+            brackets::Bracket::Unmatched => unmatched,
+        };
+        TextDecoration::new(range.clone(), HighlightStyle { color: Some(color), ..Default::default() })
+    });
+    // Thousands in a long file, and most edits only move them.
+    if !state.brackets.holds(brackets.clone(), cx) {
+        state.brackets.set(brackets.collect(), cx);
+    }
 
     if let Some(git) = &scan.git {
         let line_range = |lines: &Range<usize>| {

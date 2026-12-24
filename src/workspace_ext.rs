@@ -558,7 +558,7 @@ impl Workspace {
 
     /// How long until tab `id` has gone `rest` without an edit; `None` when
     /// it already has.
-    fn ext_until_rest(&self, id: u64, rest: Duration) -> Option<Duration> {
+    pub(super) fn ext_until_rest(&self, id: u64, rest: Duration) -> Option<Duration> {
         let edited = self.ext.get(&id)?.edited?;
         rest.checked_sub(edited.elapsed()).filter(|left| !left.is_zero())
     }

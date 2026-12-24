@@ -150,14 +150,33 @@ fn is_word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
 }
 
+/// The bytes a comment or string can start with. Most of a file is none of them.
+fn starts(syn: &Syntax) -> [bool; 256] {
+    let mut starts = [false; 256];
+    let markers = syn.block_comments.iter().map(|(open, _)| open).chain(syn.line_comments);
+    for first in markers.filter_map(|marker| marker.as_bytes().first()) {
+        starts[*first as usize] = true;
+    }
+    for quote in syn.quotes.iter().filter(|quote| quote.is_ascii()) {
+        starts[*quote as usize] = true;
+    }
+    starts[b'r' as usize] |= syn.raw_strings;
+    starts
+}
+
 /// Comment and string spans in `text`, in order and non-overlapping.
 pub fn regions(text: &str, syn: &Syntax) -> Vec<(Range<usize>, Region)> {
     let bytes = text.as_bytes();
     let n = bytes.len();
+    let starts = starts(syn);
     let mut out = Vec::new();
     let mut i = 0;
     'scan: while i < n {
         let b = bytes[i];
+        if !starts[b as usize] {
+            i += 1;
+            continue;
+        }
         // Block comments first: `--[[` must win over `--`.
         for (open, close) in syn.block_comments {
             if bytes[i..].starts_with(open.as_bytes()) {
@@ -305,6 +324,29 @@ mod tests {
                 ("s", "r#\"q\"(\"#".into()),
             ]
         );
+    }
+
+    /// Without the table of first bytes: one that is wrong hides a comment.
+    #[core::prelude::v1::test]
+    fn every_comment_and_string_of_every_language_is_found() {
+        let langs = [
+            "rust", "javascript", "go", "c", "kotlin", "php", "css", "scss", "python", "ruby", "bash", "yaml", "sql",
+            "lua", "haskell", "clj", "erl", "tex", "html", "json", "markdown", "other",
+        ];
+        for lang in langs {
+            let syn = syntax_for(lang);
+            for (open, close) in syn.block_comments {
+                let text = format!("a é {open} x {close} b");
+                assert_eq!(kinds(&text, lang), vec![("c", format!("{open} x {close}"))], "{lang}");
+            }
+            for marker in syn.line_comments {
+                assert_eq!(kinds(&format!("a é {marker} x\nb"), lang), vec![("c", format!("{marker} x"))], "{lang}");
+            }
+            for quote in syn.quotes {
+                assert_eq!(kinds(&format!("a é {quote}x{quote} b"), lang), vec![("s", format!("{quote}x{quote}"))], "{lang}");
+            }
+        }
+        assert_eq!(kinds("for r in r\"a\\\" br#\"b", "rust")[0], ("s", "r\"a\\\"".into()));
     }
 
     #[core::prelude::v1::test]

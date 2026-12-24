@@ -6,7 +6,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui::{HighlightStyle, SharedString, Task};
@@ -17,7 +17,7 @@ use gpui_base::input::{
 use ropey::Rope;
 use tree_sitter::{InputEdit, Point};
 
-use super::{LanguageRegistry, SyntaxHighlighter};
+use super::{LanguageRegistry, SyntaxHighlighter, highlighter::Search};
 
 pub(crate) fn input_highlighter_factory() -> InputHighlighterFactory {
     Rc::new(|language| {
@@ -30,9 +30,20 @@ pub(crate) fn input_highlighter_factory() -> InputHighlighterFactory {
 /// QStar patch: what a parse may take of the frame that shows the edit.
 const SYNC_PARSE_TIMEOUT: Duration = Duration::from_millis(2);
 const SYNC_PARSE_MAX_BYTES: usize = 256 * 1024;
-/// QStar patch: once nothing was typed for this long, the lines that fold and
-/// the injections are worked out over the whole text.
+/// QStar patch: once nothing was typed for this long, the lines that fold are
+/// worked out over the whole text, and the injections where it was typed.
 const REST: Duration = Duration::from_millis(150);
+/// QStar patch: the injections are looked for over the whole text once nothing
+/// was typed for this many times as long as that takes. Keys come further apart
+/// than [`REST`], so in a large file it ran after nearly every one of them.
+const WHOLE_REST: u32 = 100;
+const WHOLE_REST_MAX: Duration = Duration::from_secs(2);
+
+/// How long to go on resting before the whole text is searched, which took
+/// `cost` the last time.
+fn whole_rest(cost: Duration) -> Duration {
+    (cost * WHOLE_REST).min(WHOLE_REST_MAX).saturating_sub(REST)
+}
 
 struct TreeSitterInputHighlighter {
     inner: Rc<RefCell<SyntaxHighlighter>>,
@@ -44,6 +55,11 @@ struct TreeSitterInputHighlighter {
     /// QStar patch: a background parse is under way. Edits don't stop it, or
     /// there would be no colors until the typing does.
     parsing: Rc<Cell<bool>>,
+    /// QStar patch: how long the last search of the whole text took.
+    whole_cost: Rc<Cell<Duration>>,
+    /// QStar patch: there was an edit whose folds could not be read from its
+    /// own parse, as that was not done in time.
+    folds_late: Rc<Cell<bool>>,
 }
 
 /// Stops the parse its task waits for when that task is dropped.
@@ -59,11 +75,11 @@ impl Drop for CancelOnDrop {
 /// and whether the text is still the one that was parsed.
 async fn parse_in_background<T: Send + 'static>(
     inner: &Rc<RefCell<SyntaxHighlighter>>,
-    whole: bool,
+    search: Search,
     also: impl FnOnce(&tree_sitter::Tree) -> T + Send + 'static,
     cx: &gpui::AsyncWindowContext,
 ) -> Option<(T, bool)> {
-    let parse = inner.borrow_mut().background_parse(whole)?;
+    let parse = inner.borrow_mut().background_parse(search)?;
     let cancelled = Arc::new(AtomicBool::new(false));
     let _cancel_guard = CancelOnDrop(cancelled.clone());
     let parsed = cx
@@ -90,6 +106,8 @@ impl TreeSitterInputHighlighter {
             rest_task: None,
             parsed: Rc::default(),
             parsing: Rc::default(),
+            whole_cost: Rc::default(),
+            folds_late: Rc::default(),
         }
     }
 
@@ -121,11 +139,14 @@ impl TreeSitterInputHighlighter {
             (completed, highlighter.has_injections())
         };
         self.parsed.set(completed);
+        if !completed {
+            self.folds_late.set(true);
+        }
         if !completed && !self.parsing.get() {
             self.parse(window, cx);
         }
         // A small file that was parsed at once has its folds from the edit.
-        let folding = folding && (large || !completed);
+        let folding = folding && (large || self.folds_late.get());
         if folding || injections {
             self.settle_at_rest(folding, window, cx);
         } else {
@@ -142,7 +163,7 @@ impl TreeSitterInputHighlighter {
         let parsing = self.parsing.clone();
         self.parse_task = Some(cx.spawn_in(window, async move |entity, cx| {
             loop {
-                let done = parse_in_background(&inner, false, |_| (), cx).await;
+                let done = parse_in_background(&inner, Search::Changed, |_| (), cx).await;
                 let current = done.is_none_or(|(_, current)| current);
                 if current {
                     parsed.set(done.is_some());
@@ -164,6 +185,8 @@ impl TreeSitterInputHighlighter {
         let inner = self.inner.clone();
         let parsed = self.parsed.clone();
         let parsing = self.parsing.clone();
+        let whole_cost = self.whole_cost.clone();
+        let folds_late = self.folds_late.clone();
         // An edit replaces this task, and with it a pass that is under way.
         self.rest_task = Some(cx.spawn_in(window, async move |entity, cx| {
             loop {
@@ -175,13 +198,36 @@ impl TreeSitterInputHighlighter {
             if !parsed.get() {
                 return;
             }
-            let folds = move |tree: &tree_sitter::Tree| folding.then(|| extract_fold_ranges(tree));
-            let done = parse_in_background(&inner, true, folds, cx).await;
-            if let Some((folds, true)) = done {
-                let _ = entity.update(cx, |state, cx| match folds {
+            let wait = whole_rest(whole_cost.get());
+            // First what the edits touched, if a large file has something left
+            // there, and the whole of it after a longer rest.
+            let late = folding && folds_late.get();
+            let first = (!wait.is_zero() && (late || !inner.borrow().settled()))
+                .then_some((Search::Continued, late));
+            for (search, folding) in first.into_iter().chain([(Search::Whole, folding)]) {
+                if search == Search::Whole && !wait.is_zero() {
+                    cx.background_executor().timer(wait).await;
+                }
+                let folds =
+                    move |tree: &tree_sitter::Tree| folding.then(|| extract_fold_ranges(tree));
+                let started = Instant::now();
+                let done = parse_in_background(&inner, search, folds, cx).await;
+                let Some((folds, true)) = done else {
+                    return;
+                };
+                if search == Search::Whole {
+                    whole_cost.set(started.elapsed());
+                }
+                if folds.is_some() {
+                    folds_late.set(false);
+                }
+                let shown = entity.update(cx, |state, cx| match folds {
                     Some(folds) => state.apply_highlighter_fold_candidates(folds, cx),
                     None => cx.notify(),
                 });
+                if shown.is_err() {
+                    return;
+                }
             }
         }));
     }

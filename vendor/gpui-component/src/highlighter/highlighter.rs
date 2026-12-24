@@ -107,6 +107,22 @@ pub(crate) struct InjectionParseData {
     /// QStar patch: where to look for injections, keeping the old layers that
     /// lie elsewhere. `None` looks at the whole text.
     stale: Option<Vec<Range<usize>>>,
+    /// QStar patch: parse the layers found there from their text alone.
+    afresh: bool,
+}
+
+/// QStar patch: where a background parse looks for injections.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Search {
+    /// Where something changed.
+    Changed,
+    /// There, and in the layers that went on from an older tree, which are
+    /// parsed from their text alone. Costs as much as was typed into, not as
+    /// much as there is.
+    Continued,
+    /// Everywhere: a change can decide what a place out of its reach holds.
+    Whole,
 }
 
 /// QStar patch: how long the injection layers may take.
@@ -791,22 +807,35 @@ impl SyntaxHighlighter {
     }
 
     /// QStar patch: the parse that brings the tree and the layers up to the
-    /// text. `whole` looks for injections everywhere, not only where something
-    /// changed: a change can decide what a place out of its reach holds.
+    /// text, looking for injections as `search` says.
     #[doc(hidden)]
-    pub fn background_parse(&mut self, whole: bool) -> Option<BackgroundParse> {
+    pub fn background_parse(&mut self, search: Search) -> Option<BackgroundParse> {
         self.parser.language()?;
-        let stale = self.stale.take().filter(|_| !whole);
+        let mut stale = self.stale.take().filter(|_| search != Search::Whole);
         self.stale = Some(Vec::new());
         self.since.clear();
+        if let (Search::Continued, Some(stale)) = (search, &mut stale) {
+            let continued = self.injection_layers.iter().filter(|layer| layer.continued);
+            stale.extend(continued.map(|layer| layer.byte_range.clone()));
+        }
         Some(BackgroundParse {
             language: self.language.clone(),
             text: self.text.clone(),
             tree: self.tree.clone(),
             current: self.current,
             stale,
-            injections: self.injection_parse_data(),
+            injections: self.injection_parse_data().map(|data| InjectionParseData {
+                afresh: search == Search::Continued,
+                ..data
+            }),
         })
+    }
+
+    /// QStar patch: whether [`Search::Continued`] has nothing to look at.
+    pub(crate) fn settled(&self) -> bool {
+        self.current
+            && self.stale.as_ref().is_some_and(Vec::is_empty)
+            && !self.injection_layers.iter().any(|layer| layer.continued)
     }
 
     /// QStar patch: take what a background parse found, moved along with the
@@ -1026,6 +1055,7 @@ impl SyntaxHighlighter {
                 })
                 .collect(),
             stale: self.stale.clone(),
+            afresh: false,
         })
     }
 
@@ -1107,7 +1137,8 @@ impl SyntaxHighlighter {
         let in_time = || budget.until.is_none_or(|until| Instant::now() <= until);
         let places = data.stale.map(join_ranges);
         // Looking at the whole text is for getting everything right.
-        let usable = |layer: &InjectionLayer| places.is_some() || !layer.continued;
+        let afresh = data.afresh || places.is_none();
+        let usable = |layer: &InjectionLayer| !afresh || !layer.continued;
         let elsewhere = |range: &Range<usize>| {
             places.as_ref().is_some_and(|places| {
                 let at = places.partition_point(|place| place.end < range.start);
@@ -1401,6 +1432,7 @@ impl SyntaxHighlighter {
             language_capture_index: self.injection_language_capture_index,
             old_layers: std::mem::take(&mut self.injection_layers),
             stale: None,
+            afresh: false,
         };
         let budget = InjectionBudget {
             layer: timeout,

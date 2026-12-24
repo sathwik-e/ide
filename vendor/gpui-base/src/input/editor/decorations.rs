@@ -354,6 +354,16 @@ impl TextDecorationCollection {
         });
     }
 
+    /// QStar patch: whether these are the decorations already here, which is
+    /// known without collecting them.
+    pub fn holds(&self, decorations: impl ExactSizeIterator<Item = TextDecoration>, cx: &App) -> bool {
+        let same = self.state.read_with(cx, |state, _| {
+            let here = state.extras.decorations.get(self.id).unwrap_or_default();
+            here.len() == decorations.len() && here.iter().zip(decorations).all(|(a, b)| *a == b)
+        });
+        same.unwrap_or(false)
+    }
+
     /// QStar patch: the decorations that start before `offset`, nearest first,
     /// for as long as `take` asks for more.
     pub fn each_before(

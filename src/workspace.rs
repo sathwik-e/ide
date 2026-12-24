@@ -19,6 +19,7 @@ use gpui_kit::component::{
     resizable::{h_resizable, resizable_panel, v_resizable},
     v_flex,
 };
+use gpui_kit::component::RopeExt as _;
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use std::{collections::{BTreeMap, HashMap}, rc::Rc, sync::Arc, time::SystemTime};
 
@@ -456,6 +457,9 @@ enum BufferKind {
     Binary(Rc<Vec<u8>>, u64),
 }
 
+/// Below this many bytes a file's symbols are found on the spot.
+const SMALL_CRUMBS: usize = 32 * 1024;
+
 /// All edits in one timer interval share a single wake-up.
 #[derive(Default)]
 struct PendingSync(std::collections::HashSet<u64>);
@@ -623,6 +627,8 @@ pub struct Workspace {
     inspector: Option<(u64, usize, Vec<symbols::Symbol>)>,
     /// The active file's symbols and where each ends, for the breadcrumbs.
     crumb_task: Option<Task<()>>,
+    /// How many lines the file had then, and how long finding them took.
+    crumb_scan: (usize, std::time::Duration),
     crumbs: Option<(u64, Vec<symbols::Symbol>, Vec<u32>, Vec<crate::testing::Test>)>,
     /// Each tab's caret (line, offset), kept by an observer so drawing needn't
     /// read the editors (see workspace_cursor.rs).
@@ -950,6 +956,7 @@ impl Workspace {
             preview: None,
             inspector: None,
             crumb_task: None,
+            crumb_scan: Default::default(),
             crumbs: None,
             cursors: HashMap::new(),
             line_views: HashMap::new(),
@@ -1508,7 +1515,7 @@ impl Workspace {
                 if this.tool == Some(Tool::Inspector) {
                     this.refresh_inspector(cx);
                 }
-                if refresh { this.refresh_crumbs(cx); }
+                if refresh { this.refresh_crumbs_after_edit(cx); }
             });
         })
         .detach();
@@ -4568,6 +4575,23 @@ impl Workspace {
         cx.notify();
     }
 
+    /// After an edit. In a large file that waits for a pause in the typing,
+    /// unless its lines moved: each symbol is known by its line.
+    fn refresh_crumbs_after_edit(&mut self, cx: &mut Context<Self>) {
+        let Some((id, editor)) = self.active.and_then(|ix| self.buffers.get(ix)).and_then(|b| Some((b.id, b.editor()?))) else { return };
+        let text = editor.read(cx).text();
+        let (lines, cost) = self.crumb_scan;
+        let known = self.crumbs.as_ref().is_some_and(|c| c.0 == id);
+        let rest = (cost * 50).clamp(std::time::Duration::from_millis(400), std::time::Duration::from_secs(2));
+        let wait = self.ext_until_rest(id, rest).filter(|_| known && text.len() >= SMALL_CRUMBS && text.lines_len() == lines);
+        let Some(wait) = wait else { return self.refresh_crumbs(cx) };
+        // The next edit drops this, and comes back here.
+        self.crumb_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| this.refresh_crumbs(cx));
+        }));
+    }
+
     /// Recompute the breadcrumbs' symbols for the active file (on tab switch
     /// and after edits settle).
     pub(super) fn refresh_crumbs(&mut self, cx: &mut Context<Self>) {
@@ -4582,7 +4606,8 @@ impl Workspace {
         // A Rope clone shares its backing storage. Flatten it off the UI
         // thread for large files, and cancel the receiver on edits/switches.
         let rope = editor.read(cx).text().clone();
-        let small = rope.len() < 32 * 1024;
+        let small = rope.len() < SMALL_CRUMBS;
+        let lines = rope.lines_len();
         let compute = move || {
             let text = rope.to_string();
             let syms = symbols::extract(&text, &lang);
@@ -4596,10 +4621,14 @@ impl Workspace {
             return;
         }
         if self.crumbs.as_ref().is_some_and(|c| c.0 != id) { self.crumbs = None; }
-        let scan = cx.background_spawn(async move { compute() });
+        let scan = cx.background_spawn(async move {
+            let started = std::time::Instant::now();
+            (compute(), started.elapsed())
+        });
         self.crumb_task = Some(cx.spawn(async move |this, cx| {
-            let result = scan.await;
+            let (result, cost) = scan.await;
             let _ = this.update(cx, |this, cx| {
+                this.crumb_scan = (lines, cost);
                 if this.active.and_then(|ix| this.buffers.get(ix)).is_some_and(|b| b.id == id)
                     && Settings::get(cx).breadcrumbs && this.crumbs.as_ref() != Some(&result)
                 {

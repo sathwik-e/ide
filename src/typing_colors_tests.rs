@@ -3,7 +3,7 @@
 
 use gpui_kit::component::{
     Rope, RopeExt,
-    highlighter::{HighlightTheme, SyntaxHighlighter},
+    highlighter::{HighlightTheme, Search, SyntaxHighlighter},
 };
 use std::time::Duration;
 use tree_sitter::InputEdit;
@@ -76,7 +76,7 @@ fn colors_after_any_edits_are_those_of_a_whole_parse() {
         for (language, part, typed) in FILES {
             scope.spawn(move || {
                 let mut dice = Dice(language.len() as u64 * 7919 + seed);
-                let mut searched_less = (0, 0);
+                let mut searched_less = [0; 4];
                 for round in 0..12 {
                     let mut text = Rope::from(part.repeat(1 + dice.roll(8)).as_str());
                     let mut highlighter = opened(language, &text);
@@ -91,7 +91,7 @@ fn colors_after_any_edits_are_those_of_a_whole_parse() {
                             0 => assert!(highlighter.catch_up(LONG)),
                             1 => drop(highlighter.catch_up(Duration::ZERO)),
                             2 => {
-                                let parse = highlighter.background_parse(false).unwrap();
+                                let parse = highlighter.background_parse(Search::Changed).unwrap();
                                 let meanwhile = dice.roll(3);
                                 for _ in 0..meanwhile {
                                     some(&mut text, &mut highlighter, &mut dice);
@@ -105,9 +105,16 @@ fn colors_after_any_edits_are_those_of_a_whole_parse() {
                             assert!(highlighter.catch_up(LONG));
                             let fresh = opened(language, &text);
                             let whole = colors(&fresh);
-                            searched_less.1 += 1;
-                            searched_less.0 += (colors(&highlighter) == whole) as usize;
-                            let rest = highlighter.background_parse(true).unwrap().run(&|| false).unwrap();
+                            searched_less[1] += 1;
+                            searched_less[0] += (colors(&highlighter) == whole) as usize;
+                            // A long file rests in two steps, a short one in one.
+                            if dice.roll(2) == 0 {
+                                let step = highlighter.background_parse(Search::Continued).unwrap().run(&|| false).unwrap();
+                                assert!(highlighter.install(step));
+                                searched_less[3] += 1;
+                                searched_less[2] += (colors(&highlighter) == whole) as usize;
+                            }
+                            let rest = highlighter.background_parse(Search::Whole).unwrap().run(&|| false).unwrap();
                             assert!(highlighter.install(rest));
                             let now = colors(&highlighter);
                             // In broken code tree-sitter may go on from a tree in another
@@ -124,7 +131,8 @@ fn colors_after_any_edits_are_those_of_a_whole_parse() {
                         }
                     }
                 }
-                println!("{language}: right before the rest too in {} of {}", searched_less.0, searched_less.1);
+                let [typing, of, first, rests] = searched_less;
+                println!("{language}: right while typing in {typing} of {of}, after the first rest in {first} of {rests}");
             });
         }
     });

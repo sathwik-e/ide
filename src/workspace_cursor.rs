@@ -12,7 +12,6 @@
 //!   and highlights another item.
 
 use super::*;
-use gpui_kit::component::RopeExt as _;
 
 impl Workspace {
     /// Keep tab `id`'s caret in [`Workspace::cursors`], and the Go Back history,
