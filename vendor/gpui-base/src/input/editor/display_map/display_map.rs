@@ -213,20 +213,24 @@ impl DisplayMap {
     ///
     /// Extracts new fold candidates only within the edited byte range
     /// and merges them with existing (already adjusted) candidates.
+    ///
+    /// QStar patch: gives whether that changed them.
     pub fn update_fold_candidates_for_edit(
         &mut self,
         extract_fold_ranges: impl FnOnce(Range<usize>, &Rope) -> Vec<FoldRange>,
         edit_byte_range: Range<usize>,
         new_text: &Rope,
-    ) {
+    ) -> bool {
         let new_start_line = new_text.offset_to_point(edit_byte_range.start).row;
         let new_end_line = new_text
             .offset_to_point(edit_byte_range.end.min(new_text.len()))
             .row;
 
         let new_candidates = extract_fold_ranges(edit_byte_range, new_text);
+        let old = self.fold_map.fold_candidates().to_vec();
         self.fold_map
             .merge_candidates_for_edit(new_start_line, new_end_line, new_candidates);
+        self.fold_map.fold_candidates() != old
     }
 
     /// Update text (incremental or full)

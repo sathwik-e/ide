@@ -94,6 +94,14 @@ pub(crate) struct InjectionLayer {
     /// QStar patch: parsed by going on from an older tree. In broken code that
     /// can end up elsewhere than the text alone does.
     continued: bool,
+    /// QStar patch: the parse it is from.
+    serial: u64,
+}
+
+/// QStar patch: for [`InjectionLayer::serial`].
+fn next_serial() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Data needed to compute injection layers on a background thread.
@@ -154,7 +162,17 @@ pub struct ParsedInBackground {
 
 impl BackgroundParse {
     /// `None` when `cancelled`, or when the language has no parser.
-    pub fn run(mut self, cancelled: &dyn Fn() -> bool) -> Option<ParsedInBackground> {
+    pub fn run(self, cancelled: &dyn Fn() -> bool) -> Option<ParsedInBackground> {
+        self.run_telling(cancelled, |_| ())
+    }
+
+    /// The same, giving `parsed` the tree before looking for what else has to
+    /// be parsed, which in a long file takes about as long again.
+    pub fn run_telling(
+        mut self,
+        cancelled: &dyn Fn() -> bool,
+        parsed: impl FnOnce(&Tree),
+    ) -> Option<ParsedInBackground> {
         let tree = match self.tree.take() {
             Some(tree) if self.current => tree,
             old_tree => {
@@ -173,6 +191,7 @@ impl BackgroundParse {
                     old_tree.as_ref(),
                     Some(ParseOptions::new().progress_callback(&mut progress)),
                 )?;
+                parsed(&tree);
                 match old_tree {
                     Some(old_tree) => add_changes(&mut self.stale, &old_tree, &tree),
                     None => self.stale = None,
@@ -842,7 +861,18 @@ impl SyntaxHighlighter {
     /// edits made meanwhile. `false` when there were any, so it needs another.
     #[doc(hidden)]
     pub fn install(&mut self, parsed: ParsedInBackground) -> bool {
+        self.install_rest(parsed).0
+    }
+
+    /// QStar patch: [`Self::install`] after [`Self::show_tree`]. Also gives
+    /// whether that leaves the colors as they are.
+    #[doc(hidden)]
+    pub fn install_rest(&mut self, parsed: ParsedInBackground) -> (bool, bool) {
         self.matched.get_mut().clear();
+        let same = self.injection_layers.len() == parsed.injection_layers.len() && {
+            let here: HashSet<u64> = self.injection_layers.iter().map(|layer| layer.serial).collect();
+            parsed.injection_layers.iter().all(|layer| here.contains(&layer.serial))
+        };
         let old = (
             self.tree.replace(parsed.tree),
             std::mem::replace(&mut self.injection_layers, parsed.injection_layers),
@@ -856,7 +886,26 @@ impl SyntaxHighlighter {
             self.edit_layers(edit);
         }
         self.current = since.is_empty();
-        self.current
+        (self.current, same)
+    }
+
+    /// QStar patch: color by the tree of a background parse that is still
+    /// looking for injections. Those known so far keep their place. Gives
+    /// whether it is that of the text as it is.
+    #[doc(hidden)]
+    pub fn show_tree(&mut self, mut tree: Tree) -> bool {
+        self.matched.get_mut().clear();
+        for edit in &self.since {
+            tree.edit(edit);
+        }
+        drop_in_background(self.tree.replace(tree));
+        self.since.is_empty()
+    }
+
+    /// QStar patch: something was typed into an injection, whose colors take
+    /// more than the tree around it.
+    pub(crate) fn typed_into_injection(&self) -> bool {
+        self.injection_layers.iter().any(|layer| layer.touched)
     }
 
     /// QStar patch: the background parse came to nothing.
@@ -900,6 +949,10 @@ impl SyntaxHighlighter {
 
     fn edit_layers(&mut self, edit: &InputEdit) {
         for layer in &mut self.injection_layers {
+            // Far before the edit nothing moves, and no parse looked this far.
+            if layer.byte_range.end + 1024 < edit.start_byte {
+                continue;
+            }
             layer.touched |= edit.start_byte <= layer.byte_range.end
                 && edit.old_end_byte >= layer.byte_range.start;
             layer.tree.edit(edit);
@@ -1052,6 +1105,7 @@ impl SyntaxHighlighter {
                     content: layer.content.clone(),
                     touched: layer.touched,
                     continued: layer.continued,
+                    serial: layer.serial,
                 })
                 .collect(),
             stale: self.stale.clone(),
@@ -1374,7 +1428,8 @@ impl SyntaxHighlighter {
         // QStar patch: most layers of a file have nothing new in them.
         let old = match old {
             Some(old) if !old.touched && old.ranges == ranges => {
-                return Some(InjectionLayer { content, ..old });
+                let serial = if old.content == content { old.serial } else { next_serial() };
+                return Some(InjectionLayer { content, serial, ..old });
             }
             old => old.map(|old| old.tree),
         };
@@ -1415,6 +1470,7 @@ impl SyntaxHighlighter {
             content,
             touched: false,
             continued: old.is_some(),
+            serial: next_serial(),
         })
     }
 

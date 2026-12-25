@@ -457,6 +457,9 @@ enum BufferKind {
     Binary(Rc<Vec<u8>>, u64),
 }
 
+/// The corner of the tabs, editor and terminal beside the sidebar.
+const CARD_RADIUS: Pixels = px(10.);
+
 /// Below this many bytes a file's symbols are found on the spot.
 const SMALL_CRUMBS: usize = 32 * 1024;
 
@@ -4107,6 +4110,7 @@ impl Workspace {
             .border_color(theme.border.opacity(0.6))
             .child(tabs)
             .child(self.render_split_buttons(pane, cx))
+            .when(pane == 0 && self.sidebar_visible, |d| d.rounded_tl(CARD_RADIUS - px(1.)))
             .drag_over::<split_glue::DraggedTab>(|d, _, _, cx| d.bg(cx.theme().primary.opacity(0.06)))
             .on_drop(cx.listener(move |this, tab: &split_glue::DraggedTab, window, cx| {
                 this.move_tab(tab.id, pane, None, window, cx);
@@ -5332,12 +5336,14 @@ impl Render for Workspace {
 
         // One continuous solid surface for tabs + editor, terminal and the
         // status line; only its leading corner is rounded against the glass.
-        let card = v_flex()
-            .size_full()
+        // What it holds is cut off along straight edges: GPUI puts a frame
+        // together twice when something in it is cut off along a round corner.
+        // Whatever fills that corner has to be rounded itself, as the tabs are.
+        let inside = v_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .overflow_hidden()
-            .bg(theme.background)
-            .when(sidebar, |d| d.rounded_tl(px(10.)).border_l_1().border_t_1().border_color(chrome_line))
-            .when(!sidebar, |d| d.border_t_1().border_color(chrome_line))
             .child(
                 div().flex_1().min_h_0().child(
                     v_resizable("center")
@@ -5356,6 +5362,12 @@ impl Render for Workspace {
                 ),
             )
             .child(self.render_status_bar(cx));
+        let card = v_flex()
+            .size_full()
+            .bg(theme.background)
+            .when(sidebar, |d| d.rounded_tl(CARD_RADIUS).border_l_1().border_t_1().border_color(chrome_line))
+            .when(!sidebar, |d| d.border_t_1().border_color(chrome_line))
+            .child(inside);
 
         let body = h_resizable("body")
             .child(

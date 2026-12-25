@@ -4951,26 +4951,38 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// Incrementally update fold candidates after a text edit.
     /// Only traverses the edited region of the syntax tree instead of the full tree.
     fn update_fold_candidates_incremental(&mut self, edit_range: &Range<usize>, new_text: &str) {
+        // The new byte range in the updated text after the edit
+        self.update_fold_candidates_in(edit_range.start..edit_range.start + new_text.len());
+    }
+
+    /// Whether they changed.
+    fn update_fold_candidates_in(&mut self, edited: Range<usize>) -> bool {
         if !self.mode.is_folding() {
-            return;
+            return false;
         }
 
         let Some(highlighter_rc) = self.mode.highlighter() else {
-            return;
+            return false;
         };
 
         let highlighter = highlighter_rc.borrow();
         let Some(highlighter) = highlighter.as_ref() else {
-            return;
+            return false;
         };
 
-        // The new byte range in the updated text after the edit
-        let new_end = edit_range.start + new_text.len();
         self.display_map.update_fold_candidates_for_edit(
             |range, text| highlighter.fold_ranges_for_edit(range, text),
-            edit_range.start..new_end,
+            edited,
             &self.text,
-        );
+        )
+    }
+
+    /// QStar patch: the highlighter now knows what was typed into `edited`
+    /// (bytes of the text as it is), which it didn't yet when that was typed.
+    pub fn refresh_fold_candidates_in(&mut self, edited: Range<usize>, cx: &mut Context<Self>) {
+        if self.update_fold_candidates_in(edited) {
+            cx.notify();
+        }
     }
 }
 

@@ -3,7 +3,7 @@ use std::{
     ops::Range,
     rc::Rc,
     sync::{
-        Arc,
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -17,7 +17,10 @@ use gpui_base::input::{
 use ropey::Rope;
 use tree_sitter::{InputEdit, Point};
 
-use super::{LanguageRegistry, SyntaxHighlighter, highlighter::Search};
+use super::{
+    LanguageRegistry, SyntaxHighlighter,
+    highlighter::{ParsedInBackground, Search},
+};
 
 pub(crate) fn input_highlighter_factory() -> InputHighlighterFactory {
     Rc::new(|language| {
@@ -30,6 +33,10 @@ pub(crate) fn input_highlighter_factory() -> InputHighlighterFactory {
 /// QStar patch: what a parse may take of the frame that shows the edit.
 const SYNC_PARSE_TIMEOUT: Duration = Duration::from_millis(2);
 const SYNC_PARSE_MAX_BYTES: usize = 256 * 1024;
+/// QStar patch: where the last parse took longer than this, the next one runs
+/// beside the thread that draws, from the key on, and the frame picks it up. A
+/// processor slows down between two keys, which makes a parse of 2 ms one of 4.
+const BESIDE_FROM: Duration = Duration::from_micros(500);
 /// QStar patch: once nothing was typed for this long, the lines that fold are
 /// worked out over the whole text, and the injections where it was typed.
 const REST: Duration = Duration::from_millis(150);
@@ -60,6 +67,92 @@ struct TreeSitterInputHighlighter {
     /// QStar patch: there was an edit whose folds could not be read from its
     /// own parse, as that was not done in time.
     folds_late: Rc<Cell<bool>>,
+    /// QStar patch: the last parse took longer than [`BESIDE_FROM`].
+    slow: Arc<AtomicBool>,
+    /// QStar patch: the parse under way, for the frame that wants its colors.
+    beside: RefCell<Option<Arc<Beside>>>,
+    /// QStar patch: that frame has yet to be drawn, and may wait for them.
+    may_wait: Cell<bool>,
+}
+
+/// QStar patch: a parse that runs beside the thread that draws. What it finds
+/// goes to the frame that shows the edit, or if that is drawn before it is done,
+/// to the task that waits for it.
+#[derive(Default)]
+struct Beside {
+    progress: Mutex<Progress>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Progress {
+    /// There before the rest, for the colors of all but the injections.
+    tree: Option<tree_sitter::Tree>,
+    /// A frame was drawn with it.
+    tree_shown: bool,
+    end: End,
+}
+
+#[derive(Default)]
+enum End {
+    #[default]
+    Working,
+    /// `None`: the language has no parser.
+    Done(Option<ParsedInBackground>),
+    /// A frame has it. Whether the text was still the one that was parsed.
+    Taken(bool),
+}
+
+/// What a frame got from a parse.
+#[derive(Debug, PartialEq)]
+enum Met {
+    Nothing,
+    /// The tree alone. Whether it is that of the text as it is.
+    Tree(bool),
+    /// All of it. The same.
+    All(bool),
+}
+
+impl Beside {
+    fn progress(&self) -> MutexGuard<'_, Progress> {
+        self.progress.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn found_tree(&self, tree: &tree_sitter::Tree) {
+        self.progress().tree = Some(tree.clone());
+        self.changed.notify_all();
+    }
+
+    fn finish(&self, parsed: Option<ParsedInBackground>) {
+        self.progress().end = End::Done(parsed);
+        self.changed.notify_all();
+    }
+
+    /// For a frame: give `highlighter` what was found, waiting up to `wait` for
+    /// what it needs.
+    fn meet(&self, wait: Duration, highlighter: &RefCell<SyntaxHighlighter>) -> Met {
+        let all = highlighter.borrow().typed_into_injection();
+        let (mut progress, _) = self
+            .changed
+            .wait_timeout_while(self.progress(), wait, |progress| {
+                matches!(progress.end, End::Working) && (all || progress.tree.is_none())
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        if let End::Done(parsed) = &mut progress.end
+            && let Some(parsed) = parsed.take()
+        {
+            let current = highlighter.borrow_mut().install(parsed);
+            progress.end = End::Taken(current);
+            return Met::All(current);
+        }
+        match progress.tree.take() {
+            Some(tree) if matches!(progress.end, End::Working) => {
+                progress.tree_shown = true;
+                Met::Tree(highlighter.borrow_mut().show_tree(tree))
+            }
+            _ => Met::Nothing,
+        }
+    }
 }
 
 /// Stops the parse its task waits for when that task is dropped.
@@ -108,6 +201,9 @@ impl TreeSitterInputHighlighter {
             parsing: Rc::default(),
             whole_cost: Rc::default(),
             folds_late: Rc::default(),
+            slow: Arc::default(),
+            beside: RefCell::default(),
+            may_wait: Cell::default(),
         }
     }
 
@@ -122,6 +218,11 @@ impl TreeSitterInputHighlighter {
         cx: &mut gpui::Context<EditorState>,
     ) {
         let large = text.len() > SYNC_PARSE_MAX_BYTES;
+        if !self.parsing.get() {
+            // A frame took what it waits for, and where it would look for folds
+            // is about to move.
+            self.parse_task = None;
+        }
         let (completed, injections) = {
             let mut highlighter = self.inner.borrow_mut();
             if edits.is_empty() {
@@ -133,17 +234,29 @@ impl TreeSitterInputHighlighter {
                 highlighter.edit_tree(Some(*edit), text);
             }
             let from_nothing = highlighter.tree().is_none();
-            let completed = !self.parsing.get()
+            let at_once = !self.parsing.get()
                 && !(large && from_nothing)
-                && highlighter.catch_up(SYNC_PARSE_TIMEOUT);
+                && (from_nothing || !self.slow.load(Ordering::Relaxed));
+            let started = Instant::now();
+            let completed = at_once && highlighter.catch_up(SYNC_PARSE_TIMEOUT);
+            if at_once && !from_nothing {
+                self.slow.store(started.elapsed() > BESIDE_FROM, Ordering::Relaxed);
+            }
             (completed, highlighter.has_injections())
         };
         self.parsed.set(completed);
+        // Where the folds may have changed, if nowhere else.
+        let edited = match edits {
+            [edit] if !self.folds_late.get() => Some(edit.start_byte..edit.new_end_byte),
+            _ => None,
+        };
         if !completed {
             self.folds_late.set(true);
         }
+        self.may_wait.set(false);
         if !completed && !self.parsing.get() {
-            self.parse(window, cx);
+            self.may_wait.set(true);
+            self.parse(edited, window, cx);
         }
         // A small file that was parsed at once has its folds from the edit.
         let folding = folding && (large || self.folds_late.get());
@@ -155,25 +268,131 @@ impl TreeSitterInputHighlighter {
     }
 
     /// Parse in the background, again for as long as there were edits
-    /// meanwhile.
-    fn parse(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<EditorState>) {
+    /// meanwhile. `edited` is where the folds may have changed.
+    fn parse(
+        &mut self,
+        edited: Option<Range<usize>>,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<EditorState>,
+    ) {
         self.parsing.set(true);
+        // Not that of an earlier text, should this one have no parser.
+        *self.beside.borrow_mut() = None;
         let inner = self.inner.clone();
         let parsed = self.parsed.clone();
         let parsing = self.parsing.clone();
+        let folds_late = self.folds_late.clone();
+        // It starts now, not once this task has its turn after the frame.
+        let first = self.parse_beside(cx);
         self.parse_task = Some(cx.spawn_in(window, async move |entity, cx| {
+            let mut edited = edited;
+            let mut shown = false;
+            let mut taken = false;
+            let current = match first {
+                Some((beside, done, _cancel_guard)) => {
+                    done.await;
+                    let progress = std::mem::take(&mut *beside.progress());
+                    match progress.end {
+                        End::Taken(current) => {
+                            shown = true;
+                            taken = true;
+                            current
+                        }
+                        End::Done(Some(found)) => {
+                            let (current, same) = inner.borrow_mut().install_rest(found);
+                            shown = same && progress.tree_shown;
+                            parsed.set(current);
+                            current
+                        }
+                        End::Done(None) | End::Working => {
+                            inner.borrow_mut().abandon();
+                            edited = None;
+                            true
+                        }
+                    }
+                }
+                None => {
+                    edited = None;
+                    true
+                }
+            };
+            if current {
+                // The frame that took it said so itself.
+                if !taken {
+                    parsing.set(false);
+                }
+                let _ = entity.update(cx, |state, cx| {
+                    if let Some(edited) = edited {
+                        folds_late.set(false);
+                        state.refresh_fold_candidates_in(edited, cx);
+                    }
+                    if !shown {
+                        cx.notify();
+                    }
+                });
+                return;
+            }
             loop {
+                if entity.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
                 let done = parse_in_background(&inner, Search::Changed, |_| (), cx).await;
                 let current = done.is_none_or(|(_, current)| current);
                 if current {
                     parsed.set(done.is_some());
                     parsing.set(false);
-                }
-                if entity.update(cx, |_, cx| cx.notify()).is_err() || current {
+                    let _ = entity.update(cx, |_, cx| cx.notify());
                     break;
                 }
             }
         }));
+    }
+
+    /// Start a parse for the frame that shows the edit just made.
+    fn parse_beside(
+        &self,
+        cx: &mut gpui::Context<EditorState>,
+    ) -> Option<(Arc<Beside>, Task<()>, CancelOnDrop)> {
+        let parse = self.inner.borrow_mut().background_parse(Search::Changed)?;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancel_guard = CancelOnDrop(cancelled.clone());
+        let beside = Arc::new(Beside::default());
+        *self.beside.borrow_mut() = Some(beside.clone());
+        let slow = self.slow.clone();
+        let done = cx.background_executor().spawn_with_priority(gpui::Priority::High, {
+            let beside = beside.clone();
+            async move {
+                let started = Instant::now();
+                let parsed = parse.run_telling(
+                    &|| cancelled.load(Ordering::Relaxed),
+                    |tree| beside.found_tree(tree),
+                );
+                slow.store(started.elapsed() > BESIDE_FROM, Ordering::Relaxed);
+                beside.finish(parsed);
+            }
+        });
+        Some((beside, done, cancel_guard))
+    }
+
+    /// Before colors are asked for: take those of the edit this frame shows, if
+    /// they are there or will be in a moment.
+    fn meet_parse(&self) {
+        if !self.parsing.get() {
+            return;
+        }
+        let wait = if self.may_wait.replace(false) { SYNC_PARSE_TIMEOUT } else { Duration::ZERO };
+        let Some(beside) = self.beside.borrow().clone() else {
+            return;
+        };
+        match beside.meet(wait, &self.inner) {
+            Met::Nothing => {}
+            Met::Tree(current) => self.parsed.set(current),
+            Met::All(current) => {
+                self.parsed.set(current);
+                self.parsing.set(!current);
+                *self.beside.borrow_mut() = None;
+            }
+        }
     }
 
     fn settle_at_rest(
@@ -283,6 +502,7 @@ impl InputHighlighter for TreeSitterInputHighlighter {
         range: &Range<usize>,
         resolver: &dyn HighlightStyleResolver,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
+        self.meet_parse();
         self.inner.borrow().styles(range, resolver)
     }
 
@@ -349,4 +569,201 @@ fn extract_fold_ranges_in_range(
         .into_iter()
         .map(|(start, end)| FoldRange::new(start, end))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+
+    use super::*;
+    use crate::highlighter::HighlightTheme;
+
+    /// The adapter of an editor whose last parse was slow, so that the next one
+    /// runs beside it.
+    struct Typing {
+        adapter: TreeSitterInputHighlighter,
+        editor: Entity<EditorState>,
+        text: Rope,
+        notified: Rc<Cell<usize>>,
+    }
+
+    impl Typing {
+        fn new(cx: &mut VisualTestContext) -> Self {
+            let text = Rope::from("[\n  1,\n  {\n    \"a\": 2\n  }\n]\n");
+            let adapter = TreeSitterInputHighlighter::new("json".into());
+            let shown = text.to_string();
+            let editor = cx.update(|window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).language("json").default_value(shown))
+            });
+            let notified = Rc::new(Cell::new(0));
+            cx.update(|_, cx| {
+                let notified = notified.clone();
+                cx.observe(&editor, move |_, _| notified.set(notified.get() + 1)).detach();
+            });
+            let mut typing = Self { adapter, editor, text, notified };
+            typing.follow(&[], cx);
+            cx.run_until_parked();
+            assert!(typing.adapter.parsed.get());
+            typing.adapter.folds_late.set(false);
+            typing.notified.set(0);
+            typing
+        }
+
+        fn follow(&mut self, edits: &[InputEdit], cx: &mut VisualTestContext) {
+            let Self { adapter, editor, text, .. } = self;
+            cx.update(|window, cx| {
+                editor.update(cx, |_, cx| adapter.follow(edits, text, true, window, cx));
+            });
+        }
+
+        /// Type `new` before the first `1`.
+        fn type_in(&mut self, new: &str, cx: &mut VisualTestContext) {
+            self.type_after(new, true, cx);
+            assert!(self.adapter.parsing.get() && !self.adapter.parsed.get());
+        }
+
+        /// The same, with the last parse a `slow` one or not.
+        fn type_after(&mut self, new: &str, slow: bool, cx: &mut VisualTestContext) {
+            let at = self.text.to_string().find("1,").unwrap();
+            self.text.insert(at, new);
+            let editor = self.editor.clone();
+            cx.update(|window, cx| {
+                editor.update(cx, |state, cx| state.set_value(self.text.to_string(), window, cx));
+            });
+            self.adapter.slow.store(slow, Ordering::Relaxed);
+            let column = at - 2;
+            self.follow(
+                &[InputEdit {
+                    start_byte: at,
+                    old_end_byte: at,
+                    new_end_byte: at + new.len(),
+                    start_position: Point::new(1, column),
+                    old_end_position: Point::new(1, column),
+                    new_end_position: Point::new(1, column + new.len()),
+                }],
+                cx,
+            );
+            self.notified.set(0);
+        }
+
+        /// What a frame drawn now shows.
+        fn colors(&self) -> Vec<(Range<usize>, HighlightStyle)> {
+            self.adapter.styles(&(0..self.text.len()), &*HighlightTheme::default_dark())
+        }
+
+        fn right_colors(&self) -> Vec<(Range<usize>, HighlightStyle)> {
+            let mut fresh = SyntaxHighlighter::new("json");
+            fresh.update(None, &self.text, None);
+            fresh.styles(&(0..self.text.len()), &*HighlightTheme::default_dark())
+        }
+
+        /// The parse is over, and the task that waits for it has not had its turn.
+        fn parse_ends(&self, cx: &VisualTestContext) {
+            while cx.dispatcher.tick(true) {}
+        }
+    }
+
+    #[gpui::test(iterations = 20)]
+    fn a_frame_takes_the_parse_that_is_done(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let mut typing = Typing::new(cx);
+        typing.type_in("\"b\", ", cx);
+        typing.parse_ends(cx);
+        assert_eq!(typing.colors(), typing.right_colors());
+        assert!(typing.adapter.parsed.get() && !typing.adapter.parsing.get());
+        assert!(typing.adapter.folds_late.get());
+        let shown = typing.notified.get();
+        while cx.dispatcher.tick(false) {}
+        assert!(!typing.adapter.folds_late.get(), "read from that parse");
+        assert_eq!(typing.notified.get(), shown, "the frame had it all");
+        assert_eq!(typing.colors(), typing.right_colors());
+    }
+
+    #[gpui::test(iterations = 20)]
+    fn a_key_after_that_frame_starts_over(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let mut typing = Typing::new(cx);
+        typing.type_in("\"b\", ", cx);
+        typing.parse_ends(cx);
+        typing.colors();
+        // Before the task that waited for the parse had its turn, and quick
+        // enough to be parsed on the spot.
+        typing.type_after("true, ", false, cx);
+        assert!(typing.adapter.parsed.get() && !typing.adapter.parsing.get());
+        while cx.dispatcher.tick(false) {}
+        assert!(typing.adapter.folds_late.get(), "not those of the first key");
+        assert_eq!(typing.colors(), typing.right_colors());
+    }
+
+    #[gpui::test(iterations = 20)]
+    fn a_parse_no_frame_took_is_shown_after(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let mut typing = Typing::new(cx);
+        typing.type_in("\"b\", ", cx);
+        // This frame waits in vain.
+        typing.colors();
+        assert!(typing.adapter.parsing.get());
+        // Nor does it hold up the next one.
+        assert!(!typing.adapter.may_wait.get());
+        while cx.dispatcher.tick(false) {}
+        assert!(typing.adapter.parsed.get() && !typing.adapter.parsing.get());
+        assert!(!typing.adapter.folds_late.get());
+        assert!(typing.notified.get() > 0);
+        assert_eq!(typing.colors(), typing.right_colors());
+    }
+
+    #[gpui::test(iterations = 20)]
+    fn a_key_during_the_parse_has_another_follow(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let mut typing = Typing::new(cx);
+        typing.type_in("\"b\", ", cx);
+        typing.type_in("true, ", cx);
+        // The first parse, for the text before the second key.
+        typing.parse_ends(cx);
+        typing.colors();
+        assert!(typing.adapter.parsing.get() && !typing.adapter.parsed.get());
+        while cx.dispatcher.tick(false) {}
+        assert!(typing.adapter.parsed.get() && !typing.adapter.parsing.get());
+        assert!(typing.notified.get() > 0);
+        assert_eq!(typing.colors(), typing.right_colors());
+    }
+
+    #[test]
+    fn a_frame_waits_for_what_it_needs_and_no_longer() {
+        let text = Rope::from("[1, 2]");
+        let highlighter = RefCell::new(SyntaxHighlighter::new("json"));
+        highlighter.borrow_mut().update(None, &text, None);
+        let text = Rope::from("[1, 22]");
+        let edit = InputEdit {
+            start_byte: 5,
+            old_end_byte: 5,
+            new_end_byte: 6,
+            start_position: Point::new(0, 5),
+            old_end_position: Point::new(0, 5),
+            new_end_position: Point::new(0, 6),
+        };
+        highlighter.borrow_mut().edit_tree(Some(edit), &text);
+        let parse = highlighter.borrow_mut().background_parse(Search::Changed).unwrap();
+        let beside = Arc::new(Beside::default());
+        assert_eq!(beside.meet(Duration::from_millis(2), &highlighter), Met::Nothing);
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let worker = std::thread::spawn({
+            let beside = beside.clone();
+            move || {
+                let parsed = parse.run_telling(&|| false, |tree| {
+                    beside.found_tree(tree);
+                    held.recv().unwrap();
+                });
+                beside.finish(parsed);
+            }
+        });
+        // Long enough for any machine: it goes on once there is something.
+        let long = Duration::from_secs(20);
+        assert_eq!(beside.meet(long, &highlighter), Met::Tree(true));
+        assert_eq!(beside.meet(Duration::ZERO, &highlighter), Met::Nothing);
+        go_on.send(()).unwrap();
+        worker.join().unwrap();
+        assert_eq!(beside.meet(long, &highlighter), Met::All(true));
+        assert_eq!(beside.meet(Duration::ZERO, &highlighter), Met::Nothing);
+    }
 }

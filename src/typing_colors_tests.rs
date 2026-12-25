@@ -77,8 +77,9 @@ fn colors_after_any_edits_are_those_of_a_whole_parse() {
             scope.spawn(move || {
                 let mut dice = Dice(language.len() as u64 * 7919 + seed);
                 let mut searched_less = [0; 4];
+                let mut unchanged = 0;
                 for round in 0..12 {
-                    let mut text = Rope::from(part.repeat(1 + dice.roll(8)).as_str());
+                    let mut text = Rope::from(part.repeat(1 + dice.roll(if round % 4 == 3 { 40 } else { 8 })).as_str());
                     let mut highlighter = opened(language, &text);
                     for step in 0..40 {
                         let some = |text: &mut Rope, highlighter: &mut SyntaxHighlighter, dice: &mut Dice| {
@@ -87,7 +88,7 @@ fn colors_after_any_edits_are_those_of_a_whole_parse() {
                             edit(highlighter, text, at, end.max(at) - at, if dice.roll(4) == 0 { "" } else { typed[dice.roll(typed.len())] });
                         };
                         some(&mut text, &mut highlighter, &mut dice);
-                        match dice.roll(4) {
+                        match dice.roll(5) {
                             0 => assert!(highlighter.catch_up(LONG)),
                             1 => drop(highlighter.catch_up(Duration::ZERO)),
                             2 => {
@@ -98,6 +99,29 @@ fn colors_after_any_edits_are_those_of_a_whole_parse() {
                                 }
                                 let done = parse.run(&|| false).unwrap();
                                 assert_eq!(highlighter.install(done), meanwhile == 0);
+                            }
+                            // As a frame does that is drawn before all is found.
+                            3 => {
+                                let parse = highlighter.background_parse(Search::Changed).unwrap();
+                                let before = dice.roll(2);
+                                for _ in 0..before {
+                                    some(&mut text, &mut highlighter, &mut dice);
+                                }
+                                let mut tree = None;
+                                let done = parse.run_telling(&|| false, |found| tree = Some(found.clone())).unwrap();
+                                // None when the tree already was that of the text.
+                                let shown = tree.map(|tree| assert_eq!(highlighter.show_tree(tree), before == 0)).is_some();
+                                let after = dice.roll(2);
+                                for _ in 0..after {
+                                    some(&mut text, &mut highlighter, &mut dice);
+                                }
+                                let then = colors(&highlighter);
+                                let (current, same) = highlighter.install_rest(done);
+                                assert_eq!(current, before + after == 0);
+                                if shown && current && same {
+                                    assert_eq!(colors(&highlighter), then, "{language}, round {round}, step {step}: no frame would show this");
+                                    unchanged += 1;
+                                }
                             }
                             _ => {}
                         }
@@ -132,7 +156,7 @@ fn colors_after_any_edits_are_those_of_a_whole_parse() {
                     }
                 }
                 let [typing, of, first, rests] = searched_less;
-                println!("{language}: right while typing in {typing} of {of}, after the first rest in {first} of {rests}");
+                println!("{language}: right while typing in {typing} of {of}, after the first rest in {first} of {rests}, nothing new after the tree {unchanged} times");
             });
         }
     });

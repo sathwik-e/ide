@@ -727,6 +727,27 @@ impl DecorationIndex {
         end
     }
 
+    /// The furthest end of the first `count` decorations by where they start.
+    fn max_end_before<T: TrackedDecoration>(&self, decorations: &[T], count: usize) -> usize {
+        let (mut span, mut furthest) = (0..self.indices.len(), 0);
+        while !span.is_empty() {
+            if count >= span.end {
+                return furthest.max(self.max_ends[span.start + span.len() / 2]);
+            }
+            let mid = span.start + span.len() / 2;
+            if count <= mid {
+                span.end = mid;
+                continue;
+            }
+            if span.start < mid {
+                furthest = furthest.max(self.max_ends[span.start + (mid - span.start) / 2]);
+            }
+            furthest = furthest.max(decorations[self.indices[mid]].range().end);
+            span.start = mid + 1;
+        }
+        furthest
+    }
+
     // Returns the number of visited nodes, allowing deterministic complexity tests.
     fn query<T: TrackedDecoration>(
         &self,
@@ -773,6 +794,32 @@ impl<T: TrackedDecoration> DecorationEntries<T> {
 
     fn reindex(&mut self) {
         self.index = DecorationIndex::new(&self.decorations);
+    }
+
+    /// QStar patch: move what comes after an edit that touches no decoration,
+    /// as most do. `false`, with nothing changed, if it touches one. None goes
+    /// away or changes places then, so the index only needs the new ends. There
+    /// are thousands after a letter typed into a long file, on every key.
+    fn move_after(&mut self, edited_range: &Range<usize>, inserted_len: usize) -> bool {
+        let Self { decorations, index } = self;
+        let after = index
+            .indices
+            .partition_point(|&ix| decorations[ix].range().start < edited_range.end);
+        if index.max_end_before(decorations, after) > edited_range.start {
+            return false;
+        }
+        let removed_len = edited_range.len();
+        let moved = |offset: usize| offset - removed_len + inserted_len;
+        for &ix in &index.indices[after..] {
+            let range = decorations[ix].range_mut();
+            *range = moved(range.start)..moved(range.end);
+        }
+        for end in &mut index.max_ends {
+            if *end > edited_range.start {
+                *end = moved(*end);
+            }
+        }
+        true
     }
 }
 
@@ -853,6 +900,9 @@ impl<T: TrackedDecoration> DecorationCollections<T> {
         for entry in self.entries.values_mut() {
             let len = entry.decorations.len();
             if len == 0 || entry.index.max_ends[len / 2] <= edited_range.start {
+                continue;
+            }
+            if !T::KEEPS_EMPTY && entry.move_after(edited_range, inserted_len) {
                 continue;
             }
             let mut remap = Vec::with_capacity(len);
@@ -1383,6 +1433,46 @@ mod tests {
         assert_ne!(third, first);
         assert!(!collections.set(first, vec![RangeDecoration::new(0..1)]));
         assert!(collections.get(second).is_some());
+    }
+
+    #[test]
+    fn any_edits_leave_the_ranges_and_the_index_as_from_scratch() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut roll = |sides: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as usize % sides
+        };
+        for round in 0..300 {
+            let mut collections = DecorationCollections::<RangeDecoration>::default();
+            let ranges: Vec<_> = (0..roll(40))
+                .map(|_| {
+                    let start = roll(200);
+                    let longest = if roll(5) == 0 { 100 } else { 4 };
+                    start..start + 1 + roll(longest)
+                })
+                .collect();
+            let id = collections.create(ranges.iter().cloned().map(RangeDecoration::new).collect());
+            let mut expected = ranges;
+            for _ in 0..20 {
+                let start = roll(220);
+                let edit = start..start + if roll(2) == 0 { 0 } else { roll(6) };
+                let inserted = roll(4);
+                expected = expected
+                    .iter()
+                    .map(|range| adjust_range_for_edit(range, &edit, inserted))
+                    .filter(|range| !range.is_empty())
+                    .collect();
+                collections.adjust_for_edit(&edit, inserted);
+                let entry = &collections.entries[&id];
+                let now: Vec<_> = entry.decorations.iter().map(|d| d.range().clone()).collect();
+                assert_eq!(now, expected, "round {round}, {edit:?} for {inserted}");
+                let fresh = DecorationIndex::new(&entry.decorations);
+                assert_eq!(entry.index.indices, fresh.indices, "round {round}");
+                assert_eq!(entry.index.max_ends, fresh.max_ends, "round {round}");
+            }
+        }
     }
 
     #[test]
