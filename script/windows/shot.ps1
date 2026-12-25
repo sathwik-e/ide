@@ -22,10 +22,12 @@ Start-Sleep -Milliseconds 700
 $r = New-Object QStarShot.Win+Rect
 $failed = [QStarShot.Win]::DwmGetWindowAttribute($window, 9, [ref]$r, 16)
 if ($failed) { throw "No window bounds ($failed)" }
-$w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
+# Its thin border lets the desktop behind it through.
+$edge = 2
+$w = $r.Right - $r.Left - 2 * $edge; $h = $r.Bottom - $r.Top - 2 * $edge
 $image = New-Object System.Drawing.Bitmap $w, $h
 $g = [System.Drawing.Graphics]::FromImage($image)
-$g.CopyFromScreen($r.Left, $r.Top, 0, 0, $image.Size)
+$g.CopyFromScreen($r.Left + $edge, $r.Top + $edge, 0, 0, $image.Size)
 $image.Save((Join-Path $Out "$Scene.png"), [System.Drawing.Imaging.ImageFormat]::Png)
 $g.Dispose(); $image.Dispose()
 Add-Content (Join-Path $Out 'log.txt') "$Scene ${w}x$h"
