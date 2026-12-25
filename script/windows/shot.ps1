@@ -1,6 +1,7 @@
 # shot.ps1 <process id> <output folder> <scene>: captures QStar's window, and
 # only that window, as Windows draws it. `qstar --screenshots` asks for one per
-# scene (see .github/workflows/store-screenshots.yml).
+# scene (see .github/workflows/store-screenshots.yml). Also notes how many console
+# windows there are; with 0 for the process, only that.
 param([int]$Id, [string]$Out, [string]$Scene)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
@@ -9,9 +10,20 @@ Add-Type -Namespace QStarShot -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, IntPtr title);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
 [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out Rect value, int size);
 '@
 [void][QStarShot.Win]::SetProcessDPIAware()
+$consoles = 0
+foreach ($kind in 'ConsoleWindowClass', 'CASCADIA_HOSTING_WINDOW_CLASS') {
+  $found = [IntPtr]::Zero
+  while (($found = [QStarShot.Win]::FindWindowEx([IntPtr]::Zero, $found, $kind, [IntPtr]::Zero)) -ne [IntPtr]::Zero) {
+    if ([QStarShot.Win]::IsWindowVisible($found)) { $consoles++ }
+  }
+}
+Add-Content (Join-Path $Out 'log.txt') "$Scene console windows: $consoles"
+if ($Id -eq 0) { return }
 $window = (Get-Process -Id $Id).MainWindowHandle
 if ($window -eq [IntPtr]::Zero) { throw 'QStar has no window' }
 # In front, wholly on the screen, at the size it has (SWP_NOSIZE).

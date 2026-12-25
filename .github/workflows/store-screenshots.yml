@@ -1,12 +1,11 @@
-# The Microsoft Store listing's screenshots: the published QStar.exe, running on
-# Windows, captured by script/windows/shot.ps1. Keeps them as a download on the
-# run. Start it from the Actions tab, or by pushing the branch store-screenshots.
+# The Microsoft Store listing's screenshots: QStar running on Windows, captured
+# by script/windows/shot.ps1. Keeps them as a download on the run, and fails if
+# QStar opened a console window meanwhile. Start it from the Actions tab, or:
+# gh workflow run store-screenshots.yml
 name: Store screenshots
 
 on:
   workflow_dispatch:
-  push:
-    branches: [store-screenshots]
 
 permissions:
   contents: read
@@ -14,25 +13,15 @@ permissions:
 jobs:
   screenshots:
     runs-on: windows-latest
-    timeout-minutes: 25
-    env:
-      VERSION: 0.9.7
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
-      - name: Get the published app
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $zip = "QStar-$env:VERSION-windows-x64.zip"
-          gh release download "v$env:VERSION" -R $env:GITHUB_REPOSITORY -p $zip -p "$zip.sha256"
-          if ($LASTEXITCODE -ne 0) { throw 'download failed' }
-          $expected = (Get-Content "$zip.sha256").Split(' ')[0]
-          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'checksum differs' }
-          Expand-Archive $zip app
-          rustup component add rust-analyzer
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-analyzer
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
 
       - name: Take the screenshots
         shell: pwsh
@@ -63,10 +52,15 @@ jobs:
           $env:QSTAR_CONFIG_DIR = $config
           $script = (Resolve-Path script\windows\shot.ps1).Path.Replace('\', '/')
           $env:QSTAR_SHOT_CMD = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File '$script' `$QSTAR_PID '$($out.Replace('\', '/'))'"
-          $app = Start-Process -FilePath (Resolve-Path app\QStar.exe).Path -ArgumentList '--screenshots' -PassThru -RedirectStandardError err.txt
+          # The console windows there are before QStar starts.
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script 0 $out before
+          $app = Start-Process -FilePath (Resolve-Path target\release\qstar.exe).Path -ArgumentList '--screenshots' -PassThru -RedirectStandardError err.txt
           if (-not $app.WaitForExit(900000)) { Stop-Process -Id $app.Id; 'QStar did not finish in time' }
           Get-Content err.txt -ErrorAction SilentlyContinue | Select-Object -Last 40
-          Get-Content (Join-Path $out 'log.txt')
+          $log = Get-Content (Join-Path $out 'log.txt')
+          $log
+          $consoles = @($log | Select-String 'console windows: (\d+)' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
+          if (($consoles | Measure-Object -Maximum).Maximum -gt $consoles[0]) { throw 'QStar opened a console window' }
           $made = @(Get-ChildItem $out -Filter *.png)
           if ($made.Count -lt 4) { throw "only $($made.Count) screenshots" }
 
