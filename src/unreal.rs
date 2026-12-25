@@ -339,18 +339,7 @@ fn registry_builds() -> Vec<(String, PathBuf)> {
     }
     let mut cmd = crate::util::cmd("reg");
     cmd.args(["query", r"HKCU\Software\Epic Games\Unreal Engine\Builds"]);
-    no_window(&mut cmd);
     cmd.output().ok().map(|o| parse_reg_query(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
-}
-
-#[allow(unused_variables)]
-fn no_window(cmd: &mut std::process::Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
 }
 
 /// An id from `Install.ini` or the registry, for comparing: no braces, any case.
@@ -910,7 +899,6 @@ pub fn processes() -> Vec<Process> {
     let run = |args: &[&str], program: &str| {
         let mut cmd = crate::util::cmd(program);
         cmd.args(args);
-        no_window(&mut cmd);
         cmd.output().ok().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default()
     };
     if cfg!(windows) {

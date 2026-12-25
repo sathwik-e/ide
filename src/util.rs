@@ -403,6 +403,15 @@ mod tests {
         assert_eq!(out.1.trim(), "", "cmd() unblocks signals, so SIGINT ends the shell");
     }
 
+    /// Git and the language servers once came with black windows.
+    #[core::prelude::v1::test]
+    #[cfg(windows)]
+    fn programs_open_no_console_window() {
+        let script = "Add-Type -Namespace Check -Name Con -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern System.IntPtr GetConsoleWindow();'; [Check.Con]::GetConsoleWindow().ToInt64()";
+        let out = super::cmd("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", script]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "0", "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
     #[test]
     fn kits_come_after_your_tools_unless_a_stand_in_hides_them() {
         let kits = [("/k/python/bin".to_string(), true), ("/k/go/bin".to_string(), false)];
@@ -459,7 +468,8 @@ pub fn shortcut(binding: &'static str) -> &'static str {
     seen.entry(binding).or_insert_with(|| Box::leak(binding.replace("cmd-", "ctrl-").into_boxed_str()))
 }
 
-/// A `Command` whose program starts with no signals blocked. QStar's
+/// A `Command` whose program opens no window on Windows, and elsewhere starts
+/// with no signals blocked. QStar's
 /// background threads (Grand Central Dispatch workers) block signals and a
 /// child inherits that mask: a program that waits for its own children
 /// (`dotnet build`, `make`…) never hears them exit and hangs, and Ctrl-C or
@@ -468,6 +478,16 @@ pub fn shortcut(binding: &'static str) -> &'static str {
 pub fn cmd(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     #[allow(unused_mut)]
     let mut command = std::process::Command::new(program);
+    // QStar is not a console program, so Windows opens a console window for
+    // every one it starts: black windows for git, and one that stays for each
+    // language server, which goes when that is closed. (Another call of
+    // `creation_flags` replaces this one: pass both there.)
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
     // `pre_exec` makes std fork() instead of posix_spawn(). On macOS the
     // child side of fork() runs libnotify's fork handler, which needs
     // libnotify's per-process state set up (once, on first use). If another

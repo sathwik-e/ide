@@ -348,12 +348,10 @@ pub fn install_exe(release: &Release, exe: &Path) -> Result<(), String> {
 /// update it names the new one. Only for the QStar the Setup put at `exe`.
 #[cfg(windows)]
 fn note_installed_version(exe: &Path, version: &str) {
-    use std::os::windows::process::CommandExt as _;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{C56906A2-AD7D-4008-B971-9F7E93DF22AD}_is1";
     let reg = || {
         let mut c = crate::util::cmd("reg");
-        c.creation_flags(CREATE_NO_WINDOW).stdin(std::process::Stdio::null());
+        c.stdin(std::process::Stdio::null());
         c
     };
     let Ok(out) = reg().args(["query", KEY, "/v", "InstallLocation"]).output() else { return };
@@ -821,12 +819,6 @@ fn relaunch_windows(exe: &Path) -> std::io::Result<std::process::Child> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
     cmd.spawn()
 }
 
