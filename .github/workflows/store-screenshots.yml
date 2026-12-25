@@ -49,11 +49,12 @@ jobs:
           $drive = (Get-Location).Drive.Root
           if (-not (Test-Path "${drive}bin")) { New-Item -ItemType Junction -Path "${drive}bin" -Target 'C:\Program Files\Git\usr\bin' | Out-Null }
 
-          # A short prompt, as in script/screenshots.sh, for both PowerShells.
+          # A short prompt, as in script/screenshots.sh, for both PowerShells,
+          # and the title they have when not run as this machine's administrator.
           foreach ($folder in 'PowerShell', 'WindowsPowerShell') {
             $dir = Join-Path ([Environment]::GetFolderPath('MyDocuments')) $folder
             New-Item -ItemType Directory -Force $dir | Out-Null
-            Set-Content (Join-Path $dir 'profile.ps1') 'function prompt { "PS $(Split-Path -Leaf $PWD)> " }'
+            Set-Content (Join-Path $dir 'profile.ps1') '$Host.UI.RawUI.WindowTitle = "PowerShell"; function prompt { "PS $(Split-Path -Leaf $PWD)> " }'
           }
 
           $out = Join-Path $env:RUNNER_TEMP 'shots'
