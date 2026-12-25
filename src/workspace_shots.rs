@@ -155,7 +155,7 @@ impl Workspace {
             // Ask the script to capture the window, and wait until it has.
             async fn shoot(name: &'static str) {
                 let Ok(cmd) = std::env::var("QSTAR_SHOT_CMD") else { return };
-                let _ = smol::unblock(move || std::process::Command::new("/bin/sh")
+                let _ = smol::unblock(move || crate::util::cmd("/bin/sh")
                         .args(["-c", &format!("{cmd} \"$1\""), "sh", name])
                         .env("QSTAR_PID", std::process::id().to_string())
                         .status()).await;
