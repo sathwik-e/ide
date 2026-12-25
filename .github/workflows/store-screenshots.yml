@@ -1,0 +1,76 @@
+# The Microsoft Store listing's screenshots: the published QStar.exe, running on
+# Windows, captured by script/windows/shot.ps1. Keeps them as a download on the
+# run. Start it from the Actions tab, or by pushing the branch store-screenshots.
+name: Store screenshots
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [store-screenshots]
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      VERSION: 0.9.7
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the published app
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = "QStar-$env:VERSION-windows-x64.zip"
+          gh release download "v$env:VERSION" -R $env:GITHUB_REPOSITORY -p $zip -p "$zip.sha256"
+          if ($LASTEXITCODE -ne 0) { throw 'download failed' }
+          $expected = (Get-Content "$zip.sha256").Split(' ')[0]
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'checksum differs' }
+          Expand-Archive $zip app
+          rustup component add rust-analyzer
+
+      - name: Take the screenshots
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The Store wants at least 1366 x 768; the machine starts smaller.
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "resolution: $_" }
+          Start-Sleep -Seconds 3
+          Add-Type -AssemblyName System.Windows.Forms
+          "screen: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
+
+          # `--screenshots` runs the capture command through /bin/sh, which on
+          # Windows is \bin\sh.exe on the drive QStar was started from.
+          $drive = (Get-Location).Drive.Root
+          if (-not (Test-Path "${drive}bin")) { New-Item -ItemType Junction -Path "${drive}bin" -Target 'C:\Program Files\Git\usr\bin' | Out-Null }
+
+          # A short prompt, as in script/screenshots.sh, for both PowerShells.
+          foreach ($folder in 'PowerShell', 'WindowsPowerShell') {
+            $dir = Join-Path ([Environment]::GetFolderPath('MyDocuments')) $folder
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            Set-Content (Join-Path $dir 'profile.ps1') 'function prompt { "PS $(Split-Path -Leaf $PWD)> " }'
+          }
+
+          $out = Join-Path $env:RUNNER_TEMP 'shots'
+          $config = Join-Path $env:RUNNER_TEMP 'qstar-config'
+          New-Item -ItemType Directory -Force $out, $config | Out-Null
+          $env:QSTAR_CONFIG_DIR = $config
+          $script = (Resolve-Path script\windows\shot.ps1).Path.Replace('\', '/')
+          $env:QSTAR_SHOT_CMD = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File '$script' `$QSTAR_PID '$($out.Replace('\', '/'))'"
+          $app = Start-Process -FilePath (Resolve-Path app\QStar.exe).Path -ArgumentList '--screenshots' -PassThru -RedirectStandardError err.txt
+          if (-not $app.WaitForExit(900000)) { Stop-Process -Id $app.Id; 'QStar did not finish in time' }
+          Get-Content err.txt -ErrorAction SilentlyContinue | Select-Object -Last 40
+          Get-Content (Join-Path $out 'log.txt')
+          $made = @(Get-ChildItem $out -Filter *.png)
+          if ($made.Count -lt 4) { throw "only $($made.Count) screenshots" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: store-screenshots
+          path: ${{ runner.temp }}/shots
