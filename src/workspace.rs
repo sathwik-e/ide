@@ -220,18 +220,22 @@ struct RunNotice;
 
 pub fn bind_keys(cx: &mut App) {
     crate::tour::bind_keys(cx);
-    cx.bind_keys(ext_glue::key_bindings());
-    cx.bind_keys(peek_glue::key_bindings());
-    cx.bind_keys(crate::terminal::key_bindings());
-    cx.bind_keys(tabs_glue::key_bindings());
-    cx.bind_keys(code_glue::key_bindings());
-    cx.bind_keys(nav_glue::key_bindings());
-    cx.bind_keys(split_glue::key_bindings());
-    cx.bind_keys(debug_glue::key_bindings());
-    cx.bind_keys(editor_glue::key_bindings());
-    cx.bind_keys(compare_glue::key_bindings());
-    cx.bind_keys(replace_glue::key_bindings());
-    cx.bind_keys([
+    cx.bind_keys(key_bindings());
+}
+
+fn key_bindings() -> Vec<KeyBinding> {
+    let mut keys = Vec::new();
+    keys.extend(ext_glue::key_bindings());
+    keys.extend(peek_glue::key_bindings());
+    keys.extend(tabs_glue::key_bindings());
+    keys.extend(code_glue::key_bindings());
+    keys.extend(nav_glue::key_bindings());
+    keys.extend(split_glue::key_bindings());
+    keys.extend(debug_glue::key_bindings());
+    keys.extend(editor_glue::key_bindings());
+    keys.extend(compare_glue::key_bindings());
+    keys.extend(replace_glue::key_bindings());
+    keys.extend([
         KeyBinding::new(crate::util::shortcut("cmd-shift-n"), NewWindow, None),
         KeyBinding::new(crate::util::shortcut("cmd-o"), OpenFolder, None),
         KeyBinding::new(crate::util::shortcut("cmd-shift-o"), GoToSymbol, None),
@@ -292,6 +296,33 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::util::shortcut("cmd-alt-f"), gpui_kit::component::input::Replace, Some(EDITOR_CTX)),
         KeyBinding::new(crate::util::shortcut("cmd-shift-f"), FindInFiles, Some(EDITOR_CTX)),
     ]);
+    // Last: a key bound everywhere goes before those of the terminal that were
+    // bound earlier, and Ctrl+Shift+F is Find in Files elsewhere.
+    keys.extend(crate::terminal::key_bindings());
+    keys
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    /// What the terminal's keys do where it is in front, whatever they do elsewhere.
+    #[core::prelude::v1::test]
+    fn the_terminal_goes_first_in_the_terminal() {
+        let keymap = Keymap::new(key_bindings());
+        let contexts = ["Workspace", "Terminal"].map(|name| KeyContext::parse(name).unwrap());
+        for binding in crate::terminal::key_bindings() {
+            if !binding.predicate().is_some_and(|p| p.eval(&contexts)) {
+                continue;
+            }
+            let typed: Vec<Keystroke> = binding.keystrokes().iter().map(|k| k.inner().clone()).collect();
+            let (found, _) = keymap.bindings_for_input(&typed, &contexts);
+            assert!(found[0].action().partial_eq(binding.action()), "{typed:?} does {:?}", found[0].action());
+        }
+        let find = if crate::util::MAC { "cmd-shift-f" } else { "ctrl-shift-f" };
+        let (found, _) = keymap.bindings_for_input(&[Keystroke::parse(find).unwrap()], &contexts[..1]);
+        assert!(found[0].action().partial_eq(&FindInFiles));
+    }
 }
 
 pub fn set_menus(cx: &mut App) {
